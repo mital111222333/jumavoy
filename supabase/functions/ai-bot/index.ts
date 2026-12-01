@@ -2679,7 +2679,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   agent_reports: {
-    desc: 'УТРЕННИЕ ОТЧЁТЫ АГЕНТОВ (бот команды, 01.12): что агенты рассказали утром голосом — визиты, обещания оплат, конкуренты и их цены, проблемы, просьбы, план на день, а также кто не отчитался / не работает. «что Хасан говорил про клиента X», «какие конкуренты у наших клиентов», «кто сегодня не отчитался», «отчёт Адхамжона за вчера», «что агенты обещали собрать». agent — имя агента; client — клиент; query — слово для поиска (бренд, конкурент, проблема); from/to — YYYY-MM-DD (по умолчанию последние 14 дней). Цифры CRM бери из других функций, здесь — слова агентов.',
+    desc: 'ОТЧЁТЫ АГЕНТОВ (бот команды, 01.12): утренние (что агенты рассказали голосом о вчерашнем дне) и после каждого визита (after_visits: о чём говорил с клиентом, что предложил, почему нет заказа) — визиты, обещания оплат, конкуренты и их цены, проблемы, просьбы, план на день, а также кто не отчитался / не работает. «что Хасан говорил про клиента X», «какие конкуренты у наших клиентов», «кто сегодня не отчитался», «отчёт Адхамжона за вчера», «что агенты обещали собрать». agent — имя агента; client — клиент; query — слово для поиска (бренд, конкурент, проблема); from/to — YYYY-MM-DD (по умолчанию последние 14 дней). Цифры CRM бери из других функций, здесь — слова агентов.',
     params: { agent: { type: 'string' }, client: { type: 'string' }, query: { type: 'string', description: 'бренд, конкурент, товар, проблема' }, from: { type: 'string' }, to: { type: 'string' } },
     async run(_db, a) {
       if (!sbOn()) return { error: NO_DB };
@@ -2698,7 +2698,16 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
           problems: a.client ? undefined : d.problems, requests: a.client ? undefined : d.requests, plan: a.client ? undefined : d.plan, said: a.client ? undefined : d.said,
           words: a.client || a.query ? String(r.transcript || '').slice(0, 1500) : undefined };
       });
-      return { from, to, found: rows.length, shown: out.length, rows: out, note: rows.length ? undefined : 'Таких отчётов нет за этот период' };
+      // reports right after a visit (GPS saw the agent leave the client) — the same filters
+      let vis: any[] = (await sb(`team_visit_reports?day=gte.${from}&day=lte.${to}&order=ended_at.desc&limit=600&select=agent,day,client,crm_client,minutes,status,data,flags,transcript`).catch(() => [])) || [];
+      if (a.agent) { const k = vis.map(r => ({ r, s: score(a.agent, r.agent) })), top = Math.max(0, ...k.map(x => x.s)); vis = top >= 0.5 ? k.filter(x => x.s >= top - 0.05).map(x => x.r) : []; }
+      if (a.client) vis = vis.filter(r => score(a.client, r.crm_client || r.client) >= 0.5 || about(r, norm(a.client).split(' ').filter(x => x.length > 2)));
+      if (a.query) { const w = norm(a.query).split(' ').filter(Boolean); vis = vis.filter(r => about(r, w)); }
+      const vout = vis.slice(0, 40).map(r => ({ agent: r.agent, day: r.day, client: r.crm_client || r.client, minutes: r.minutes,
+        status: ({ asked: 'не ответил', open: 'отвечает', done: 'отчитался', absent: 'клиента не было', skipped: 'не клиент', missed: 'не ответил' } as any)[r.status] || r.status,
+        flags: r.flags, summary: r.data?.summary, talk: r.data?.talk, offered: r.data?.offered, answer: r.data?.answer, order: r.data?.order, payment: r.data?.payment, competitors: r.data?.competitors, next: r.data?.next,
+        words: a.client || a.query ? String(r.transcript || '').slice(0, 800) : undefined }));
+      return { from, to, found: rows.length, shown: out.length, rows: out, after_visits: vout, after_visits_found: vis.length, crm_page: 'MitalCRM → Пульс → Отчёты агентов', note: rows.length || vis.length ? undefined : 'Таких отчётов нет за этот период' };
     },
   },
   client_info_delete: {

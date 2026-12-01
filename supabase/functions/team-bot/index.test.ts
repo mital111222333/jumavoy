@@ -85,7 +85,13 @@ function reset() {
   // a tiny PostgREST for the agent's own board and wallet (eq / gte / lte / or, limit)
   const tbl = path.split('?')[0];
   if (path === 'rpc/team_report_append') { const r = (state.team_reports || []).find((x: any) => x.id === body.p_id); if (!r) return J(null); r.transcript = r.transcript ? r.transcript + '\n' + body.p_text : body.p_text; if (['asked', 'missed'].includes(r.status)) r.status = 'open'; return J(r.transcript); }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info'].includes(tbl)) {
+  if (path === 'rpc/team_visit_append') { const r = (state.team_visit_reports || []).find((x: any) => x.id === body.p_id); if (!r) return J(null); r.transcript = r.transcript ? r.transcript + '\n' + body.p_text : body.p_text; if (['asked', 'missed'].includes(r.status)) r.status = 'open'; return J(r.transcript); }
+  if (tbl === 'team_visit_reports' && method === 'POST') {
+    const st = (state.team_visit_reports ||= []);
+    if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
+    const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
+  }
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string) => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
@@ -106,7 +112,7 @@ function reset() {
     if (method === 'DELETE') { const h = hit(); state[tbl] = st.filter((r: any) => !h.includes(r)); return J(h); }
     const h = hit(); return J(sp.get('limit') ? h.slice(0, +sp.get('limit')!) : h);
   }
-  if (path.startsWith('team_users?select=chat_id')) return J(state.users.filter((u: any) => u.profiles.is_active).map((u: any) => ({ chat_id: u.chat_id })));
+  if (path.startsWith('team_users?select=chat_id')) return J(state.users.filter((u: any) => u.profiles.is_active).map((u: any) => ({ chat_id: u.chat_id, user_id: u.user_id })));
   if (path === 'rpc/team_usage_add') return J(1);
   if (path.startsWith('rpc/team_cron_check')) return J(body.p === 'good');
   if (method === 'GET') return J([]);
@@ -459,9 +465,9 @@ Deno.test("report flow: asked once a morning, the answer is read, the card goes 
   await M.handle({ update_id: 9001, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "Kecha Fozilxonda bo'ldim, juma kuni 300 dollar beradi. Nasibillohda ZOON 85 mingdan turibdi." } });
   const rep = state.team_reports[0];
   eq(rep.status, 'done'); ok(rep.transcript.includes('Fozilxonda')); eq(rep.data.promises[0].client, 'Fozilxon Fargona');
-  const owner = calls.filter(c => c.url.includes('bot999:owner-token/sendMessage'));
-  eq(owner.length, 1); eq(owner[0].body.chat_id, '777'); ok(owner[0].body.text.includes('Отчёт: Fozil Agentov') && owner[0].body.text.includes('Ravshan Oil'), owner[0].body.text);
-  ok(rep.owner_sent_at, 'marked as sent');
+  // 01.12 evening: no card in the supervisor's Telegram — the report and its red flags are kept for the CRM page
+  eq(calls.filter(c => c.url.includes('bot999')).length, 0, 'nothing to Telegram');
+  ok(Array.isArray(rep.flags) && rep.flags.some((x: string) => x.includes('собрал $250')), JSON.stringify(rep.flags));
   const ci = state.ai_client_info || []; eq(ci.length, 1); eq(ci[0].client, 'Nasibilloh Quva'); eq(ci[0].crm_client, 'Nasibilloh Quva'); eq(ci[0].chat_id, 777); ok(ci[0].detail.includes('со слов агента'));
   ok((state.rem || []).some((r: any) => r.chat_id === 100 && r.text.includes('Fozilxon Fargona bugun $300')), 'a reminder on the promised day');
   ok((state.edits || []).some((e: any) => e.text.includes('Rahmat, Fozil aka')), 'the agent is thanked');
@@ -481,7 +487,7 @@ Deno.test('report flow: an ordinary question in the morning is answered as usual
   ok((state.edits || []).some((e: any) => e.text.includes("Bugun qancha yig'asiz?")), 'the follow-up question');
   state.gemini.push(gem(EXTRACT({ missing: ['yana?'] })));
   await M.handle({ update_id: 9004, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "500 dollar yig'aman" } });
-  eq(state.team_reports[0].status, 'done', 'no second round of questions'); eq(calls.filter(c => c.url.includes('bot999')).length, 1);
+  eq(state.team_reports[0].status, 'done', 'no second round of questions'); eq(calls.filter(c => c.url.includes('bot999')).length, 0);
 });
 
 Deno.test('report buttons: «not working today» and «send» with what is there', async () => {
@@ -496,7 +502,7 @@ Deno.test('report buttons: «not working today» and «send» with what is there
   await M.askReport(100);
   Object.assign(state.team_reports[0], { status: 'open', transcript: 'kecha 3 ta mijoz', data: JSON.parse(EXTRACT()), data_len: 16 });
   await M.handle(cq('rp:done'));
-  eq(state.team_reports[0].status, 'done'); eq(calls.filter(c => c.url.includes('bot999')).length, 1);
+  eq(state.team_reports[0].status, 'done'); eq(calls.filter(c => c.url.includes('bot999')).length, 0);
 });
 
 // ───────────── 01.12 (2): questions about every client visited yesterday (LINKO), today's route with promises, 8:30/8:45/9:00,
@@ -576,5 +582,58 @@ Deno.test("a month of storage: old reports, the agents' chat and sent reminders 
   await M.cleanup(true); await M.cleanup();
   eq(state.team_reports.map((r: any) => r.id), [2]);
   const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
-  eq(del, ['team_reports', 'team_messages', 'team_reminders'], 'once a day, three tables');
+  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports'], 'once a day, four tables');
+});
+
+// ───────────── 01.12 evening: the report after each visit (GPS says he left a client) — read in the CRM, nothing in Telegram ─────────────
+const V = await import('./visit.ts');
+Deno.test('visit report: he left a client → questions with CRM facts; «🎤» → answer → fields; «client absent»; one report per client', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  V.VISIT.FROM = '00:00'; V.VISIT.TO = '23:59'; E.set('TEAM_VISIT_SUNDAY', 'on');
+  const now = Date.now(), iso = (m: number) => new Date(now + m * 60e3).toISOString();
+  state.field_visits = [
+    { id: 501, day: today, agent_user: A, supervisor_id: 'sup1', place_name: 'Fozilxon Fargona', planned: true, started_at: iso(-25), ended_at: iso(-3), outcome: [{ type: 'rejection', status: 'done', text: 'Отказ: tovar bor' }] },
+    { id: 502, day: today, agent_user: A, place_name: 'Iqbol Fargona', started_at: iso(-6), ended_at: iso(-4), outcome: [] },   // 2 minutes — a pass-by
+    { id: 503, day: today, agent_user: A, place_name: 'Fozil 007', started_at: iso(-60), ended_at: iso(-30), outcome: [] },   // his own point
+    { id: 504, day: today, agent_user: B, place_name: 'SECRET CLIENT B', started_at: iso(-30), ended_at: iso(-2), outcome: [] }, // not a linked active agent
+    { id: 509, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-200), ended_at: iso(-120), outcome: [] }, // ended long ago
+  ];
+  eq(await M.visitTick(), 1);
+  const vr = state.team_visit_reports; eq(vr.length, 1);
+  eq([vr[0].visit_id, vr[0].crm_client, vr[0].minutes, vr[0].supervisor_id], [501, 'Fozilxon Fargona', 22, 'sup1']);
+  const qm = state.sent.at(-1);
+  ok(qm.text.includes('Fozilxon Fargona — chiqdingiz (22 daqiqa') && qm.text.includes('qarzi $12 445') && qm.text.includes('LINKO: ✋ rad: tovar bor') && qm.text.includes("Zakaz bo'ldimi"), qm.text);
+  ok(JSON.stringify(qm.reply_markup).includes(`vr:go:${vr[0].id}`) && JSON.stringify(qm.reply_markup).includes('vr:absent'), 'buttons');
+  eq(vr[0].asked_msg, state.sent.length, 'the question message is remembered (a reply to it goes to this visit)');
+  eq(await M.visitTick(), 0, 'asked once');
+  const cq = (data: string) => ({ update_id: Date.now() + Math.random(), callback_query: { id: 'q', data, from: { id: 100 }, message: { message_id: 7, chat: { id: 100 }, text: '' } } });
+  await M.handle(cq(`vr:go:${vr[0].id}`));
+  ok(state.sent.at(-1).text.includes('«Fozilxon Fargona» haqida ovozli xabar'), state.sent.at(-1).text);
+  state.gemini.push(gem(JSON.stringify({ is_report: true, contact: 'egasi', talk: 'новая акция Golden Booster', offered: 'GB 5W-30 10+1', answer: 'возьмёт после оплаты долга',
+    order: { made: false, why_not: 'склад полный' }, payment: { promise_amount: 300, promise_date: addD(2), currency: 'USD' },
+    competitors: [{ competitor: 'Ravshan Oil', product: 'ZOON 5W-30', price: 85000 }], interest: 'warm', next: 'olib borish prays', next_date: addD(3), missing: [], summary: 'Без заказа, обещал $300.' })));
+  await M.handle({ update_id: 9201, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "Egasi bilan gaplashdim, aksiya taklif qildim, ombor to'la, 300 dollar beradi" } });
+  const r = state.team_visit_reports[0];
+  eq(r.status, 'done'); ok(/^\[\d\d:\d\d ✍️\] Egasi/.test(r.transcript), r.transcript);
+  eq([r.data.order.made, r.data.order.why_not, r.data.payment.promise_amount, r.data.interest], [false, 'склад полный', 300, 'warm']);
+  eq(r.flags, [], 'reason named, payment promised — no red flags');
+  ok((state.ai_client_info || []).some((c: any) => c.client === 'Fozilxon Fargona' && c.party === 'Ravshan Oil' && c.detail.includes('визит')), 'competitor → client base');
+  ok((state.rem || []).some((x: any) => x.chat_id === 100 && x.text.includes('Fozilxon Fargona bugun $300')), 'a reminder on the promised day');
+  ok((state.edits || []).some((e: any) => e.text.includes("«Fozilxon Fargona» bo'yicha hisobot qabul qilindi")), 'thanked');
+  eq(calls.filter(c => c.url.includes('bot999')).length, 0, "nothing to the supervisor's Telegram");
+  // the next client: «client was not there»; the same client again soon after — no second report
+  state.field_visits.push({ id: 510, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-12), ended_at: iso(-1), outcome: [] });
+  eq(await M.visitTick(), 1);
+  const r2 = state.team_visit_reports.find((x: any) => x.visit_id === 510);
+  await M.handle(cq(`vr:absent:${r2.id}`)); eq(r2.status, 'absent');
+  state.field_visits.push({ id: 511, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-8), ended_at: iso(0), outcome: [] });
+  eq(await M.visitTick(), 0, 'the same client within 90 minutes');
+  E.delete('TEAM_VISIT_SUNDAY');
+});
+
+Deno.test('visit flags; home and «007» are not clients', () => {
+  const d = V.parseVisit(JSON.stringify({ talk: '', answer: '', order: { made: false }, payment: {} }))!;
+  eq(V.visitFlags({ debt: 500, late: true, due: 200 }, d, 50), ['Нет заказа — причину не назвал', 'Просрочка $200 — про оплату ничего не сказал', '50 мин у клиента — без заказа и оплаты', 'Не рассказал, о чём говорил']);
+  eq(V.SELF.test('Fozil 007') && V.SELF.test('Uy') && !V.SELF.test('Uychi Nodirbek'), true, 'home / 007 are not clients, «Uychi» is');
+  eq(V.parseVisit('nope'), null);
 });

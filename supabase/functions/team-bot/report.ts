@@ -252,13 +252,18 @@ export function ownerCard(o: { agent: string; about: string; facts: any; data: E
   return out.join('\n\n');
 }
 
-// the list at the deadline: who did not report / is off today
-export function digestText(rows: any[], today: string) {
-  const miss = rows.filter(r => r.status === 'missed'), off = rows.filter(r => r.status === 'off');
-  if (!miss.length && !off.length) return '';
-  const out = [`📝 Утренние отчёты ${dm(today)}`];
+// the ONE line a day to the supervisor's Telegram at 9:00 (the reports themselves are read in the CRM): who reported, who has
+// red flags, who did not, who is off — and the link to the page
+export function digestText(rows: any[], today: string, link = '') {
+  if (!rows.length) return '';
+  const done = rows.filter(r => r.status === 'done'), red = done.filter(r => Array.isArray(r.flags) && r.flags.length);
+  const miss = rows.filter(r => ['missed', 'asked'].includes(r.status)), open = rows.filter(r => r.status === 'open'), off = rows.filter(r => r.status === 'off');
+  const out = [`📝 Утренние отчёты ${dm(today)}: сдали ${done.length} из ${rows.length - off.length}`];
+  if (red.length) out.push('🔴 Есть замечания: ' + red.map(r => r.agent).join(', '));
+  if (open.length) out.push('✍️ Ещё отвечают: ' + open.map(r => r.agent).join(', '));
   if (miss.length) out.push('❌ Не отчитались к 9:00: ' + miss.map(r => r.agent).join(', '));
   if (off.length) out.push('🏖 Сегодня не работают: ' + off.map(r => r.agent).join(', '));
+  if (link) out.push(`Подробно — в CRM: Пульс → Отчёты агентов\n${link}`);
   return out.join('\n');
 }
 

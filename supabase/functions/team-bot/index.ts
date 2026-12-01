@@ -19,6 +19,7 @@
 
 // deno-lint-ignore-file no-explicit-any
 import * as R from './report.ts';
+import * as V from './visit.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -124,11 +125,12 @@ export async function sb(path: string, o: { method?: string; body?: any; prefer?
 // ───────────────────────────── who is writing, and HIS cabinet ─────────────────────────────
 // chat → login. Cached 1 minute: an unlinked or switched-off person loses access within a minute.
 const WHO = new Map<number, { at: number; v: any }>();
-export async function whoIs(chatId: number): Promise<{ user_id: string; name: string; role: string } | null> {
+export async function whoIs(chatId: number): Promise<{ user_id: string; name: string; role: string; supervisor_id?: string | null } | null> {
   const c = WHO.get(chatId); if (c && Date.now() - c.at < 60e3) return c.v;
-  const rows = await sb(`team_users?chat_id=eq.${chatId}&select=user_id,profiles(full_name,role,is_active,linko_name)`);
+  const rows = await sb(`team_users?chat_id=eq.${chatId}&select=user_id,profiles(full_name,role,is_active,linko_name,supervisor_id)`);
   const p = rows?.[0]?.profiles;
-  const v = rows?.[0] && p?.is_active !== false && p?.role === 'agent' ? { user_id: rows[0].user_id, name: p.linko_name || p.full_name || '', role: p.role } : null;
+  // supervisor_id: his reports are shown to his supervisor in the CRM (and to admin / РОП)
+  const v = rows?.[0] && p?.is_active !== false && p?.role === 'agent' ? { user_id: rows[0].user_id, name: p.linko_name || p.full_name || '', role: p.role, supervisor_id: p.supervisor_id || null } : null;
   WHO.set(chatId, { at: Date.now(), v }); return v;
 }
 // THE ONLY place that reads business data: the cabinet row of exactly this login
@@ -870,6 +872,7 @@ async function onButton(cq: any): Promise<unknown> {
     return answer('🔄 Yangilandi');
   }
   if (data === 'rp:done' || data === 'rp:off') return reportButton(cq, chatId, who, data);
+  if (data.startsWith('vr:')) return visitButton(cq, chatId, who, data);
   const [kind, arg] = data.split(':');
   const ask = kind === 'ch' ? choiceOptions(String(cq.message?.text || ''))[+arg - 1] || '' : kind === 'fu' ? FU[arg]?.ask || '' : '';
   if (!ask) return answer('Eskirgan tugma');
@@ -947,15 +950,18 @@ export async function handle(u: any): Promise<unknown> {
   tg('sendChatAction', { chat_id: chatId, action: 'typing' });
   let parts: any[] = [], qText = text, echo = 0, heard = '';
   const v = m.voice || m.audio;
-  // the morning report takes this answer first (a long voice is fine there); not a report → the usual assistant below
-  const rep = v || (text && !text.startsWith('/')) ? await openReport(who.user_id) : null;
+  // an open report takes this answer first (a long voice is fine there): the visit he pressed «🎤» for / replied to, else the newest
+  // open one (a visit or the morning report); not a report at all → the usual assistant below
+  const tgt = !m.photo?.length && (v || (text && !text.startsWith('/'))) ? await reportTarget(chatId, who.user_id, m) : null;
+  const rep = tgt?.kind === 'rep' ? tgt.row : null, vis = tgt?.kind === 'vr' ? tgt.row : null;
+  const names = rep ? reportNames(rep) : vis ? [vis.crm_client, vis.client].filter(Boolean) : [];
   if (v) {
-    if (n(v.duration) > (rep ? 600 : 180)) return say(chatId, rep ? 'Ovozli xabar 10 daqiqagacha boʻlsin — boʻlib yuboring. / Голосовое — до 10 минут, разбейте на части.' : 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
+    if (n(v.duration) > (tgt ? 600 : 180)) return say(chatId, tgt ? 'Ovozli xabar 10 daqiqagacha boʻlsin — boʻlib yuboring. / Голосовое — до 10 минут, разбейте на части.' : 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
     const media = { inlineData: { mimeType: v.mime_type || 'audio/ogg', data: b64(await tgDownload(v.file_id)) } };
-    let h = await transcribe(chatId, media, cab, rep ? 9000 : 2000, rep ? reportNames(rep) : []);
+    let h = await transcribe(chatId, media, cab, tgt ? 9000 : 2000, names);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
     // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
-    if (rep) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...reportNames(rep), ...clientsOf(cab).map(c => c.name)]); }
+    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)]); }
     heard = h;
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
     const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
@@ -975,11 +981,12 @@ export async function handle(u: any): Promise<unknown> {
   let r: any;
   const shown = cut(heard, 1500);
   const gone = () => echo ? (v ? tg('editMessageText', { chat_id: chatId, message_id: echo, text: `🎤 «${shown}»` }) : tg('deleteMessage', { chat_id: chatId, message_id: echo })) : null;
-  if (rep && !m.photo?.length) {
+  if (tgt) {
     let rr: { text: string; kb?: any } | null;
     // every piece is kept with its time and kind: «[08:41 🎤] …» / «[08:43 ✍️] …»
-    try { rr = await reportStep(chatId, cab, rep, `[${localParts().time} ${v ? '🎤' : '✍️'}] ${v ? heard : text}`); }
-    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: R.followKb() }; }
+    const said = `[${localParts().time} ${v ? '🎤' : '✍️'}] ${v ? heard : text}`;
+    try { rr = rep ? await reportStep(chatId, cab, rep, said) : await visitStep(chatId, cab, vis, said); }
+    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis ? V.visitFollowKb(vis.id) : R.followKb() }; }
     if (rr) {
       const outR = v ? `🎤 «${shown}»\n\n${rr.text}` : rr.text;
       const okR = echo && outR.length <= 4000 && (await tg('editMessageText', { chat_id: chatId, message_id: echo, text: outR, disable_web_page_preview: true, ...(rr.kb ? { reply_markup: rr.kb } : {}) }))?.ok;
@@ -1037,6 +1044,9 @@ const RCFG = {
   remind: () => R.hhmm(env('TEAM_REPORT_REMIND'), R.REPORT_REMIND),
   deadline: () => R.hhmm(env('TEAM_REPORT_DEADLINE'), R.REPORT_DEADLINE),
   polish: () => env('TEAM_REPORT_POLISH', 'on') !== 'off',
+  tgDigest: () => env('TEAM_REPORT_TG', 'on') !== 'off',
+  crmUrl: () => `${env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, '')}#/reports`,
+  visits: () => env('TEAM_VISIT_REPORT', 'on') !== 'off',
   // LINKO visits: the CRM auto-loader writes them to the private data repository (the same GH_TOKEN the owner's JUMAVOY reads)
   ghToken: () => env('GH_TOKEN'), ghOwner: () => env('GH_OWNER', 'mital111222333'), ghRepo: () => env('GH_REPO', 'mitalcrm-data'),
   until: () => R.hhmm(env('TEAM_REPORT_UNTIL'), R.REPORT_LATE_UNTIL), // late answers are taken until then
@@ -1113,13 +1123,17 @@ export async function askReport(chatId: number) {
   const who = await whoIs(chatId); if (!who) return false;
   const cab = await cabinetOf(who.user_id); if (!cab) return false;
   const p = localParts(), about = R.aboutDay(p.date), agent = cab.agent || who.name;
-  const [yv, tv, prev] = await Promise.all([linkoVisits(about), linkoVisits(p.date),
-    sb(`team_reports?user_id=eq.${who.user_id}&day=gte.${R.addDays(p.date, -30)}&day=lt.${p.date}&select=day,about,data`).catch(() => [])]);
+  const [yv, tv, prev, vprev] = await Promise.all([linkoVisits(about), linkoVisits(p.date),
+    sb(`team_reports?user_id=eq.${who.user_id}&day=gte.${R.addDays(p.date, -30)}&day=lt.${p.date}&select=day,about,data`).catch(() => []),
+    sb(`team_visit_reports?user_id=eq.${who.user_id}&day=gte.${R.addDays(p.date, -30)}&status=eq.done&select=day,client,crm_client,data`).catch(() => [])]);
+  // what he promised a client — in a morning report or in a report right after a visit
+  const steps = [...(prev || []), ...(vprev || []).map((r: any) => ({ day: r.day, about: r.day, data: { visits: [{ client: r.crm_client || r.client, next: r.data?.next, next_date: r.data?.next_date }] } }))];
   const planned = R.plannedOf(tv, agent), route0 = R.dayFacts(cab, about, p.date, { planned }).route_today;
-  const facts = R.dayFacts(cab, about, p.date, { visited: R.visitedOf(yv, agent), planned, steps: R.nextSteps(prev || [], route0, p.date) });
-  const row = await sb('team_reports?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { user_id: who.user_id, chat_id: chatId, agent, day: p.date, about, facts } }).catch(e => { console.warn('report: insert', redact(e.message)); return null; });
+  const facts = R.dayFacts(cab, about, p.date, { visited: R.visitedOf(yv, agent), planned, steps: R.nextSteps(steps, route0, p.date) });
+  const row = await sb('team_reports?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { user_id: who.user_id, chat_id: chatId, supervisor_id: who.supervisor_id || null, agent, day: p.date, about, facts } }).catch(e => { console.warn('report: insert', redact(e.message)); return null; });
   if (!row?.length) return false;
   await say(chatId, R.questionsText(agent, facts), R.questionsKb());
+  await setSetting(chatId, 'act', `rep:${row[0].id}:${Date.now()}`); // the next voice is for the morning report
   return true;
 }
 // one answer of the agent (text, or voice already written down). null → it is not a report: the normal assistant answers it.
@@ -1150,15 +1164,17 @@ export async function finishReport(rep: any, cab: any | null, late: boolean) {
   const row = done[0], d = hasData(row.data);
   const prev = (await sb(`team_reports?user_id=eq.${row.user_id}&day=gte.${R.addDays(row.about, -14)}&day=lt.${row.day}&select=day,data`).catch(() => [])) || [];
   const checks = cab ? R.promiseCheck(prev, cab, row.about) : [];
-  if (await ownerSay(R.ownerCard({ agent: row.agent, about: row.about, facts: row.facts, data: d, checks, late }))) await sb(`team_reports?id=eq.${row.id}`, { method: 'PATCH', body: { owner_sent_at: nowIso() } }).catch(() => {});
+  // the supervisor reads it in the CRM (Пульс → Отчёты агентов): the red flags are counted here once and kept with the report
+  const fl = [...R.flags(row.facts, d, checks), ...(late ? ['Отчёт пришёл после 9:00'] : [])];
+  await sb(`team_reports?id=eq.${row.id}`, { method: 'PATCH', body: { flags: fl, checks } }).catch(e => console.warn('report: flags', redact(e.message)));
   if (d) {
     await saveClientFacts(row, cab, d).catch(e => console.warn('report: client facts', redact(e.message)));
     await promiseReminders(row, d).catch(e => console.warn('report: reminders', redact(e.message)));
   }
   return true;
 }
-async function saveClientFacts(row: any, cab: any, d: R.Extract) {
-  const facts = R.clientFacts(d, row.agent, row.day); if (!facts.length) return;
+async function saveClientFacts(row: any, cab: any, d: R.Extract, given?: any[]) {
+  const facts = given || R.clientFacts(d, row.agent, row.day); if (!facts.length) return;
   const owner = (await sb(`agent_cabinets?agent_id=eq.${row.user_id}&select=updated_by`))?.[0]?.updated_by || null, chat = Number(RCFG.ownerChat()) || null;
   if (!owner && !chat) return;
   const crm = new Set(clientsOf(cab).map(c => c.name)), scope = owner ? `owner_id=eq.${owner}` : `chat_id=eq.${chat}`;
@@ -1192,6 +1208,116 @@ async function reportButton(cq: any, chatId: number, who: any, data: string) {
   const ok = await finishReport(rep, await cabinetOf(who.user_id), rep.status === 'missed' || localParts().time >= RCFG.deadline());
   return say(chatId, ok ? R.agentDoneText(rep.agent, hasData(rep.data)) : 'Hisobot allaqachon yuborilgan ✅');
 }
+// ───────────── the report after each visit (01.12, evening): field-watch (GPS) sees the agent leave a client → questions → voice ─────────────
+const VSEL = 'id,visit_id,user_id,chat_id,supervisor_id,agent,day,client,crm_client,planned,started_at,ended_at,minutes,facts,status,transcript,data,data_len,followups,asked_msg,asked_at';
+const visitOpenSince = () => new Date(Date.now() - V.VISIT.OPEN_HOURS * 3600e3).toISOString();
+// which open report the agent's next message is for: the visit message he replied to, the one he pressed «🎤» for (or the newest
+// question he got — a visit or the morning report), else the newest open visit, else the morning report; null — none open
+export async function reportTarget(chatId: number, uid: string, m: any): Promise<{ kind: 'rep' | 'vr'; row: any } | null> {
+  const vrow = async (filter: string) => ((await sb(`team_visit_reports?user_id=eq.${uid}&status=in.(asked,open)&asked_at=gte.${q(visitOpenSince())}&${filter}&select=${VSEL}&order=asked_at.desc&limit=1`).catch(() => [])) || [])[0] || null;
+  const reply = n(m?.reply_to_message?.message_id);
+  if (reply) { const r = await vrow(`asked_msg=eq.${reply}`); if (r) return { kind: 'vr', row: r }; }
+  const [kind, id] = (await setting(chatId, 'act')).split(':');
+  if (kind === 'vr' && n(id)) { const r = await vrow(`id=eq.${n(id)}`); if (r) return { kind: 'vr', row: r }; }
+  const rep = await openReport(uid);
+  if (kind === 'rep' && rep && rep.id === n(id)) return { kind: 'rep', row: rep };
+  const r = await vrow('id=gt.0'); if (r) return { kind: 'vr', row: r };
+  return rep ? { kind: 'rep', row: rep } : null;
+}
+async function extractVisit(chatId: number, row: any, transcript: string) {
+  try {
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups) }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'low' });
+    return V.parseVisit(partsText(d));
+  } finally { await usage(chatId, 1); }
+}
+// one answer about a visit; null → not about the visit, the usual assistant answers it
+export async function visitStep(chatId: number, cab: any, row: any, said: string): Promise<{ text: string; kb?: any } | null> {
+  const before = String(row.transcript || '');
+  const full = String((await sb('rpc/team_visit_append', { method: 'POST', body: { p_id: row.id, p_text: said.slice(0, 6000) } })) || said);
+  const d = await extractVisit(chatId, row, full);
+  if (d && !d.is_report) {
+    if (!before) await sb(`team_visit_reports?id=eq.${row.id}&data_len=eq.0`, { method: 'PATCH', body: { transcript: '', status: row.status } }).catch(() => {});
+    return null;
+  }
+  if (!d) return { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: V.visitFollowKb(row.id) };
+  const saved = await sb(`team_visit_reports?id=eq.${row.id}&data_len=lt.${full.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data: d, data_len: full.length } }).catch(() => []);
+  if (!saved?.length) return { text: 'Qabul qildim ✅', kb: V.visitFollowKb(row.id) };
+  if (d.missing.length && n(row.followups) < 1) {
+    await sb(`team_visit_reports?id=eq.${row.id}`, { method: 'PATCH', body: { followups: n(row.followups) + 1 } });
+    return { text: V.visitFollowText(d), kb: V.visitFollowKb(row.id) };
+  }
+  const ok = await finishVisit(saved[0], cab);
+  return { text: ok ? V.visitDoneText(row.crm_client || row.client, d) : 'Qabul qildim ✅' };
+}
+export async function finishVisit(row: any, cab: any | null) {
+  const d = row.data && typeof row.data.is_report === 'boolean' ? row.data : null;
+  const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), flags: V.visitFlags(row.facts, d, n(row.minutes)) } }).catch(() => []);
+  if (!done?.length) return false;
+  if (d) {
+    const client = row.crm_client || row.client;
+    const facts = V.visitClientFacts(client, d, row.agent, row.day);
+    if (facts.length) await saveClientFacts({ ...row, about: row.day }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
+    if (d.payment.promise_date) await promiseReminders(row, { promises: [{ client, amount: d.payment.promise_amount, currency: d.payment.currency, date: d.payment.promise_date }] } as any).catch(() => {});
+  }
+  return true;
+}
+async function visitButton(cq: any, chatId: number, who: any, data: string) {
+  const answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: cq.id, text: text.slice(0, 190) });
+  const [, act, idS] = data.split(':'), id = n(idS);
+  const row = ((await sb(`team_visit_reports?id=eq.${id}&user_id=eq.${who.user_id}&select=${VSEL}`).catch(() => [])) || [])[0];
+  if (!row || !['asked', 'open'].includes(row.status)) return answer('Bu hisobot yopilgan');
+  const client = row.crm_client || row.client;
+  if (act === 'go') { await setSetting(chatId, 'act', `vr:${id}:${Date.now()}`); await answer('🎤'); return say(chatId, V.VISIT_GO(client)); }
+  if (act === 'absent' || act === 'skip') {
+    if (row.transcript) return answer("Hisobot boshlangan — «✅ Yuborish» ni bosing");
+    await sb(`team_visit_reports?id=eq.${id}&status=in.(asked,open)`, { method: 'PATCH', body: { status: act === 'absent' ? 'absent' : 'skipped', done_at: nowIso() } });
+    await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    return answer(act === 'absent' ? "Yozib qo'ydim: mijoz yo'q edi" : "Yozib qo'ydim: bu mijoz emas");
+  }
+  if (act === 'done') {
+    if (!row.transcript) return answer('Avval ovozli xabar yuboring');
+    await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    await answer('Yuborilyapti…');
+    return say(chatId, (await finishVisit(row, await cabinetOf(who.user_id))) ? V.visitDoneText(client, row.data?.is_report !== undefined ? row.data : null) : 'Hisobot allaqachon yuborilgan ✅');
+  }
+  return answer();
+}
+// every minute in working hours: visits that just ended (field-watch) of linked agents → one question each
+export async function visitTick() {
+  if (!RCFG.visits()) return 0;
+  const p = localParts();
+  if ((R.isSunday(p.date) && env('TEAM_VISIT_SUNDAY') !== 'on') || p.time < V.VISIT.FROM || p.time > V.VISIT.TO) return 0;
+  // unanswered for 6 hours → «missed» (an answered-but-not-sent one is closed with what is there)
+  for (const r of (await sb(`team_visit_reports?status=in.(asked,open)&asked_at=lt.${q(visitOpenSince())}&select=${VSEL}`).catch(() => [])) || []) {
+    if (r.transcript) await finishVisit(r, null); else await sb(`team_visit_reports?id=eq.${r.id}&status=eq.asked`, { method: 'PATCH', body: { status: 'missed' } }).catch(() => {});
+  }
+  const users = (await sb('team_users?select=chat_id,user_id')) || [];
+  if (!users.length) return 0;
+  const byUser = new Map(users.map((u: any) => [u.user_id, u.chat_id]));
+  const since = new Date(Date.now() - V.VISIT.FRESH_MIN * 60e3).toISOString();
+  const vis = (await sb(`field_visits?ended_at=gte.${q(since)}&agent_user=in.(${[...byUser.keys()].join(',')})&select=id,day,agent_user,supervisor_id,place_name,planned,started_at,ended_at,outcome&order=ended_at`).catch(e => { console.warn('visit: field', redact(e.message)); return []; })) || [];
+  let sent = 0;
+  for (const fv of vis) {
+    const minutes = Math.round((Date.parse(fv.ended_at) - Date.parse(fv.started_at)) / 60000), chatId = byUser.get(fv.agent_user) as number;
+    if (minutes < V.VISIT.MIN_MINUTES || !fv.place_name || V.SELF.test(fv.place_name) || !chatId) continue;
+    const who = await whoIs(chatId); if (!who) continue;
+    // the same client again soon after (GPS lost him for a minute) — one report
+    const again = (await sb(`team_visit_reports?user_id=eq.${fv.agent_user}&client=eq.${q(fv.place_name)}&asked_at=gte.${q(new Date(Date.now() - V.VISIT.REASK_MIN * 60e3).toISOString())}&select=id`).catch(() => [])) || [];
+    if (again.length) continue;
+    const cab = await cabinetOf(fv.agent_user);
+    const hit = cab ? findClient(cab, fv.place_name)[0] : null, crm = hit && hit.s >= 0.75 ? hit.x : null;
+    const facts = V.visitFacts(cab, crm, fv.outcome || [], p.date), agent = cab?.agent || who.name;
+    const row = await sb('team_visit_reports?on_conflict=visit_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
+      body: { visit_id: fv.id, user_id: fv.agent_user, chat_id: chatId, supervisor_id: who.supervisor_id || fv.supervisor_id || null, agent, day: fv.day || p.date, client: fv.place_name, crm_client: crm, planned: !!fv.planned, started_at: fv.started_at, ended_at: fv.ended_at, minutes, facts } }).catch(e => { console.warn('visit: insert', redact(e.message)); return null; });
+    if (!row?.length) continue;
+    const r = await tg('sendMessage', { chat_id: chatId, text: V.visitQuestions({ agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at, minutes }, facts, CFG.tz()), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
+    if (r?.result?.message_id) await sb(`team_visit_reports?id=eq.${row[0].id}`, { method: 'PATCH', body: { asked_msg: r.result.message_id } }).catch(() => {});
+    await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`);
+    sent++;
+  }
+  return sent;
+}
+
 // once a day: reports (with the written-down voice), the agents' chat and sent reminders older than a month are deleted
 let CLEANED = '';
 export async function cleanup(force = false) {
@@ -1200,6 +1326,7 @@ export async function cleanup(force = false) {
   await sb(`team_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reports', redact(e.message)));
   await sb(`team_messages?created_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup messages', redact(e.message)));
   await sb(`team_reminders?sent_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reminders', redact(e.message)));
+  await sb(`team_visit_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup visits', redact(e.message)));
 }
 // every minute from TEAM_REPORT_AT to 14:00, not on Sunday
 async function reportTick() {
@@ -1227,9 +1354,11 @@ async function reportTick() {
       if (m?.length && await whoIs(r.chat_id)) await say(r.chat_id, R.LAST_TEXT(r.agent), R.questionsKb());
     }
   }
-  const miss = (await sb(`team_reports?day=eq.${p.date}&status=in.(missed,off)&owner_sent_at=is.null&select=id,agent,status`)) || [];
-  const txt = R.digestText(miss, p.date);
-  if (txt) { await ownerSay(txt); await sb(`team_reports?id=in.(${miss.map((r: any) => r.id).join(',')})`, { method: 'PATCH', body: { owner_sent_at: nowIso() } }); }
+  // one short line a day to the supervisor's JUMAVOY (no cards there — the reports are read in the CRM); TEAM_REPORT_TG=off — none
+  const all = (await sb(`team_reports?day=eq.${p.date}&select=id,agent,status,flags,owner_sent_at`)) || [];
+  if (!all.length || all.some((r: any) => r.owner_sent_at)) return;
+  if (RCFG.tgDigest()) await ownerSay(R.digestText(all, p.date, RCFG.crmUrl()));
+  await sb(`team_reports?id=in.(${all.map((r: any) => r.id).join(',')})`, { method: 'PATCH', body: { owner_sent_at: nowIso() } });
 }
 
 // ───────────────────────────── schedule: reminders (pg_cron every minute) ─────────────────────────────
@@ -1250,6 +1379,7 @@ async function tick() {
   await ensureWebhook();
   await ensurePlans().catch(e => console.warn('plans', redact((e as Error).message)));
   await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
+  await visitTick().catch(e => console.warn('visit', redact((e as Error).message)));
   const due = (await sb(`team_reminders?sent_at=is.null&due_at=lte.${q(new Date().toISOString())}&order=due_at&limit=50`)) || [];
   let sent = 0;
   for (const r of due) {

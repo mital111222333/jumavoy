@@ -1,0 +1,145 @@
+// deno-lint-ignore-file no-explicit-any
+// What makes JUMAVOY answer like a person — shared by the owner's bot (ai-bot) and the agents' bot (team-bot):
+//  • langOf — the language of THIS message (Uzbek in Latin or Cyrillic, or Russian), so the answer comes in it;
+//  • calc — arithmetic done by the code (the AI summed 4 × $117,28 as $470,04 — a wrong total in a price quote);
+//  • actionClaim / cantClaim / mathClaim — checks of an answer before it goes out: «eslatib qo'yaman (#25)» with no
+//    reminder made, «ko'chirdim» with nothing moved, «PDF yubora olmayman» while the bot can send files, sums no
+//    function gave. The caller asks the AI once more with the hint; nothing is changed silently.
+
+// ── language ──
+// JS \b knows only ASCII letters — next to a Cyrillic letter it never matches, so every word list below is wrapped in
+// Unicode-aware borders (the old Cyrillic Uzbek list with \b never fired: «нархи қанча» counted only by its letter қ)
+const L = "\\p{L}\\p{N}'";
+const words = (list: string) => new RegExp(`(?<![${L}])(?:${list})(?![${L}])`, 'giu');
+const UZ_LAT = words([
+  "narx\\p{L}*", 'qancha\\p{L}*', 'nechpul\\p{L}*', 'necha\\p{L}*', 'necht\\p{L}*', 'nechi\\p{L}*', 'nechta', 'pul(i|ni|ga|dan|ini|idi|di)?', "yubor\\p{L}*", "jo'nat\\p{L}*",
+  'ber(ing|ib|chi|asiz|aman|dim|di|sang|ishing|ishim)?', 'bugun\\p{L}*', 'kecha\\p{L}*', 'ertaga', 'indinga', 'qarz\\p{L}*', 'mijoz\\p{L}*', "ko'rsat\\p{L}*", 'hisobla\\p{L}*',
+  'qil\\p{L}*', 'bormi', 'bor', "yo'q", 'kerak\\p{L}*', 'kere', 'uchun', 'bilan', 'blan', 'emas', 'nima\\p{L}*', 'qaysi', 'qayer\\p{L}*', 'qachon', 'qanday', 'qani', 'qalay\\p{L}*',
+  'menga', 'manga', 'sizga', 'senga', 'shu\\p{L}*', 'bu(ni|yerda|lar)?', 'ayt\\p{L}*', 'eslat\\p{L}*', 'reja\\p{L}*', 'sotuv\\p{L}*', "to'lov\\p{L}*", 'qoldiq\\p{L}*', 'ombor\\p{L}*',
+  'chegirma\\p{L}*', 'karobka\\p{L}*', 'dona', 'hafta\\p{L}*', 'oy(da|ga|lik)?', 'rahmat', 'salom\\p{L}*', 'yaxshi\\p{L}*', "zo'r", 'aka\\p{L}*', 'opa', 'uka\\p{L}*', "xo'p", 'ha', 'mayli',
+  'tashla\\p{L}*', 'top\\p{L}*', "ko'r\\p{L}*", 'edi', 'ekan', 'emish', 'ga', 'da', 'dan', 'ni', 'ham', 'va', 'lekin', 'endi', 'hozir', 'keyin', 'oldin', 'chiqar\\p{L}*',
+  "bo'l\\p{L}*", "bo'pti", 'ovoz\\p{L}*', 'javob\\p{L}*', 'gaplash\\p{L}*', 'tushun\\p{L}*', 'kel\\p{L}*', 'ket\\p{L}*', 'yoz\\p{L}*', 'ol(ib|ing|dim|di)', "qo'y\\p{L}*", 'nega', 'mana',
+].join('|'));
+const UZ_CYR = words([
+  'нарх\\p{L}*', 'қанча\\p{L}*', 'канча\\p{L}*', 'нечпул', 'неча\\p{L}*', 'нечта', 'пул(и|ни|га|дан|ини|ди)', 'юбор\\p{L}*', 'жўнат\\p{L}*', 'жунат\\p{L}*',
+  'бер(иб|инг|ворчи|вор|ди|са|шим|ишим|аман|асиз|динг)', 'бугун\\p{L}*', 'кеча(ги)?', 'эртага', 'қарз\\p{L}*', 'карз\\p{L}*', 'мижоз\\p{L}*', 'кўрсат\\p{L}*', 'курсат\\p{L}*',
+  'ҳисобла\\p{L}*', 'хисобла\\p{L}*', 'қил\\p{L}*', 'кил(иб|ди|инг|ворчи|вор|ишим|шим|аман|асиз)', 'керак\\p{L}*', 'кере', 'учун', 'билан', 'блан', 'бн', 'эмас', 'йўқ', 'йук',
+  'нима\\p{L}*', 'қайси', 'кайси', 'менга', 'манга', 'айт\\p{L}*', 'эслат\\p{L}*', 'рахмат', 'раҳмат', 'яхши\\p{L}*', 'ака\\p{L}*', 'ука\\p{L}*', 'майли', 'ташла\\p{L}*', 'овоз\\p{L}*',
+  'жовоб\\p{L}*', 'жавоб\\p{L}*', 'кейин', 'кейн', 'ва', 'ясаб', 'ясаш\\p{L}*', 'кетди', 'келди', 'бўл\\p{L}*', 'булди', 'бопти', 'хўп', 'хоп', 'тўлов\\p{L}*', 'тулов\\p{L}*', 'қалай\\p{L}*',
+  'калай\\p{L}*', 'ҳозир', 'хозир', 'гаплаш\\p{L}*', 'тушун\\p{L}*', 'шу(ни|нга|ндан|лар)?', 'бу(ни|лар)', 'эди', 'экан', 'минутдан', 'минутан', 'соат\\p{L}*', 'нега',
+  '\\p{L}+(япти|япман|япсиз|япсан|ворди|вордим|ворин|вор)', // verb forms only: «-иб» alone is also the end of names (Абдулмутталиб, Ҳабиб)
+  '\\p{L}{2,}(ириб|уриб|ўриб|ашиб|ишиб|ибди|ипти|ганман|ганмиз|ларни|ларга|ларини)', 'қилиб|килиб|келиб|кетиб|бериб|олиб|қўйиб|куйиб|ёзиб|айтиб|кўриб|куриб|бўлиб|булиб|ташлаб|сақлаб|саклаб', 'кой', 'қўй\\p{L}*', 'куй(иб|инг|ворчи)',
+].join('|'));
+const RU = words([
+  'что', 'чтобы', 'как', 'это', 'эти', 'мне', 'меня', 'мой', 'моя', 'мои', 'ты', 'тебе', 'тебя', 'я', 'не', 'нет', 'да', 'он', 'она', 'они', 'мы', 'вы', 'в', 'во', 'на', 'с', 'со', 'по', 'у',
+  'из', 'за', 'от', 'до', 'для', 'про', 'о', 'об', 'сколько', 'скажи', 'где', 'когда', 'откуда', 'почему', 'зачем', 'какой', 'какие', 'какая', 'каких', 'сделай', 'покажи', 'пришли', 'можно',
+  'нужно', 'надо', 'есть', 'был', 'была', 'были', 'будет', 'только', 'просто', 'уже', 'ещё', 'еще', 'тоже', 'если', 'или', 'но', 'а', 'и', 'подожди', 'смотри', 'понял', 'поняла',
+  'запомни', 'забудь', 'привет', 'спасибо', 'хорошо', 'ладно', 'пока', 'здравствуй\\p{L}*', 'стоит', 'должен', 'должники', 'нужен', 'давай', 'сейчас', 'завтра', 'сегодня', 'вчера', 'напомни', 'отправь',
+].join('|'));
+const count = (re: RegExp, s: string) => (s.match(re) || []).length;
+const BRANDS = /\b(mitanol|liman|golden|booster|eco|filter|mital|jumavoy|oil|atf|dexron|purple|red|green|classic|force|sn|sp|cf|api|acea|ok|excel|pdf)\b/gi;
+
+/** 'uz' | 'ru' | '' (a command, only numbers / names). Latin with no Cyrillic is Uzbek — the owner and the agents
+ *  never write English; any Uzbek letter ў қ ғ ҳ or o'/g' makes it Uzbek; Cyrillic is weighed word by word. */
+export function langOf(text: string): 'uz' | 'ru' | '' {
+  const t = String(text || '').replace(/^\((голосовое[^)]*)\)\s*/, '').replace(/^\[[^\]]*\]\s*/, '').replace(/[ʻ’‘`]/g, "'").trim();
+  if (!t || t.startsWith('/')) return '';
+  if (/[ўқғҳЎҚҒҲ]/.test(t) || /(?<![\p{L}])[og]'\p{L}|\p{L}[og]'\p{L}/iu.test(t)) return 'uz';
+  const cyr = count(/[а-яё]/gi, t);
+  if (!cyr) return count(UZ_LAT, t) > 0 || /\p{L}{3,}/u.test(t.replace(BRANDS, '')) ? 'uz' : '';
+  const uz = count(UZ_CYR, t) + count(UZ_LAT, t.replace(/[а-яё]+/gi, ' ')), ru = count(RU, t);
+  if (!uz && !ru) return '';
+  if (!uz) return 'ru';
+  return ru >= 3 * uz + 2 ? 'ru' : 'uz';
+}
+/** The last line of the instructions: in which language to answer THIS message (models forgot the long rule). */
+export function langLine(lang: string) {
+  if (lang === 'ru') return '\n\nЯЗЫК ЭТОГО ОТВЕТА: он написал по-русски — ответь по-русски (живо, коротко, без канцелярита).';
+  if (lang === 'uz') return "\n\nЯЗЫК ЭТОГО ОТВЕТА: o'zbekcha, lotin yozuvida, jonli so'zlashuv tilida (Farg'ona vodiysidagidek), imlo xatosiz («eslatib qo'yaman», «dona», «karobka», «narxi»). Rus tiliga o'tma.";
+  return '';
+}
+
+// ── voice: «answer with voice» in any spelling (Uzbek Latin / Cyrillic, Russian)
+export const VOICE_ASK = /(ответь|скажи|расскажи|пришли|отправь|запиши|озвучь)\S*\s+(мне\s+)?голос|голосом|голосов\S* (ответ|сообщ)|ovozli|ovoz\s*(bilan|blan|bn|qilib|orqali)|ovozda|овозли|овоз\s*(билан|блан|бн|қилиб|килиб|орқали|оркали)|овозда/i;
+
+// ── calc: + − × ÷, brackets, percents; «1 457,52» and «$117.28» read as numbers. No eval.
+export function calc(expr: string): number {
+  const s = String(expr ?? '').replace(/\$|сум|so'?m|usd/gi, '').replace(/[×хx]/gi, '*').replace(/÷/g, '/').replace(/[−–—]/g, '-')
+    .replace(/(\d)[\s  ](?=\d{3}(?!\d))/g, '$1').replace(/(\d),(\d)/g, '$1.$2');
+  let i = 0;
+  const ws = () => { while (s[i] === ' ') i++; };
+  const pct = (v: number) => { ws(); if (s[i] === '%') { i++; return v / 100; } return v; };
+  const num = (): number => {
+    ws();
+    if (s[i] === '(') { i++; const v = add(); ws(); if (s[i] !== ')') throw new Error('нет закрывающей скобки'); i++; return pct(v); }
+    if (s[i] === '-') { i++; return -num(); }
+    if (s[i] === '+') { i++; return num(); }
+    const m = s.slice(i).match(/^\d+(\.\d+)?/); if (!m) throw new Error(`не понял выражение около «${s.slice(i, i + 10) || 'конец'}»`);
+    i += m[0].length; return pct(+m[0]);
+  };
+  const mul = (): number => { let v = num(); for (;;) { ws(); const o = s[i]; if (o !== '*' && o !== '/') return v; i++; const r = num(); if (o === '/' && r === 0) throw new Error('деление на ноль'); v = o === '*' ? v * r : v / r; } };
+  const add = (): number => { let v = mul(); for (;;) { ws(); const o = s[i]; if (o !== '+' && o !== '-') return v; i++; v = o === '+' ? v + mul() : v - mul(); } };
+  const v = add(); ws();
+  if (i < s.length) throw new Error(`лишнее в выражении: «${s.slice(i, i + 10)}»`);
+  if (!isFinite(v)) throw new Error('не число');
+  return Math.round(v * 100) / 100;
+}
+export const CALC_TOOL = {
+  desc: 'КАЛЬКУЛЯТОР. ЛЮБАЯ арифметика в ответе — сумма заказа, «4 коробки по $117,28», итого, разница, процент, перевод в сумы по курсу — считай ТОЛЬКО этой функцией, никогда в уме. Несколько строк сразу: lines=[{label:"Golden Booster 5W-30 ×4", expr:"4*117.28"}, …] — итог (total) код сложит сам.',
+  params: {
+    expr: { type: 'string', description: 'одно выражение: 4*117.28 + 4*129.36 · (1200-950)/950*100 · 1500*15%' },
+    lines: { type: 'array', description: 'несколько строк расчёта — итог по ним код сложит сам', items: { type: 'object', properties: { label: { type: 'string' }, expr: { type: 'string' } } } },
+  },
+  run(a: any) {
+    try {
+      if (Array.isArray(a?.lines) && a.lines.length) {
+        const rows = a.lines.map((x: any) => ({ label: String(x.label || x.expr || ''), expr: String(x.expr || ''), value: calc(x.expr) }));
+        return { rows, total: Math.round(rows.reduce((s: number, x: any) => s + x.value, 0) * 100) / 100 };
+      }
+      return { expr: String(a?.expr || ''), value: calc(a?.expr) };
+    } catch (e) { return { error: 'Не посчитал: ' + (e as Error).message }; }
+  },
+};
+
+// ── checks of a ready answer ──
+// «done» in words while no function did it: the AI copies the look of earlier answers («⏰ Eslatib qo'yaman … (#25)»)
+const ACTION_RE = /^\s*⏰|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
+const normQ = (s: string) => String(s || '').replace(/[ʻ’‘`]/g, "'");
+/** an action is claimed («eslatib qo'yaman», «ko'chirdim», «⏰ … (#25)») but no function that does it was called */
+export function actionClaim(text: string, used: string[], writes: Set<string>) {
+  if (used.some(u => writes.has(u))) return '';
+  if (!ACTION_RE.test(normQ(text))) return '';
+  return 'Ты пишешь, что СДЕЛАЛ действие (напоминание, перенос, задачу, отправку, удаление, запись), но в этом ответе ни одна функция его не выполнила — значит, ничего не сделано, и он будет ждать впустую. Сделай это СЕЙЧАС нужной функцией (reminder_add — каждое напоминание отдельным вызовом, «и ещё через 5 минут» — ещё один вызов; перенос дел → reminder_set / task_set; файл → send_saved_file; задача → task_add) и ответь по её результату. Номер (#…) и время бери только из ответа функции. Если ты лишь перечисляешь то, что уже стоит, — вызови reminder_list / task_list и ответь по ним. Если такой функции нет — честно скажи, что этого сделать не можешь.';
+}
+// «I can't» about what the bot CAN do: files from the notebook, voice answers
+const CANT_FILE = /(fayl|pdf|hujjat|prays\S*|файл|пдф|документ|прайс\S*)[^.\n]{0,60}(yubora olmayman|jo'?nata olmayman|tashlay olmayman|yuborolmayman|imkoni(yatim)? yo'?q|не могу (отправ|присл|скин)|не умею (отправ|присл))|(yubora olmayman|jo'?nata olmayman|не могу (отправить|прислать)|не умею (отправлять|присылать))[^.\n]{0,60}(fayl|pdf|hujjat|prays|файл|пдф|документ|прайс)/i;
+const CANT_VOICE = /(ovoz\S*|овоз\S*|голос\S*)[^.\n]{0,60}(imkoni(yatim)? (hozircha )?yo'?q|bera olmayman|yubora olmayman|не могу|не умею)|faqat matn|только текстом/i;
+export function cantClaim(text: string, used: string[], canSendFiles = true) {
+  const t = normQ(text);
+  if (canSendFiles && CANT_FILE.test(t) && !used.includes('send_saved_file'))
+    return 'Ты говоришь, что не можешь прислать файл, — это неправда: сохранённые в блокноте файлы и прайс-листы ты присылаешь функцией send_saved_file (query — название файла или о чём он). Вызови её и ответь коротко.';
+  if (CANT_VOICE.test(t))
+    return 'Ты говоришь, что не можешь отвечать голосом, — это неправда: бот сам озвучивает ответ (на голосовое — голосом, и когда просят «ovoz bilan / голосом»). Просто ответь на вопрос коротко и не пиши, что голосом нельзя.';
+  return '';
+}
+// money in the answer that neither the question nor any function result has: the AI counted by itself
+const MONEY_TOK = /\$\s?\d[\d\s  .,]*\d|\$\s?\d|\d[\d\s  .,]*\d\s?(\$|сум|so'?m\b|usd|долл)|\d\s?(\$|сум|so'?m\b)/gi;
+const digits = (s: string) => s.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+const numsIn = (s: string) => new Set((String(s).match(/\d[\d\s  .,]*\d|\d/g) || []).flatMap(x => {
+  const d = digits(x), out = [d];
+  if (/[.,]\d$/.test(x)) out.push(d + '0'); // 7.3 in the data, $7,30 in the answer
+  if (/[.,]00$/.test(x)) out.push(d.slice(0, -2)); // 117.00 ↔ $117
+  const f = x.match(/^([\d\s  ]+)[.,](\d{1,2})$/); // 12444.6 in the data, «$12 445» (rounded) in the answer
+  if (f) { const v = +(digits(f[1]) + '.' + f[2]); out.push(String(Math.floor(v)), String(Math.round(v))); }
+  return out;
+}));
+export function mathClaim(text: string, qText: string, results: string, used: string[]) {
+  if (!used.length || used.includes('calc') || used.includes('promo_calc')) return '';
+  const have = new Set([...numsIn(qText), ...numsIn(results)]);
+  const bad = (normQ(text).match(MONEY_TOK) || []).map(x => x.replace(/\s?(\$|сум|so'?m|usd|долл)$/i, '').trim()).filter(x => {
+    const d = digits(x); if (d.length < 2) return false;
+    return !have.has(d) && !have.has(d + '00') && !(d.endsWith('00') && have.has(d.slice(0, -2)));
+  });
+  if (!bad.length) return '';
+  return `В ответе суммы, которых нет ни в одном результате функций (${bad.slice(0, 3).join(', ')}) — похоже, ты посчитал сам, а в уме легко ошибиться. Посчитай функцией calc (несколько строк — lines, итог код сложит сам) и ответь её числами.`;
+}

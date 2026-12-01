@@ -2618,3 +2618,39 @@ D.test('27.11 speed: the webhook runs next to the database (Singapore); FN_REGIO
   D.env.set('FN_REGION', 'x; rm');
   try { eq(M.hookUrl(base), base, 'a broken value is ignored'); } finally { D.env.delete('FN_REGION'); }
 });
+
+D.test('01.12 audit by real chats: the language of each message, calc, «done» without a function, «can not» the bot can, Uzbek templates, moving a reminder', async () => {
+  // 1) language: Uzbek in Latin / Cyrillic (with слова «necht puldi», «кере», «эслатвор»), Russian stays Russian
+  for (const t of ['Mitanol 10 ga 60 necha pul edi?', 'Liman 5W-30 necht puldi?', 'Абдулмуттолиб га акция ясаб бершим кере эслатвор 10 минутан кейн', 'Овоз блан жовоб бер', 'Жек учун кайси картага пул отказшим кереди']) assert(M.isUzbek(t), 'uz: ' + t);
+  for (const t of ['Ты просто мне скажи, откуда ты взял их данные? Я не понял.', 'запомни: Абдулмутталиб в отпуске до 25.11']) assert(!M.isUzbek(t), 'ru: ' + t);
+  // 2) calc: the total the AI got wrong (4 × $117,28 is $469,12, not $470,04)
+  eq(M.TOOLS.calc.run(null, { lines: [{ label: 'GB 5W-30', expr: '4*117.28' }, { label: 'GB 10W-40', expr: '4*117.28' }, { label: 'ATF', expr: '4*129.36' }] }, {}).total, 1455.68, 'order total');
+  eq(M.TOOLS.calc.run(null, { expr: '1 457,52 - 100' }, {}).value, 1357.52, 'spaces and commas');
+  assert(M.TOOLS.calc.run(null, { expr: '2+abc' }, {}).error, 'garbage is an error, not a number');
+  // 3) self-check: a total no function gave → calc; with calc it passes
+  const res = JSON.stringify({ rows: [{ piece: 29.32, box_price: 117.28 }, { box_price: 129.36 }] });
+  assert(/calc/.test(M.selfCheck('Jami: $1 457,52', ['price_list'], '4 karobkadan hisobla', res)), 'own sum caught');
+  eq(M.selfCheck('Jami: $1 455,68', ['price_list', 'calc'], '4 karobkadan hisobla', res), '', 'calc total passes');
+  eq(M.selfCheck('Karobkasi $117,28', ['price_list'], 'narxi', res), '', 'a price from the list passes');
+  // 4) «⏰ Eslatib qo'yaman … (#25)» and «ko'chirdim» with no function → do it with a function
+  assert(/reminder_add/.test(M.selfCheck("⏰ Esalatib qo'yaman 30.11, 15:28: aksiya (#25)", [], 'eslatvor 10 minutan keyin')), 'fake reminder caught');
+  assert(/reminder_set/.test(M.selfCheck("Ertangi rejalarni dushanbaga ko'chirdim.", [], "dushanbaga ko'chirib yubor")), 'fake move caught');
+  eq(M.selfCheck("⏰ Eslatib qo'yaman: 02.12, 09:00 — mehmon (#25)", ['reminder_add'], 'eslat'), '', 'a real reminder passes');
+  eq(M.selfCheck('Ertaga 10 da eslataymi?', [], 'Fozil'), '', 'an offer is not a claim');
+  // 5) «PDF yubora olmayman» / «ovozli javob imkoniyatim yo'q» — the bot can both
+  assert(/send_saved_file/.test(M.selfCheck("Kechirasiz, men chatga PDF fayl yubora olmayman.", ['notebook_search'], 'prays-listni tashlab yubor')), 'file refusal caught');
+  assert(/голосом/.test(M.selfCheck("Ovozli javob yuborish imkoniyatim hozircha yo'q.", [], 'Овоз блан жовоб бер')), 'voice refusal caught');
+  assert(await M.wantsVoice(111, false, 'Овоз блан жовоб бер'), 'Cyrillic «овоз блан» asks for voice');
+  // 6) price list for an Uzbek question: Uzbek words, one header for three products, no translation request
+  const one = { found: true, source: 'MITAL PRICE.pdf', date: '30.10.2026', rows: [{ name: 'Liman 5W-30 SP/CF - 4 L', piece: 26.4, liter: 6.6, box: 4, box_price: 105.6 }] };
+  const body = M.oneHeader([M.TPL_UZ.price_list(one), M.TPL_UZ.price_list(one)].join('\n\n'));
+  eq(body.split('💲').length - 1, 1, 'one header');
+  assert(/donasi \$26,40/.test(body) && /karobkada 4 dona = \$105,60/.test(body) && !/tish/.test(body), 'Uzbek price words: ' + body);
+  // 7) moving a reminder to Monday is real now
+  DB.ai_reminders = [{ id: 77, chat_id: 111, due_at: new Date(Date.now() + 864e5).toISOString(), text: 'Uma Oil', sent_at: null }];
+  const at = new Date(Date.now() + 3 * 864e5 + 5 * 3600e3).toISOString().slice(0, 16);
+  const mv = await M.TOOLS.reminder_set.run(null, { id: 77, at }, { chatId: 111 });
+  assert(mv.moved_to && !mv.error, 'moved: ' + JSON.stringify(mv));
+  assert(Date.parse(DB.ai_reminders[0].due_at) > Date.now() + 2.5 * 864e5 && DB.ai_reminders[0].sent_at === null, 'due_at changed in the table');
+  assert(/ko'chirdim/.test(M.TPL_UZ.reminder_set(mv)), 'Uzbek answer about the move');
+});

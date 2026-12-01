@@ -362,3 +362,14 @@ Mital AI — уже не только рабочий бот: сферы work / p
 - Выкладка — `checks` этого репозитория (секрет `SUPABASE_ACCESS_TOKEN`); в MitalCRM задачи выкладки ботов убраны, чтобы старая копия не затирала новую.
 - Mini App: `https://mital111222333.github.io/jumavoy/tasks.html`, `/wallet.html`, `/jumavoy/`. Старые адреса в MitalCRM — переадресация с ?api= и #tgWebAppData; старый sw.js сам удаляется. APK — релиз `jumavoy-app` этого репозитория (без `ANDROID_KEYSTORE_PASS` — debug-ключ).
 - Deploy из `D:\MITAL TEAM\jumavoy` (не MitalCRM): `npx.cmd supabase functions deploy ai-bot --project-ref oxchgcfyzszemqlvdjjr --no-verify-jwt`.
+
+## 01.12.2026: аудит по реальной переписке 27–30.11 — узбекский, честность, счёт, скорость; то же у агентов (Opus 5.5)
+Найдено в `ai_messages` чата владельца и исправлено:
+- **Фейковые действия.** «⏰ Esalatib qo'yaman 15:28 (#25)» — напоминание не создавалось (tools пусто), «planlarni dushanbaga ko'chirdim» — ничего не перенесено. Теперь `actionClaim` в selfCheck: «сделал» без функции-записи → ИИ переспрашивается и делает функцией. `reminder_set` умеет `at` — настоящий перенос.
+- **Арифметика.** 4 × $117,28 ИИ посчитал как $470,04 (верно $469,12), итого заказа неверное. Новая функция `calc` (парсер без eval, строки `lines` + итог) и `mathClaim`: сумма, которой нет ни в вопросе, ни в результатах функций → «посчитай calc».
+- **Язык.** Старый `UZ_CYR` с `\b` не срабатывал на кириллице вовсе; «Mitanol 10 ga 60 necha pul edi?» получала русский шаблон. Новый `langOf` (латиница / кириллица-узбекский / русский) + последняя строка промпта «ЯЗЫК ЭТОГО ОТВЕТА». Русский вопрос теперь получает русский ответ.
+- **Узбекские шаблоны без перевода** (`TPL_UZ`: price_list, reminder_add/list/set/cancel, remember, send_saved_file): минус запрос к ИИ (1–5 с) и минус ошибки машинного перевода («Esalatib», «$26,40 tishidan»). Несколько price_list → один заголовок (`oneHeader`).
+- **«Не могу».** «PDF yubora olmayman» (а send_saved_file есть), «ovozli javob imkoniyatim yo'q» (а TTS есть) → `cantClaim`; `VOICE_ASK` понимает «овоз блан», «ovoz blan». В промпте — блок «ЧТО ТЫ УМЕЕШЬ», «СЧЁТ — ТОЛЬКО calc», «ДЕЛА — ТОЛЬКО ФУНКЦИЯМИ», «ЖИВОЙ УЗБЕКСКИЙ».
+- **Скорость.** Память разговора (`convContext`, эмбеддинг) стартует в `handle` вместе с данными CRM, а не после них. Лог `ok …` теперь показывает `wait` (данные/история) и время каждого шага ИИ, включая перевод `uz:`.
+- Общий код — `supabase/functions/_shared/human.ts`, его же использует **team-bot**: строка языка, `calc`, `reminder_move`, `teamCheck` (действие без функции / «не могу голосом» / своя сумма), тот же блок стиля в промпте.
+Тесты: ai-bot 77/77, team-bot 44/44.

@@ -80,6 +80,7 @@ function reset() {
     if (method === 'POST') { for (const b of [].concat(body)) rem.push({ id: rem.length + 1, sent_at: null, ...(b as any) }); return J(null, 201); }
     if (method === 'PATCH') { const id = +(path.match(/id=eq\.(\d+)/) || [])[1]; const hit = rem.filter((r: any) => r.id === id && !r.sent_at); for (const r of hit) Object.assign(r, body); return J(hit); }
     if (path.includes('text=eq.')) return J(rem.filter((r: any) => r.text === '§plan'));
+    if (/[?&]id=eq\./.test(path)) { const id = +(path.match(/[?&]id=eq\.(\d+)/) || [])[1]; return J(rem.filter((r: any) => r.id === id && !r.sent_at)); }
     return J(rem.filter((r: any) => !r.sent_at && Date.parse(r.due_at) <= Date.now()));
   }
   // a tiny PostgREST for the agent's own board and wallet (eq / gte / lte / or, limit)
@@ -636,4 +637,29 @@ Deno.test('visit flags; home and «007» are not clients', () => {
   eq(V.visitFlags({ debt: 500, late: true, due: 200 }, d, 50), ['Нет заказа — причину не назвал', 'Просрочка $200 — про оплату ничего не сказал', '50 мин у клиента — без заказа и оплаты', 'Не рассказал, о чём говорил']);
   eq(V.SELF.test('Fozil 007') && V.SELF.test('Uy') && !V.SELF.test('Uychi Nodirbek'), true, 'home / 007 are not clients, «Uychi» is');
   eq(V.parseVisit('nope'), null);
+});
+
+Deno.test('01.12 the owner\'s JUMAVOY update: Uzbek / Russian answer line, fake «eslatib qo\'yaman» re-asked, calc, moving a reminder', async () => {
+  reset();
+  // a reminder claimed with no reminder_add → the bot asks the AI once more, the AI then calls the function
+  state.gemini.push({ candidates: [{ content: { role: 'model', parts: [{ text: "⏰ Eslatib qo'yaman 10:30 — Fozilxonga qo'ng'iroq (#3)" }] } }] });
+  state.gemini.push({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'reminder_add', args: { when: '2030-01-01T10:30', text: "Fozilxonga qo'ng'iroq" } } }] } }] });
+  state.gemini.push({ candidates: [{ content: { role: 'model', parts: [{ text: "Bo'ldi, 10:30 da eslataman (#1)." }] } }] });
+  await M.handle({ update_id: 901, message: { chat: { id: 100, type: 'private' }, text: "Fozilxonga qo'ng'iroq qilishni eslatvor" } });
+  eq(state.edits.at(-1).text, "Bo'ldi, 10:30 da eslataman (#1).", 'the answer after the real reminder');
+  ok((state.rem || []).some((r: any) => /Fozilxon/.test(r.text)), 'the reminder really exists');
+  ok(JSON.stringify(state.lastGeminiBody.systemInstruction).includes("ЯЗЫК ЭТОГО ОТВЕТА: o'zbekcha"), 'Uzbek answer line');
+  // Russian question → Russian answer line
+  state.gemini.push({ candidates: [{ content: { role: 'model', parts: [{ text: 'Хорошо.' }] } }] });
+  await M.handle({ update_id: 902, message: { chat: { id: 100, type: 'private' }, text: 'Скажи, сколько у меня клиентов с долгом?' } });
+  ok(JSON.stringify(state.lastGeminiBody.systemInstruction).includes('ответь по-русски'), 'Russian answer line');
+  // checks and tools
+  ok(/calc/.test(M.teamCheck('Jami $1 457,52', ['my_clients'], 'hisobla', JSON.stringify({ a: 117.28 }))), 'own sum caught');
+  eq(M.teamCheck('Jami $469,12', ['calc'], 'hisobla', ''), '', 'calc passes');
+  ok(/голосом/.test(M.teamCheck("Ovozli javob berish imkoniyatim yo'q", [], 'ovoz bilan ayt')), 'voice refusal caught');
+  eq(M.TOOLS.calc.run(null, { expr: '4*117.28' }, { chatId: 100 }).value, 469.12, 'calc');
+  state.rem = [{ id: 5, chat_id: 100, due_at: new Date(Date.now() + 864e5).toISOString(), text: 'Uma Oil', sent_at: null }];
+  const mv = await M.TOOLS.reminder_move.run(null, { id: 5, when: '2030-01-07T09:00' }, { chatId: 100 });
+  ok(mv.ok && mv.when, 'moved: ' + JSON.stringify(mv));
+  ok(state.rem[0].due_at.startsWith('2030-01-07'), 'due_at changed');
 });

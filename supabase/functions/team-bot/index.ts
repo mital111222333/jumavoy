@@ -18,6 +18,7 @@
 // «Verify JWT» must be off: Telegram sends no Supabase token (the link request is checked here by the login token).
 
 // deno-lint-ignore-file no-explicit-any
+import * as R from './report.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -661,28 +662,28 @@ const STT_WORDS = ['Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'EC
   'qizil', 'binafsha', 'karobka', 'dona', 'litr', 'aksiya', 'narxi', 'chegirma', 'bonus', 'qarz', "to'lov", 'qoldiq', 'ombor', 'zakaz', 'mijoz', 'reja', 'oylik', 'marshrut', 'eslat', 'eslab qol',
   'Captiva', 'Spark', 'Matiz', 'Nexia', 'Cobalt', 'Damas', 'Gentra', 'Lacetti', 'Fargona', 'Namangan', 'Andijon', "Qo'qon", "Marg'ilon", 'Quva'];
 // the vocabulary: fixed words + the agent's own clients (most debt / sales first) — only his cabinet, as everywhere here
-export function sttVocabulary(cab: any) {
-  const out = new Set<string>(STT_WORDS);
+export function sttVocabulary(cab: any, extra: string[] = []) {
+  const out = new Set<string>([...extra.slice(0, 50), ...STT_WORDS]); // the report's names (yesterday's visits, today's route) first
   const cl = [...clientsOf(cab)].sort((x, y) => (n(y.debt) + n(y.sold)) - (n(x.debt) + n(x.sold)));
   for (const c of cl) { if (out.size >= 110) break; if (c?.name) out.add(String(c.name)); }
   return [...out];
 }
-export const cleanHeard = (t: string) => String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '').slice(0, 2000);
+export const cleanHeard = (t: string, max = 2000) => String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '').slice(0, max);
 const stripWake = (t: string) => { const x = String(t || '').replace(/^\s*(jumavoy|jumavoi|джумавой|жумавой|чумовой)\s*[,.!:—–-]*\s*/i, '').trim(); return x || String(t || '').trim(); };
 function partsText(d: any) {
   return (d?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || p.audioTranscription?.text || (p.audioTranscription?.words || []).map((w: any) => w.word).join(' ') || '').join(' ');
 }
 // '' = silence, null = nobody could write it down; every request is counted in the agent's daily limit
-async function transcribe(chatId: number, media: any, cab: any): Promise<string | null> {
+async function transcribe(chatId: number, media: any, cab: any, max = 2000, extra: string[] = []): Promise<string | null> {
   let spent = 0, limit: any = null;
   const stt = CFG.stt();
   try {
     if (stt && stt !== 'off') {
-      const voc = sttVocabulary(cab);
+      const voc = sttVocabulary(cab, extra);
       for (const c of [{ languageCodes: ['uz-UZ', 'ru-RU'], customVocabulary: voc }, { customVocabulary: voc }]) {
         try {
           spent++;
-          const t = cleanHeard(partsText(await gemini({ contents: [{ role: 'user', parts: [media] }], generationConfig: { audioTranscriptionConfig: c } }, { models: [stt] })));
+          const t = cleanHeard(partsText(await gemini({ contents: [{ role: 'user', parts: [media] }], generationConfig: { audioTranscriptionConfig: c } }, { models: [stt] })), max);
           return /^ПУСТО\.?$/i.test(t) ? '' : t;
         } catch (e) {
           if ((e as any).user) { limit = e; break; }
@@ -694,7 +695,7 @@ async function transcribe(chatId: number, media: any, cab: any): Promise<string 
     try {
       spent++;
       const d = await gemini({ contents: [{ role: 'user', parts: [media, { text: TRANSCRIBE }] }], generationConfig: { temperature: 0 } }, { models: [llm, CFG.model(), ...CFG.fallbacks()], think: 'minimal' });
-      const t = cleanHeard(partsText(d));
+      const t = cleanHeard(partsText(d), max);
       return /^ПУСТО\.?$/i.test(t) ? '' : t;
     } catch (e) { if ((e as any).user) limit = e; console.warn('transcribe', redact((e as Error).message)); }
     if (limit) throw limit;
@@ -868,6 +869,7 @@ async function onButton(cq: any): Promise<unknown> {
     if (cab) await refreshPlan(chatId, cab, cq.message.message_id);
     return answer('🔄 Yangilandi');
   }
+  if (data === 'rp:done' || data === 'rp:off') return reportButton(cq, chatId, who, data);
   const [kind, arg] = data.split(':');
   const ask = kind === 'ch' ? choiceOptions(String(cq.message?.text || ''))[+arg - 1] || '' : kind === 'fu' ? FU[arg]?.ask || '' : '';
   if (!ask) return answer('Eskirgan tugma');
@@ -894,6 +896,7 @@ const HELP = `Men sizning kabinetingiz boʻyicha javob beraman (matn yoki ovozli
 
 📋 Chapdagi «Doska» — oʻz vazifalaringiz · 👛 /hamyon — xarajat va kirimlaringiz
 /plan — bugungi reja (ertalab ${CFG.morningHour()}:00 da oʻzi keladi; /morning off — oʻchirish)
+/hisobot — ertalabki hisobot rahbarga (savollar har kuni ertalab oʻzi keladi, ovozli xabar bilan javob bering)
 /voice on|off|auto — ovozli javoblar, /new — yangi suhbat, /limit — bugungi limit, /unlink — botni kabinetdan uzish.
 Я отвечаю и по-русски.`;
 
@@ -936,17 +939,26 @@ export async function handle(u: any): Promise<unknown> {
   const cab = await cabinetOf(who.user_id);
   if (!cab) return say(chatId, 'Kabinetingiz hali tayyor emas — rahbaringiz CRMni yangilashi kerak.\nКабинет ещё не опубликован — его обновляет CRM руководителя.');
   if (/^\/(plan|reja)\b/i.test(text)) { await sendPlan(chatId, cab); return; }
+  if (/^\/(hisobot|otchet)\b/i.test(text)) {
+    if (await askReport(chatId)) return;
+    const open = await openReport(who.user_id);
+    return say(chatId, open ? "Hisobot ochiq — ovozli xabar bilan javob bering, keyin «✅ Yuborish».\nОтчёт открыт — ответьте голосовым." : "Bugungi hisobot allaqachon yuborilgan ✅\nСегодняшний отчёт уже отправлен.", open ? R.questionsKb() : undefined);
+  }
   tg('sendChatAction', { chat_id: chatId, action: 'typing' });
   let parts: any[] = [], qText = text, echo = 0, heard = '';
   const v = m.voice || m.audio;
+  // the morning report takes this answer first (a long voice is fine there); not a report → the usual assistant below
+  const rep = v || (text && !text.startsWith('/')) ? await openReport(who.user_id) : null;
   if (v) {
-    if (n(v.duration) > 180) return say(chatId, 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
+    if (n(v.duration) > (rep ? 600 : 180)) return say(chatId, rep ? 'Ovozli xabar 10 daqiqagacha boʻlsin — boʻlib yuboring. / Голосовое — до 10 минут, разбейте на части.' : 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
     const media = { inlineData: { mimeType: v.mime_type || 'audio/ogg', data: b64(await tgDownload(v.file_id)) } };
-    const h = await transcribe(chatId, media, cab);
+    let h = await transcribe(chatId, media, cab, rep ? 9000 : 2000, rep ? reportNames(rep) : []);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
+    // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
+    if (rep) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...reportNames(rep), ...clientsOf(cab).map(c => c.name)]); }
     heard = h;
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
-    const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${h}»\n\n⏳`, disable_web_page_preview: true });
+    const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
     echo = n(r0?.result?.message_id);
     tg('sendChatAction', { chat_id: chatId, action: 'typing' });
     qText = stripWake(h); parts = [{ text: `[голосовое, распознано] ${qText}` }];
@@ -961,7 +973,21 @@ export async function handle(u: any): Promise<unknown> {
     echo = n(r0?.result?.message_id);
   } else return say(chatId, 'Matn yoki ovozli xabar yuboring. / Пришлите текст или голосовое.');
   let r: any;
-  const gone = () => echo ? (v ? tg('editMessageText', { chat_id: chatId, message_id: echo, text: `🎤 «${heard}»` }) : tg('deleteMessage', { chat_id: chatId, message_id: echo })) : null;
+  const shown = cut(heard, 1500);
+  const gone = () => echo ? (v ? tg('editMessageText', { chat_id: chatId, message_id: echo, text: `🎤 «${shown}»` }) : tg('deleteMessage', { chat_id: chatId, message_id: echo })) : null;
+  if (rep && !m.photo?.length) {
+    let rr: { text: string; kb?: any } | null;
+    // every piece is kept with its time and kind: «[08:41 🎤] …» / «[08:43 ✍️] …»
+    try { rr = await reportStep(chatId, cab, rep, `[${localParts().time} ${v ? '🎤' : '✍️'}] ${v ? heard : text}`); }
+    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: R.followKb() }; }
+    if (rr) {
+      const outR = v ? `🎤 «${shown}»\n\n${rr.text}` : rr.text;
+      const okR = echo && outR.length <= 4000 && (await tg('editMessageText', { chat_id: chatId, message_id: echo, text: outR, disable_web_page_preview: true, ...(rr.kb ? { reply_markup: rr.kb } : {}) }))?.ok;
+      if (!okR) { await gone(); await say(chatId, rr.text, rr.kb); }
+      await saveTurn(chatId, qText, rr.text, 'report');
+      return;
+    }
+  }
   try { r = await ask(chatId, cab, parts, qText); }
   catch (e) { await gone(); throw e; }
   const body = r.text.replace(/^🎤\s*«[^»]*»\s*/, '');
@@ -992,13 +1018,227 @@ export async function linkApi(req: Request) {
   return json({ url: `https://t.me/${name}?start=${code}`, linked });
 }
 
+// ───────────────────────────── the morning report (01.12.2026): questions → the agent's voice → a card for the supervisor ─────────────────────────────
+// report.ts holds the rules (texts, parsing, red flags) and is covered by tests. Here: the schedule, the table team_reports
+// (migration 20261201000001_team_reports.sql), Gemini and Telegram. At TEAM_REPORT_AT (08:30) every linked agent gets the
+// questions with his own CRM numbers of the last working day; he answers by voice; the AI turns the words into fields; one
+// round of follow-up questions if something important is missing; then the supervisor gets the card in HIS JUMAVOY (bot ai-bot:
+// the project secret TG_TOKEN, chat TEAM_REPORT_CHAT or the first of ALLOWED_USERS). TEAM_REPORT_REMIND (08:45) reminds the silent;
+// at TEAM_REPORT_DEADLINE (09:00) answered
+// reports go out, the silent ones become «missed» and the supervisor gets one list. Late answers are taken until 14:00.
+// Competitor facts go to the owner's client base (ai_client_info), promised payments become reminders for the agent.
+// 01.12 (2): times 8:30 / 8:45 / 9:00 (owner); the questions name every client the agent visited yesterday (LINKO visits) and
+// today's LINKO route with what he promised there; the voice is written down by the speech model with those names, then
+// corrected by a Flash model (polishPrompt); every piece is kept with its time in team_reports.transcript; reports and the
+// agents' chat older than KEEP_DAYS (31) are deleted once a day — the database does not grow.
+const RCFG = {
+  on: () => env('TEAM_REPORT', 'on') !== 'off',
+  at: () => R.hhmm(env('TEAM_REPORT_AT'), R.REPORT_AT),
+  remind: () => R.hhmm(env('TEAM_REPORT_REMIND'), R.REPORT_REMIND),
+  deadline: () => R.hhmm(env('TEAM_REPORT_DEADLINE'), R.REPORT_DEADLINE),
+  polish: () => env('TEAM_REPORT_POLISH', 'on') !== 'off',
+  // LINKO visits: the CRM auto-loader writes them to the private data repository (the same GH_TOKEN the owner's JUMAVOY reads)
+  ghToken: () => env('GH_TOKEN'), ghOwner: () => env('GH_OWNER', 'mital111222333'), ghRepo: () => env('GH_REPO', 'mitalcrm-data'),
+  until: () => R.hhmm(env('TEAM_REPORT_UNTIL'), R.REPORT_LATE_UNTIL), // late answers are taken until then
+  ownerToken: () => env('TG_TOKEN'),
+  ownerChat: () => env('TEAM_REPORT_CHAT') || env('ALLOWED_USERS').split(/[,\s]+/).filter(Boolean)[0] || '',
+};
+const RSEL = 'id,user_id,chat_id,agent,day,about,status,transcript,data,data_len,facts,followups,reminded_at,owner_sent_at';
+const nowIso = () => new Date().toISOString();
+const hasData = (d: any) => d && Array.isArray(d.visits) ? d : null;
+// to the supervisor, through his own JUMAVOY bot (the team bot cannot write to him: he never linked it)
+export async function ownerSay(text: string) {
+  const tok = RCFG.ownerToken(), chat = RCFG.ownerChat();
+  if (!tok || !chat) { console.warn('report: no TG_TOKEN / owner chat — the card is not sent'); return false; }
+  let ok = true;
+  for (let i = 0; i < text.length;) {
+    let j = Math.min(text.length, i + 4000);
+    if (j < text.length) { const nl = text.lastIndexOf('\n', j); if (nl > i + 2000) j = nl + 1; }
+    try {
+      const r = await fetchT(`https://api.telegram.org/bot${tok}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(i, j), disable_web_page_preview: true }) }, 30000);
+      ok = ok && r.ok; await r.body?.cancel().catch(() => {});
+    } catch (e) { ok = false; console.warn('report: owner', redact((e as Error).message)); }
+    i = j;
+  }
+  return ok;
+}
+// this morning's report of the agent that still takes answers (asked / open; a «missed» one too, until 14:00)
+export async function openReport(uid: string) {
+  const p = localParts(); if (p.time >= RCFG.until()) return null;
+  return ((await sb(`team_reports?user_id=eq.${uid}&day=eq.${p.date}&status=in.(asked,open,missed)&select=${RSEL}`).catch(() => [])) || [])[0] || null;
+}
+// LINKO visits of a day: today — linko-visits.json (refreshed every 30 min), an earlier day — archive/YYYY/MM/DAY/visits.json.gz.
+// Cached 10 minutes (a past day — 6 hours). null — no token / no file: the questions are then general, nothing breaks.
+const VISITS = new Map<string, { at: number; v: any }>();
+export const _resetVisits = () => VISITS.clear(); // tests only
+export async function linkoVisits(day: string): Promise<any | null> {
+  const c = VISITS.get(day), ttl = day === todayStr() ? 600e3 : 6 * 3600e3;
+  if (c && Date.now() - c.at < ttl) return c.v;
+  const tok = RCFG.ghToken(); if (!tok) return null;
+  const path = day === todayStr() ? 'linko-visits.json' : `archive/${day.slice(0, 4)}/${day.slice(5, 7)}/${day}/visits.json.gz`;
+  let v: any = null;
+  try {
+    const r = await fetchT(`https://api.github.com/repos/${q(RCFG.ghOwner())}/${q(RCFG.ghRepo())}/contents/${path}`, { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'jumavoy-team-bot' } }, 20000);
+    if (r.ok) {
+      const buf = new Uint8Array(await r.arrayBuffer());
+      const text = buf[0] === 0x1f && buf[1] === 0x8b ? await new Response(new Blob([buf as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(buf);
+      v = JSON.parse(text); if (v?.day && v.day !== day) v = null;
+    } else { await r.body?.cancel().catch(() => {}); if (r.status !== 404) console.warn('report: visits', day, r.status); }
+  } catch (e) { console.warn('report: visits', day, redact((e as Error).message)); }
+  VISITS.set(day, { at: Date.now(), v }); return v;
+}
+// the names the speech model must hear right: yesterday's visited clients and today's route first
+const reportNames = (rep: any) => [...new Set<string>([...(rep?.facts?.visited || []).map((v: any) => v.client), ...(rep?.facts?.route_today || [])].filter(Boolean))];
+// the speech model's words → corrected Uzbek Latin with the right client names (one cheap text request); the raw text if it fails
+async function polishReport(chatId: number, raw: string, names: string[]) {
+  if (!RCFG.polish() || raw.length < 20) return raw;
+  try {
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: R.polishPrompt(raw, names) }] }], generationConfig: { temperature: 0 } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'minimal' });
+    const t = cleanHeard(partsText(d), 9000);
+    // a «correction» that lost or invented a lot is not trusted
+    return t && t.length > raw.length * 0.6 && t.length < raw.length * 1.6 ? t : raw;
+  } catch (e) { if ((e as any).user) throw e; console.warn('report: polish', redact((e as Error).message)); return raw; }
+  finally { await usage(chatId, 1); }
+}
+const clientMatcher = (cab: any) => (name: string) => { const h = findClient(cab, name); return h[0] && h[0].s >= 0.6 ? h[0].x : null; };
+async function extractReport(chatId: number, cab: any, rep: any, transcript: string) {
+  const prompt = R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups) });
+  try {
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'low' });
+    return R.parseExtract(partsText(d), clientMatcher(cab));
+  } finally { await usage(chatId, 1); }
+}
+// ask once a morning: the unique (user_id, day) makes a second tick (or /hisobot) a no-op
+export async function askReport(chatId: number) {
+  const who = await whoIs(chatId); if (!who) return false;
+  const cab = await cabinetOf(who.user_id); if (!cab) return false;
+  const p = localParts(), about = R.aboutDay(p.date), agent = cab.agent || who.name;
+  const [yv, tv, prev] = await Promise.all([linkoVisits(about), linkoVisits(p.date),
+    sb(`team_reports?user_id=eq.${who.user_id}&day=gte.${R.addDays(p.date, -30)}&day=lt.${p.date}&select=day,about,data`).catch(() => [])]);
+  const planned = R.plannedOf(tv, agent), route0 = R.dayFacts(cab, about, p.date, { planned }).route_today;
+  const facts = R.dayFacts(cab, about, p.date, { visited: R.visitedOf(yv, agent), planned, steps: R.nextSteps(prev || [], route0, p.date) });
+  const row = await sb('team_reports?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { user_id: who.user_id, chat_id: chatId, agent, day: p.date, about, facts } }).catch(e => { console.warn('report: insert', redact(e.message)); return null; });
+  if (!row?.length) return false;
+  await say(chatId, R.questionsText(agent, facts), R.questionsKb());
+  return true;
+}
+// one answer of the agent (text, or voice already written down). null → it is not a report: the normal assistant answers it.
+export async function reportStep(chatId: number, cab: any, rep: any, said: string): Promise<{ text: string; kb?: any } | null> {
+  const before = String(rep.transcript || '');
+  const full = String((await sb('rpc/team_report_append', { method: 'POST', body: { p_id: rep.id, p_text: said.slice(0, 6000) } })) || said);
+  const d = await extractReport(chatId, cab, rep, full);
+  if (d && !d.is_report) {
+    // «qarzim qancha?» in the middle of the morning: the words leave the report, the assistant answers as usual
+    if (!before) await sb(`team_reports?id=eq.${rep.id}&data_len=eq.0`, { method: 'PATCH', body: { transcript: '', status: rep.status } }).catch(() => {});
+    return null;
+  }
+  if (!d) return { text: "Qabul qildim ✅ Davom eting yoki «✅ Yuborish» ni bosing.", kb: R.followKb() };
+  // several voices in a row: only the reading of the longest transcript is kept
+  const saved = await sb(`team_reports?id=eq.${rep.id}&data_len=lt.${full.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data: d, data_len: full.length } }).catch(() => []);
+  if (!saved?.length) return { text: 'Qabul qildim ✅', kb: R.followKb() };
+  if (d.missing.length && n(rep.followups) < 1) {
+    await sb(`team_reports?id=eq.${rep.id}`, { method: 'PATCH', body: { followups: n(rep.followups) + 1 } });
+    return { text: R.followText(d), kb: R.followKb() };
+  }
+  const ok = await finishReport(saved[0], cab, rep.status === 'missed' || localParts().time >= RCFG.deadline());
+  return { text: ok ? R.agentDoneText(rep.agent || cab.agent, d) : 'Qabul qildim ✅' };
+}
+// the report is closed once (conditional update) → the card to the supervisor, competitor facts, payment reminders
+export async function finishReport(rep: any, cab: any | null, late: boolean) {
+  const done = await sb(`team_reports?id=eq.${rep.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso() } }).catch(() => []);
+  if (!done?.length) return false;
+  const row = done[0], d = hasData(row.data);
+  const prev = (await sb(`team_reports?user_id=eq.${row.user_id}&day=gte.${R.addDays(row.about, -14)}&day=lt.${row.day}&select=day,data`).catch(() => [])) || [];
+  const checks = cab ? R.promiseCheck(prev, cab, row.about) : [];
+  if (await ownerSay(R.ownerCard({ agent: row.agent, about: row.about, facts: row.facts, data: d, checks, late }))) await sb(`team_reports?id=eq.${row.id}`, { method: 'PATCH', body: { owner_sent_at: nowIso() } }).catch(() => {});
+  if (d) {
+    await saveClientFacts(row, cab, d).catch(e => console.warn('report: client facts', redact(e.message)));
+    await promiseReminders(row, d).catch(e => console.warn('report: reminders', redact(e.message)));
+  }
+  return true;
+}
+async function saveClientFacts(row: any, cab: any, d: R.Extract) {
+  const facts = R.clientFacts(d, row.agent, row.day); if (!facts.length) return;
+  const owner = (await sb(`agent_cabinets?agent_id=eq.${row.user_id}&select=updated_by`))?.[0]?.updated_by || null, chat = Number(RCFG.ownerChat()) || null;
+  if (!owner && !chat) return;
+  const crm = new Set(clientsOf(cab).map(c => c.name)), scope = owner ? `owner_id=eq.${owner}` : `chat_id=eq.${chat}`;
+  const ins = (await sb('ai_client_info', { method: 'POST', prefer: 'return=representation', body: facts.map(f => ({ ...f, chat_id: chat, owner_id: owner, crm_client: crm.has(f.client) ? f.client : null, source: 'bot' })) })) || [];
+  // an older fact with the same client + category + product + supplier is marked replaced — history stays, as in the owner's bot
+  for (const r of ins) {
+    const old = (await sb(`ai_client_info?${scope}&client=eq.${q(r.client)}&category=eq.${r.category}&subject=eq.${q(r.subject)}&party=eq.${q(r.party)}&side=eq.${q(r.side || '')}&replaced_by=is.null&id=neq.${r.id}&select=id`)) || [];
+    if (old.length) await sb(`ai_client_info?id=in.(${old.map((o: any) => o.id).join(',')})`, { method: 'PATCH', body: { replaced_by: r.id } });
+  }
+}
+async function promiseReminders(row: any, d: R.Extract) {
+  const t = todayStr(), rows = d.promises.filter(p => p.date && p.date >= t).slice(0, 10).map(p => {
+    const at = localToUtc(`${p.date}T09:30`);
+    return at && at.getTime() > Date.now() ? { chat_id: row.chat_id, due_at: at.toISOString(), text: `💵 ${p.client} bugun ${p.amount ? R.money(p.amount, p.currency) + ' ' : ''}to'lashini aytgan edi (ertalabki hisobotingizdan).`, repeat: 'none' } : null;
+  }).filter(Boolean);
+  if (rows.length) await sb('team_reminders', { method: 'POST', body: rows });
+}
+async function reportButton(cq: any, chatId: number, who: any, data: string) {
+  const answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: cq.id, text: text.slice(0, 190) });
+  const rep = await openReport(who.user_id);
+  if (!rep) return answer('Hisobot yopilgan / Отчёт уже закрыт');
+  const unbutton = () => tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+  if (data === 'rp:off') {
+    if (rep.transcript) return answer("Hisobot boshlangan — «✅ Yuborish» ni bosing");
+    await sb(`team_reports?id=eq.${rep.id}&status=in.(asked,missed)`, { method: 'PATCH', body: { status: 'off', done_at: nowIso() } });
+    await unbutton(); await answer('🏖');
+    return say(chatId, 'Tushunarli, rahbarga aytaman. Yaxshi dam oling! 🏖');
+  }
+  if (!rep.transcript) return answer('Avval ovozli xabar bilan javob bering');
+  await unbutton(); await answer('Yuborilyapti…');
+  const ok = await finishReport(rep, await cabinetOf(who.user_id), rep.status === 'missed' || localParts().time >= RCFG.deadline());
+  return say(chatId, ok ? R.agentDoneText(rep.agent, hasData(rep.data)) : 'Hisobot allaqachon yuborilgan ✅');
+}
+// once a day: reports (with the written-down voice), the agents' chat and sent reminders older than a month are deleted
+let CLEANED = '';
+export async function cleanup(force = false) {
+  const t = todayStr(); if (CLEANED === t && !force) return; CLEANED = t;
+  const day = R.addDays(t, -R.KEEP_DAYS), at = q(new Date(Date.parse(day + 'T00:00:00Z')).toISOString());
+  await sb(`team_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reports', redact(e.message)));
+  await sb(`team_messages?created_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup messages', redact(e.message)));
+  await sb(`team_reminders?sent_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reminders', redact(e.message)));
+}
+// every minute from TEAM_REPORT_AT to 14:00, not on Sunday
+async function reportTick() {
+  await cleanup();
+  if (!RCFG.on()) return;
+  const p = localParts(), at = RCFG.at(), dl = RCFG.deadline();
+  if (R.isSunday(p.date) || p.time < at || p.time >= RCFG.until()) return;
+  if (p.time < dl) {
+    const [users, have] = await Promise.all([sb('team_users?select=chat_id,user_id'), sb(`team_reports?day=eq.${p.date}&select=user_id`)]);
+    const got = new Set((have || []).map((r: any) => r.user_id));
+    for (const u of users || []) if (!got.has(u.user_id)) await askReport(u.chat_id).catch(e => console.warn('report: ask', redact(e.message)));
+    // 8:45 — one reminder to whoever has not answered yet
+    if (p.time >= RCFG.remind()) for (const r of (await sb(`team_reports?day=eq.${p.date}&status=eq.asked&reminded_at=is.null&select=id,chat_id,agent`)) || []) {
+      const c = await sb(`team_reports?id=eq.${r.id}&reminded_at=is.null`, { method: 'PATCH', prefer: 'return=representation', body: { reminded_at: nowIso() } }).catch(() => []);
+      if (c?.length && await whoIs(r.chat_id)) await say(r.chat_id, R.REMIND_TEXT(r.agent), R.questionsKb());
+    }
+    return;
+  }
+  // the deadline: answered → the card goes now (with what is there); silent → «missed», and one list to the supervisor
+  for (const r of (await sb(`team_reports?day=eq.${p.date}&status=in.(asked,open)&select=${RSEL}`)) || []) {
+    if (r.status === 'open' && r.transcript) { if (await finishReport(r, await cabinetOf(r.user_id), false)) await say(r.chat_id, R.agentDoneText(r.agent, hasData(r.data))); }
+    else {
+      // 9:00 — the last word to the silent one: the supervisor is told «no report», a late answer still reaches him
+      const m = await sb(`team_reports?id=eq.${r.id}&status=eq.asked`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'missed' } }).catch(() => []);
+      if (m?.length && await whoIs(r.chat_id)) await say(r.chat_id, R.LAST_TEXT(r.agent), R.questionsKb());
+    }
+  }
+  const miss = (await sb(`team_reports?day=eq.${p.date}&status=in.(missed,off)&owner_sent_at=is.null&select=id,agent,status`)) || [];
+  const txt = R.digestText(miss, p.date);
+  if (txt) { await ownerSay(txt); await sb(`team_reports?id=in.(${miss.map((r: any) => r.id).join(',')})`, { method: 'PATCH', body: { owner_sent_at: nowIso() } }); }
+}
+
 // ───────────────────────────── schedule: reminders (pg_cron every minute) ─────────────────────────────
 let HOOKED = false;
 async function ensureWebhook() {
   if (HOOKED) return; HOOKED = true;
   const url = `${CFG.sbUrl()}/functions/v1/team-bot`;
   // the command menu is refreshed once per start of the function (new commands reach bots that were set up earlier)
-  await tg('setMyCommands', { commands: [{ command: 'plan', description: 'Bugungi reja / План на сегодня' }, { command: 'hamyon', description: 'Hamyon / Кошелёк' }, { command: 'help', description: 'Nimalarni bilaman / Что я умею' }, { command: 'voice', description: 'Ovozli javob / Голосовые ответы' }, { command: 'morning', description: 'Ertalabki reja / Утренний план' }, { command: 'new', description: 'Yangi suhbat / Новый разговор' }, { command: 'limit', description: 'Bugungi limit / Лимит на сегодня' }] });
+  await tg('setMyCommands', { commands: [{ command: 'plan', description: 'Bugungi reja / План на сегодня' }, { command: 'hisobot', description: 'Ertalabki hisobot / Утренний отчёт' }, { command: 'hamyon', description: 'Hamyon / Кошелёк' }, { command: 'help', description: 'Nimalarni bilaman / Что я умею' }, { command: 'voice', description: 'Ovozli javob / Голосовые ответы' }, { command: 'morning', description: 'Ertalabki reja / Утренний план' }, { command: 'new', description: 'Yangi suhbat / Новый разговор' }, { command: 'limit', description: 'Bugungi limit / Лимит на сегодня' }] });
   const info = await tg('getWebhookInfo', {});
   // button presses (callback_query) came in 24.11: a webhook set earlier without them is set again
   if (info?.result?.url === url && (info.result.allowed_updates || []).includes('callback_query')) return;
@@ -1009,6 +1249,7 @@ async function tick() {
   if (!CFG.tg()) return 'no token';
   await ensureWebhook();
   await ensurePlans().catch(e => console.warn('plans', redact((e as Error).message)));
+  await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
   const due = (await sb(`team_reminders?sent_at=is.null&due_at=lte.${q(new Date().toISOString())}&order=due_at&limit=50`)) || [];
   let sent = 0;
   for (const r of due) {

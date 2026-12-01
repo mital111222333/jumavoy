@@ -84,10 +84,23 @@ function reset() {
   }
   // a tiny PostgREST for the agent's own board and wallet (eq / gte / lte / or, limit)
   const tbl = path.split('?')[0];
-  if (tbl === 'team_tasks' || tbl === 'team_wallet') {
+  if (path === 'rpc/team_report_append') { const r = (state.team_reports || []).find((x: any) => x.id === body.p_id); if (!r) return J(null); r.transcript = r.transcript ? r.transcript + '\n' + body.p_text : body.p_text; if (['asked', 'missed'].includes(r.status)) r.status = 'open'; return J(r.transcript); }
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
-    const t1 = (r: any, k: string, e: string) => { const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k]; if (a == null) return false; const c = String(a).localeCompare(v, 'en', { numeric: true }); return op === 'eq' ? String(a) === v : op === 'gte' ? c >= 0 : op === 'lte' ? c <= 0 : false; };
-    const hit = () => st.filter((r: any) => [...sp].every(([k, v]) => ['select', 'order', 'limit'].includes(k) ? true : k === 'or' ? v.slice(1, -1).split(',').some(c => { const j = c.indexOf('.'); return t1(r, c.slice(0, j), c.slice(j + 1)); }) : t1(r, k, v)));
+    const t1 = (r: any, k: string, e: string) => {
+      const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
+      if (op === 'is') return v === 'null' ? a == null : String(a) === v;
+      if (op === 'in') return v.slice(1, -1).split(',').includes(String(a));
+      if (a == null) return op === 'neq';
+      const c = String(a).localeCompare(v, 'en', { numeric: true });
+      return op === 'eq' ? String(a) === v : op === 'neq' ? String(a) !== v : op === 'gte' ? c >= 0 : op === 'lte' ? c <= 0 : op === 'lt' ? c < 0 : op === 'gt' ? c > 0 : false;
+    };
+    const hit = () => st.filter((r: any) => [...sp].every(([k, v]) => ['select', 'order', 'limit', 'on_conflict'].includes(k) ? true : k === 'or' ? v.slice(1, -1).split(',').some(c => { const j = c.indexOf('.'); return t1(r, c.slice(0, j), c.slice(j + 1)); }) : t1(r, k, v)));
+    if (method === 'POST' && tbl === 'team_reports') {
+      if (st.some((r: any) => r.user_id === body.user_id && r.day === body.day)) return J([], 201); // unique (user_id, day) + ignore-duplicates
+      const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, reminded_at: null, owner_sent_at: null, ...body }; st.push(row); return J([row], 201);
+    }
+    if (method === 'POST' && Array.isArray(body)) { const rows = body.map((b: any) => ({ id: (state.seq = (state.seq || 0) + 1), replaced_by: null, created_at: new Date().toISOString(), ...b })); st.push(...rows); return J(rows, 201); }
     if (method === 'POST') { const row = { id: (state.seq = (state.seq || 0) + 1), created_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201); }
     if (method === 'PATCH') { const h = hit(); for (const r of h) Object.assign(r, body); return J(h); }
     if (method === 'DELETE') { const h = hit(); state[tbl] = st.filter((r: any) => !h.includes(r)); return J(h); }
@@ -398,4 +411,170 @@ Deno.test('24.11 the agent\'s OWN board and wallet: tools, Mini App signed by th
   // buttons: board / wallet under such answers and in the pinned plan
   ok(JSON.stringify(M.followKeyboard(['wallet_add'], 'x')).includes('wallet.html?api='), 'wallet button');
   ok(M.tasksUrl().includes(encodeURIComponent('/functions/v1/team-bot')), 'the board talks to the team bot, not the owner\'s');
+});
+
+// ───────────── 01.12: the morning report — questions, the agent's answer → fields, a card for the supervisor ─────────────
+const R = await import('./report.ts');
+const gem = (text: string) => ({ candidates: [{ content: { role: 'model', parts: [{ text }] } }] });
+const EXTRACT = (over: any = {}) => JSON.stringify({
+  is_report: true,
+  visits: [{ client: 'fozilxon', result: 'обещал оплатить, взял 2 коробки', ordered: 1, paid: null }],
+  promises: [{ client: 'Фозилхон', amount: 300, currency: 'USD', date: addD(2), note: '' }],
+  competitors: [{ client: 'Nasibilloh', competitor: 'Ravshan Oil', product: 'ZOON 5W-30 4L', price: 85000, unit: 'шт' }],
+  problems: ['нет 10W-40 на складе'], requests: ['прайс для Насибиллоха'],
+  plan: { clients: 8, collect: 500, collect_currency: 'USD', orders: 6, note: '' },
+  said: { orders: 1, paid: 250, currency: 'USD' }, missing: [], summary: 'День нормальный.', ...over,
+});
+const withOwner = () => { E.set('TG_TOKEN', '999:owner-token'); E.set('ALLOWED_USERS', '777'); E.set('TEAM_REPORT_UNTIL', '23:59'); };
+
+Deno.test('report rules: the day it is about, CRM facts, parsing, flags, the card', () => {
+  eq(R.aboutDay('2026-12-07'), '2026-12-05', 'Monday → Saturday'); eq(R.aboutDay('2026-12-03'), '2026-12-02');
+  eq(R.hhmm('7:30', '07:30'), '07:30'); eq(R.hhmm('06:45', '07:30'), '06:45');
+  const f = R.dayFacts(CAB_A, addD(-4), today);
+  eq(f.pays, [{ client: 'Fozilxon Fargona', s: 100 }]); eq(f.orders.length, 0);
+  const q = R.questionsText('Fozil Agentov', f); ok(q.includes('Fozil aka') && q.includes("to'lov 1 ta — $100") && q.includes('raqobatchi') && q.includes('9:00'), q);
+  const match = (s: string) => ({ fozilxon: 'Fozilxon Fargona', 'Фозилхон': 'Fozilxon Fargona', Nasibilloh: 'Nasibilloh Quva' } as any)[s] || null;
+  const d = R.parseExtract('```json\n' + EXTRACT({ competitors: [{ client: 'Nasibilloh', competitor: 'Ravshan Oil', product: 'ZOON', price: 85000 }] }) + '\n```', match)!;
+  eq(d.visits[0].client, 'Fozilxon Fargona'); eq(d.promises[0].client, 'Fozilxon Fargona', 'Cyrillic name → CRM name');
+  eq(d.competitors[0].currency, 'UZS', '85 000 without a currency is sum'); eq(R.parseExtract('not json'), null);
+  const fl = R.flags({ ...f, pays_sum: 100, orders: [], visits_plan: 4, visits_done: 2, target: { sell: 0, collect: 1000 } }, d, [{ client: 'Iqbol Fargona', amount: 50, currency: 'USD', date: addD(-1), paid: 0, ok: false }]);
+  ok(fl.some(x => x.includes('собрал $250, по CRM $100')), fl.join('|'));
+  ok(fl.some(x => x.includes('заказов 1, по CRM 0')) && fl.some(x => x.includes('Iqbol Fargona') && x.includes('оплаты нет')) && fl.some(x => x.includes('по плану 4, отмечено 2')) && fl.some(x => x.includes('План сбора')), fl.join('|'));
+  const card = R.ownerCard({ agent: 'Fozil Agentov', about: addD(-1), facts: f, data: d, checks: [] });
+  ok(card.startsWith('🔴 Отчёт: Fozil Agentov') && card.includes('🥊 Конкуренты') && card.includes('ZOON у «Ravshan Oil» по 85 000 сум') && card.includes('💵 Обещания') && card.includes('📋 Сегодня: 8 клиентов'), card);
+  ok(R.ownerCard({ agent: 'X', about: addD(-1), facts: f, data: null, checks: [] }).includes('не ответил'));
+  eq(R.digestText([{ agent: 'A', status: 'missed' }, { agent: 'B', status: 'off' }], today).split('\n').length, 3);
+  const pc = R.promiseCheck([{ day: addD(-5), data: { promises: [{ client: 'Fozilxon Fargona', amount: 100, currency: 'USD', date: addD(-2) }] } }], CAB_A, addD(-1));
+  eq(pc[0].ok, true, 'paid $100 on day -4, after the promise of day -5');
+  eq(R.clientFacts(d, 'Fozil', today)[0].category, 'price');
+});
+
+Deno.test("report flow: asked once a morning, the answer is read, the card goes to the supervisor's JUMAVOY", async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  eq(await M.askReport(100), true);
+  eq(await M.askReport(100), false, 'the second tick / /hisobot does not ask again');
+  const qmsg = state.sent.at(-1); ok(qmsg.text.includes('Ertalabki hisobot') && JSON.stringify(qmsg.reply_markup).includes('rp:done'), qmsg.text);
+  eq(state.team_reports.length, 1); eq(state.team_reports[0].about, R.aboutDay(today));
+  state.gemini.push(gem(EXTRACT()));
+  await M.handle({ update_id: 9001, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "Kecha Fozilxonda bo'ldim, juma kuni 300 dollar beradi. Nasibillohda ZOON 85 mingdan turibdi." } });
+  const rep = state.team_reports[0];
+  eq(rep.status, 'done'); ok(rep.transcript.includes('Fozilxonda')); eq(rep.data.promises[0].client, 'Fozilxon Fargona');
+  const owner = calls.filter(c => c.url.includes('bot999:owner-token/sendMessage'));
+  eq(owner.length, 1); eq(owner[0].body.chat_id, '777'); ok(owner[0].body.text.includes('Отчёт: Fozil Agentov') && owner[0].body.text.includes('Ravshan Oil'), owner[0].body.text);
+  ok(rep.owner_sent_at, 'marked as sent');
+  const ci = state.ai_client_info || []; eq(ci.length, 1); eq(ci[0].client, 'Nasibilloh Quva'); eq(ci[0].crm_client, 'Nasibilloh Quva'); eq(ci[0].chat_id, 777); ok(ci[0].detail.includes('со слов агента'));
+  ok((state.rem || []).some((r: any) => r.chat_id === 100 && r.text.includes('Fozilxon Fargona bugun $300')), 'a reminder on the promised day');
+  ok((state.edits || []).some((e: any) => e.text.includes('Rahmat, Fozil aka')), 'the agent is thanked');
+  ok(!(state.keys || []).includes('OWNERKEY'), 'team keys only');
+});
+
+Deno.test('report flow: an ordinary question in the morning is answered as usual; missing answers get one round of follow-ups', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  await M.askReport(100);
+  state.gemini.push(gem(JSON.stringify({ is_report: false })), gem('Qarzingiz: ...'));
+  await M.handle({ update_id: 9002, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: 'Fozilxonning qarzi qancha?' } });
+  eq(state.team_reports[0].transcript, '', 'the question left the report'); eq(state.team_reports[0].status, 'asked');
+  ok(!calls.some(c => c.url.includes('bot999')), 'nothing to the supervisor yet');
+  state.gemini.push(gem(EXTRACT({ missing: ["Bugun qancha yig'asiz?"] })));
+  await M.handle({ update_id: 9003, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "Kecha Fozilxonda bo'ldim" } });
+  eq(state.team_reports[0].followups, 1); eq(state.team_reports[0].status, 'open');
+  ok((state.edits || []).some((e: any) => e.text.includes("Bugun qancha yig'asiz?")), 'the follow-up question');
+  state.gemini.push(gem(EXTRACT({ missing: ['yana?'] })));
+  await M.handle({ update_id: 9004, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "500 dollar yig'aman" } });
+  eq(state.team_reports[0].status, 'done', 'no second round of questions'); eq(calls.filter(c => c.url.includes('bot999')).length, 1);
+});
+
+Deno.test('report buttons: «not working today» and «send» with what is there', async () => {
+  reset(); withOwner();
+  await M.askReport(100);
+  const cq = (data: string) => ({ update_id: Date.now(), callback_query: { id: 'q', data, from: { id: 100 }, message: { message_id: 5, chat: { id: 100 }, text: '' } } });
+  await M.handle(cq('rp:done'));
+  eq(state.team_reports[0].status, 'asked', 'nothing to send yet');
+  await M.handle(cq('rp:off'));
+  eq(state.team_reports[0].status, 'off'); ok(state.sent.at(-1).text.includes('dam oling'), state.sent.at(-1).text);
+  reset(); withOwner();
+  await M.askReport(100);
+  Object.assign(state.team_reports[0], { status: 'open', transcript: 'kecha 3 ta mijoz', data: JSON.parse(EXTRACT()), data_len: 16 });
+  await M.handle(cq('rp:done'));
+  eq(state.team_reports[0].status, 'done'); eq(calls.filter(c => c.url.includes('bot999')).length, 1);
+});
+
+// ───────────── 01.12 (2): questions about every client visited yesterday (LINKO), today's route with promises, 8:30/8:45/9:00,
+// the voice corrected with those names, a month of storage ─────────────
+const ABOUT = R.aboutDay(today);
+const YESTERDAY_FILE = { day: ABOUT, agents: { 5: { name: 'Fozil Agentov', plan: [
+  { market: { name: 'Fozilxon Fargona' }, plans: [{ type: 'visit', status: 'done' }, { type: 'payment', status: 'done' }] },
+  { market: { name: 'Nasibilloh Quva' }, plans: [{ type: 'rejection', status: 'done', text: 'Отказ: tovar bor' }] },
+  { market: { name: 'Iqbol Fargona' }, plans: [{ type: 'visit', status: 'undone' }] },
+  { market: { name: 'Fozil 007' }, plans: [{ type: 'visit', status: 'done' }] },
+] }, 6: { name: 'Other Agent', plan: [{ market: { name: 'SECRET CLIENT B' }, plans: [{ type: 'visit', status: 'done' }] }] } } };
+const TODAY_FILE = { day: today, agents: { 5: { name: 'Fozil Agentov', plan: [{ market: { name: 'Iqbol Fargona' }, plans: [] }, { market: { name: 'Nasibilloh Quva' }, plans: [] }] } } };
+const gz = async (v: any) => new Uint8Array(await new Response(new Blob([JSON.stringify(v)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+const realFetch = (globalThis as any).fetch;
+async function withGithub(fn: () => Promise<void>) {
+  E.set('GH_TOKEN', 'ghp_testtoken1234567890');
+  const yz = await gz(YESTERDAY_FILE);
+  (globalThis as any).fetch = async (input: any, init: any = {}) => {
+    const url = String(input);
+    if (url.startsWith('https://api.github.com/')) {
+      calls.push({ url, method: 'GET' });
+      if (url.endsWith('/contents/linko-visits.json')) return new Response(JSON.stringify(TODAY_FILE), { status: 200 });
+      if (url.endsWith(`/contents/archive/${ABOUT.slice(0, 4)}/${ABOUT.slice(5, 7)}/${ABOUT}/visits.json.gz`)) return new Response(yz, { status: 200 });
+      return new Response('{}', { status: 404 });
+    }
+    return realFetch(input, init);
+  };
+  try { M._resetVisits(); await fn(); } finally { (globalThis as any).fetch = realFetch; E.delete('GH_TOKEN'); M._resetVisits(); }
+}
+
+Deno.test('report times: questions 8:30, reminder 8:45, everybody by 9:00; a month of storage', () => {
+  eq([R.REPORT_AT, R.REPORT_REMIND, R.REPORT_DEADLINE], ['08:30', '08:45', '09:00']); eq(R.KEEP_DAYS, 31);
+  eq(R.LAST_TEXT('Fozil Agentov').includes('9:00'), true);
+});
+
+Deno.test("LINKO visits: only clients really visited, without the «007» test shop; today's plan; promises for today's route", () => {
+  eq(R.visitedOf(YESTERDAY_FILE, 'Fozil Agentov'), [{ client: 'Fozilxon Fargona', acts: ['payment'], why: '' }, { client: 'Nasibilloh Quva', acts: ['rejection'], why: 'tovar bor' }]);
+  eq(R.visitedOf(YESTERDAY_FILE, 'Nobody'), null); eq(R.visitedOf(null, 'Fozil Agentov'), null);
+  eq(R.plannedOf(TODAY_FILE, 'Fozil Agentov'), ['Iqbol Fargona', 'Nasibilloh Quva']);
+  const prev = [{ day: addD(-3), about: addD(-4), data: { visits: [{ client: 'Iqbol Fargona', next: 'eski prays' }] } },
+                { day: addD(-1), about: addD(-2), data: { visits: [{ client: 'Iqbol Fargona', next: 'yangi prays olib borish' }, { client: 'Fozilxon Fargona', next: 'aksiya', next_date: addD(5) }] } }];
+  eq(R.nextSteps(prev, ['Iqbol Fargona', 'Nasibilloh Quva'], today), [{ client: 'Iqbol Fargona', what: 'yangi prays olib borish', day: addD(-2) }], "the newest promise, only for today's route");
+  const f = R.dayFacts(CAB_A, ABOUT, today, { visited: R.visitedOf(YESTERDAY_FILE, 'Fozil Agentov'), planned: ['Iqbol Fargona'], steps: [] });
+  const d = R.parseExtract(JSON.stringify({ visits: [{ client: 'Fozilxon Fargona', talk: 'aksiya haqida', offered: '5W-30 aksiya', answer: "o'ylab ko'radi", next: 'prays', next_date: addD(1) }] }))!;
+  eq(R.untold(f, d), ['Nasibilloh Quva']);
+  const card = R.ownerCard({ agent: 'Fozil Agentov', about: ABOUT, facts: f, data: d, checks: [] });
+  ok(card.includes('Был, но ничего не рассказал: Nasibilloh Quva') && card.includes('[LINKO: оплата]') && card.includes('предложил: 5W-30 aksiya') && card.includes('маршрут (1): Iqbol Fargona'), card);
+  ok(R.flags({ ...f, visited: [] }, d, []).includes('По LINKO вчера ни одного визита'));
+});
+
+Deno.test("report questions name every client visited yesterday, today's route and what was promised there; the voice is corrected with those names and kept with its time", async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  state.team_reports = [{ id: 50, user_id: A, chat_id: 100, agent: 'Fozil Agentov', day: addD(-1), about: addD(-2), status: 'done', transcript: 'x', data: { visits: [{ client: 'Iqbol Fargona', next: 'prays olib borish' }] }, data_len: 1, followups: 0 }];
+  await withGithub(async () => {
+    eq(await M.askReport(100), true);
+    const q = state.sent.at(-1).text;
+    ok(q.includes('2 ta mijozga kirgansiz') && q.includes("1. Fozilxon Fargona — 💵 to'lov") && q.includes('2. Nasibilloh Quva — ✋ rad: tovar bor'), q);
+    ok(!q.includes('007') && !q.includes('SECRET CLIENT B') && !q.includes('3. Iqbol'), 'not the test shop, not another agent, not an unvisited stop');
+    ok(q.includes('Bugungi marshrut (2 ta): Iqbol Fargona, Nasibilloh Quva') && q.includes('📌 Eslatma') && q.includes('Iqbol Fargona — prays olib borish'), q);
+    ok(calls.some(c => c.url.includes('/contents/archive/')) && calls.every(c => !c.url.includes('github') || c.url.includes('mitalcrm-data')), 'the archive of the data repository');
+    // a 5-minute voice: the speech model gets the visited names first, then the Flash pass corrects the text
+    state.gemini.push(gem('fozilxon fargonada boldim prais berdim'), gem("Fozilxon Fargonada bo'ldim, prays berdim"), gem(EXTRACT({ missing: [] })));
+    const g0 = calls.length;
+    await M.handle({ update_id: 9101, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, voice: { file_id: 'v1', duration: 300, mime_type: 'audio/ogg' } } });
+    const gem1 = calls.slice(g0).filter(c => c.url.includes('generativelanguage'));
+    eq(gem1[0].body.generationConfig.audioTranscriptionConfig.customVocabulary.slice(0, 3), ['Fozilxon Fargona', 'Nasibilloh Quva', 'Iqbol Fargona']);
+    ok(String(gem1[1].body.contents[0].parts[0].text).includes('узбекской латиницей'), 'the correction pass');
+    const rep = state.team_reports.find((r: any) => r.day === today);
+    ok(/^\[\d\d:\d\d 🎤\] Fozilxon Fargonada bo'ldim, prays berdim$/.test(rep.transcript), rep.transcript);
+    eq(rep.status, 'done');
+  });
+});
+
+Deno.test("a month of storage: old reports, the agents' chat and sent reminders are deleted once a day", async () => {
+  reset();
+  state.team_reports = [{ id: 1, day: addD(-40), user_id: A }, { id: 2, day: addD(-3), user_id: A }];
+  await M.cleanup(true); await M.cleanup();
+  eq(state.team_reports.map((r: any) => r.id), [2]);
+  const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
+  eq(del, ['team_reports', 'team_messages', 'team_reminders'], 'once a day, three tables');
 });

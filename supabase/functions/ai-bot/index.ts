@@ -2678,6 +2678,29 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return out;
     },
   },
+  agent_reports: {
+    desc: 'УТРЕННИЕ ОТЧЁТЫ АГЕНТОВ (бот команды, 01.12): что агенты рассказали утром голосом — визиты, обещания оплат, конкуренты и их цены, проблемы, просьбы, план на день, а также кто не отчитался / не работает. «что Хасан говорил про клиента X», «какие конкуренты у наших клиентов», «кто сегодня не отчитался», «отчёт Адхамжона за вчера», «что агенты обещали собрать». agent — имя агента; client — клиент; query — слово для поиска (бренд, конкурент, проблема); from/to — YYYY-MM-DD (по умолчанию последние 14 дней). Цифры CRM бери из других функций, здесь — слова агентов.',
+    params: { agent: { type: 'string' }, client: { type: 'string' }, query: { type: 'string', description: 'бренд, конкурент, товар, проблема' }, from: { type: 'string' }, to: { type: 'string' } },
+    async run(_db, a) {
+      if (!sbOn()) return { error: NO_DB };
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(a.to || '')) ? a.to : todayStr(), from = /^\d{4}-\d{2}-\d{2}$/.test(String(a.from || '')) ? a.from : addDays(to, -14);
+      let rows: any[] | null = await sb(`team_reports?day=gte.${from}&day=lte.${to}&order=day.desc,agent&limit=400&select=agent,day,about,status,data,transcript`).catch(() => null);
+      if (!rows) return { error: 'Отчётов агентов пока нет (таблица team_reports не создана — миграция 20261201000001_team_reports.sql)' };
+      if (a.agent) { const k = rows.map(r => ({ r, s: score(a.agent, r.agent) })), top = Math.max(0, ...k.map(x => x.s)); rows = top >= 0.5 ? k.filter(x => x.s >= top - 0.05).map(x => x.r) : []; }
+      const about = (r: any, words: string[]) => { const t = norm(JSON.stringify(r.data || {}) + ' ' + (r.transcript || '')); return words.every(w => t.includes(w)); };
+      if (a.client) { const w = norm(a.client).split(' ').filter(x => x.length > 2); rows = rows.filter(r => about(r, w.length ? w : [norm(a.client)])); }
+      if (a.query) { const w = norm(a.query).split(' ').filter(Boolean); rows = rows.filter(r => about(r, w)); }
+      const pick = (l: any[]) => !a.client ? l : l.filter((x: any) => score(a.client, String(x?.client || '')) >= 0.5);
+      const out = rows.slice(0, 30).map(r => {
+        const d = r.data || {};
+        return { agent: r.agent, morning: r.day, about_day: r.about, status: ({ asked: 'спросили, ещё не ответил', open: 'отвечает', done: 'отчитался', missed: 'не отчитался', off: 'сегодня не работает' } as any)[r.status] || r.status,
+          summary: d.summary || undefined, visits: pick(d.visits || []), promises: pick(d.promises || []), competitors: pick(d.competitors || []),
+          problems: a.client ? undefined : d.problems, requests: a.client ? undefined : d.requests, plan: a.client ? undefined : d.plan, said: a.client ? undefined : d.said,
+          words: a.client || a.query ? String(r.transcript || '').slice(0, 1500) : undefined };
+      });
+      return { from, to, found: rows.length, shown: out.length, rows: out, note: rows.length ? undefined : 'Таких отчётов нет за этот период' };
+    },
+  },
   client_info_delete: {
     desc: 'БАЗА КЛИЕНТОВ — удалить ошибочную запись: «удали запись 12», «убери у X Mobil — это ошибка». id — номер записи; или client + query (слова из записи).',
     params: { id: { type: 'number' }, client: { type: 'string' }, query: { type: 'string' } },
@@ -4443,7 +4466,7 @@ async function runOwnRoutines(res: any) {
 //    of the page (note_finding opens the page itself if it was only a search snippet). The report lists its sources with
 //    ✅ (quote found on the page) or ⚠️; a citation number that points at nothing becomes [?].
 // The task is a card on the board (📋 Doska: 🔬 …, «В процессе» → «Готово» with the progress), its state is in kv bg:<card id>.
-const BG_READ = ['web_research', 'open_page', 'find_client', 'client_card', 'crm_query', 'crm_explore', 'price_list', 'promo_calc', 'notebook_search', 'client_info',
+const BG_READ = ['web_research', 'open_page', 'find_client', 'client_card', 'crm_query', 'crm_explore', 'price_list', 'promo_calc', 'notebook_search', 'client_info', 'agent_reports',
   'orders', 'payments', 'agent_report', 'agents_overview', 'debtors', 'collect_today', 'sleeping_clients', 'stopped_clients', 'top_products', 'stock', 'stock_running_out',
   'plan_forecast', 'promises', 'news', 'currency_rates', 'weather', 'data_status', 'oilbook_summary', 'oilbook_shops', 'oilbook_payments'];
 const NOTE_FINDING = {
@@ -4759,7 +4782,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/рутин|rutin|routine|расписан|брифинг|утренн\S* план|вечерн\S* итог|итог дня|идею? дня|тих\S* час|не беспокой|не пиши мне|bezovta|tinch|jadval|ertalabki|kechki|har (kuni|hafta|oy|juma|dushanba|seshanba|chorshanba|payshanba|shanba|yakshanba|kech|ertalab)|кажд\S* (день|утро|вечер|недел|месяц|понедельн|вторн|сред|четверг|пятниц|суббот|воскрес|\d)|по (понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)ам/i, ['routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'reminder_add']],
   [/фон|в фоне|минут|daqiqa|исслед|изучи|разузна|покопай|tadqiq|o.?rganib|o.?rgan\b|izlan|batafsil|qalay ketyap|yetarli|to.?xtat|хватит|отчёт готов|ночью/i, ['bg_start', 'bg_control']],
   [/агент|продаж|план|заказ|оплат|долг|дебитор|должник|клиент|собра|сбор|дожим|обещ|зарплат|опозд|дисципл|лидер|сигнал|склад|остат|товар|переста|давно|сделал|выполн|итог|отчёт|отчет|топ|договор|рассроч|savdo|qarz|mijoz|agent|reja|buyurtma|to.?lov|ombor|qoldiq|shartnoma|maosh|oylik|ish haqi/i,
-    ['orders', 'payments', 'agent_report', 'agents_overview', 'debtors', 'collect_today', 'sleeping_clients', 'top_products', 'stock', 'plan_forecast', 'stopped_clients', 'stock_running_out', 'promises', 'crm_salary', 'crm_discipline', 'crm_leaderboard', 'crm_signals', 'crm_payment_calendar', 'crm_tasks', 'client_info', 'client_info_add', 'client_info_delete', 'send_contract_files', 'send_once_contract']],
+    ['orders', 'payments', 'agent_report', 'agents_overview', 'debtors', 'collect_today', 'sleeping_clients', 'top_products', 'stock', 'plan_forecast', 'stopped_clients', 'stock_running_out', 'promises', 'crm_salary', 'crm_discipline', 'crm_leaderboard', 'crm_signals', 'crm_payment_calendar', 'crm_tasks', 'client_info', 'client_info_add', 'client_info_delete', 'agent_reports', 'send_contract_files', 'send_once_contract']],
   [/напиш|отправ|скажи|сообщ|задани|пометк|запиши|поставь|передай|yoz|yubor|ayt|xabar|topshiriq/i, ['message_agent', 'crm_task', 'crm_note', 'message_client', 'client_info_add']],
   [/задач|канбан|доск|vazifa|ish ro.?yxat/i, ['task_add', 'task_list', 'task_set', 'task_delete']],
   [/напом|будильн|eslat|budilnik/i, ['reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel']],
@@ -4772,6 +4795,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/oilbook|oil ?book|точк|замен\S* масл|moyxona|moy almashtir/i, ['oilbook_summary', 'oilbook_shops', 'oilbook_shop', 'oilbook_payments', 'oilbook_registrations', 'oilbook_action']],
   [/цен|прайс|стоит|почём|почем|narx|prays|акци|aksiya|промо|скидк|бонус|chegirma|bonus/i, ['price_list', 'promo_calc']],
   [/интернет|найди|поищи|исслед|погод|курс|доллар|новост|ob-?havo|kurs|yangilik|sayt|сайт|https?:|конкурент|рынок|bozor/i, ['web_research', 'open_page', 'weather', 'currency_rates', 'news']],
+  [/отч[её]т|отчит|созвон|hisobot|говорил|рассказ|сказал|конкурент|raqobat|aytdi|gapirdi/i, ['agent_reports', 'client_info']],
   [/календар|встреч|событ|письм|почт|gmail|контакт|телефон|день рожд|uchrashuv|xat|tug.?ilgan/i, ['calendar_events', 'calendar_add', 'gmail_search', 'gmail_read', 'contacts_search']],
   [/навык|научи|skill|отчёт|отчет|разбер|hisobot|o.?rgan/i, ['skill_use', 'skill_add', 'skill_list', 'skill_delete']],
 ];

@@ -691,17 +691,19 @@ async function tgDownload(fileId: string, max = 14e6) {
 let BOT_NAME = '';
 async function botName() { if (!BOT_NAME) BOT_NAME = (await tg('getMe', {}))?.result?.username || ''; return BOT_NAME; }
 
-const TRANSCRIBE = `Запиши ДОСЛОВНО, что сказано в аудио. Только текст речи, без пояснений и кавычек. Говорит торговый агент из Узбекистана:
-по-узбекски (пиши латиницей: o', g', sh, ch, q, x), по-русски или вперемешку — не переводи. Частые слова: Jumavoy, MITAL, Golden Booster, Liman, Mitanol, ECO FILTER,
-5W-30, 10W-40, mijoz (клиент), qarz (долг), to'lov (оплата), qoldiq (остаток), ombor (склад), zakaz, reja (план), oylik (зарплата), marshrut, eslat (напомни). Речи нет — ответь: ПУСТО`;
-const STT_WORDS = ['Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'ECO FILTER', 'X-Force', 'Dexron', '5W-30', '5W-40', '10W-40', '0W-20', '15W-40', 'ATF',
-  'qizil', 'binafsha', 'karobka', 'dona', 'litr', 'aksiya', 'narxi', 'chegirma', 'bonus', 'qarz', "to'lov", 'qoldiq', 'ombor', 'zakaz', 'mijoz', 'reja', 'oylik', 'marshrut', 'eslat', 'eslab qol',
-  'Captiva', 'Spark', 'Matiz', 'Nexia', 'Cobalt', 'Damas', 'Gentra', 'Lacetti', 'Fargona', 'Namangan', 'Andijon', "Qo'qon", "Marg'ilon", 'Quva'];
+const TRANSCRIBE = `Запиши ДОСЛОВНО, что сказано в аудио. Только текст речи, без пояснений и кавычек. Говорит торговый агент из Узбекистана (автомасла):
+по-узбекски (пиши латиницей: o', g', sh, ch, q, x), по-русски или вперемешку — не переводи. Числа и суммы пиши цифрами.
+Марки масел (пиши так, если звучит похоже): ${R.BRANDS.join(', ')}. Слова: ${R.OIL_WORDS.join(', ')}, Jumavoy, mijoz, qoldiq, reja, oylik, marshrut, eslat.
+Речи нет — ответь: ПУСТО`;
+// the speech model's vocabulary is kept to ~150 words (the API's limit is not documented; 110 worked for weeks): brands first —
+// the model knows ordinary Uzbek words, it does not know «Liqui Moly» or the agent's clients
+const STT_WORDS = ['Jumavoy', ...R.BRANDS, 'karobka', 'prays', 'zakaz', 'qarz', "to'lov", 'motorist', 'zamena', 'sintetika', 'polusintetika', 'antifriz',
+  'Fargona', "Farg'ona", 'Namangan', 'Andijon', "Qo'qon", "Marg'ilon", 'Quva', 'Chortoq', 'Chust', 'Pop', 'Kosonsoy', 'Toshloq', 'Rishton', "Uchqo'rg'on"];
 // the vocabulary: fixed words + the agent's own clients (most debt / sales first) — only his cabinet, as everywhere here
 export function sttVocabulary(cab: any, extra: string[] = []) {
   const out = new Set<string>([...extra.slice(0, 50), ...STT_WORDS]); // the report's names (yesterday's visits, today's route) first
   const cl = [...clientsOf(cab)].sort((x, y) => (n(y.debt) + n(y.sold)) - (n(x.debt) + n(x.sold)));
-  for (const c of cl) { if (out.size >= 110) break; if (c?.name) out.add(String(c.name)); }
+  for (const c of cl) { if (out.size >= 150) break; if (c?.name) out.add(String(c.name)); }
   return [...out];
 }
 export const cleanHeard = (t: string, max = 2000) => String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '').slice(0, max);
@@ -995,7 +997,7 @@ export async function handle(u: any): Promise<unknown> {
     let h = await transcribe(chatId, media, cab, tgt ? 9000 : 2000, names);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
     // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
-    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)]); }
+    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media); }
     heard = h;
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
     const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
@@ -1134,13 +1136,17 @@ export async function linkoVisits(day: string): Promise<any | null> {
 // the names the speech model must hear right: yesterday's visited clients and today's route first
 const reportNames = (rep: any) => [...new Set<string>([...(rep?.facts?.visited || []).map((v: any) => v.client), ...(rep?.facts?.route_today || [])].filter(Boolean))];
 // the speech model's words → corrected Uzbek Latin with the right client names (one cheap text request); the raw text if it fails
-async function polishReport(chatId: number, raw: string, names: string[]) {
+// 02.12: the correction pass LISTENS to the voice too (the draft text alone cannot tell «Micking» from «Liqui Moly»); text only if the audio pass fails
+async function polishReport(chatId: number, raw: string, names: string[], media: any = null) {
   if (!RCFG.polish() || raw.length < 20) return raw;
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: R.polishPrompt(raw, names) }] }], generationConfig: { temperature: 0 } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'minimal' });
+    const ask = (audio: boolean) => gemini({ contents: [{ role: 'user', parts: [...(audio ? [media] : []), { text: R.polishPrompt(raw, names, audio) }] }], generationConfig: { temperature: 0 } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: audio ? 'low' : 'minimal' });
+    let d: any = null;
+    if (media) try { d = await ask(true); } catch (e) { if ((e as any).user) throw e; console.warn('report: polish audio', redact((e as Error).message)); }
+    d ||= await ask(false);
     const t = cleanHeard(partsText(d), 9000);
-    // a «correction» that lost or invented a lot is not trusted
-    return t && t.length > raw.length * 0.6 && t.length < raw.length * 1.6 ? t : raw;
+    // a «correction» that lost or invented a lot is not trusted (with the audio it may add what the draft missed)
+    return t && t.length > raw.length * 0.6 && t.length < raw.length * (media ? 2.2 : 1.6) ? t : raw;
   } catch (e) { if ((e as any).user) throw e; console.warn('report: polish', redact((e as Error).message)); return raw; }
   finally { await usage(chatId, 1); }
 }
@@ -1328,23 +1334,34 @@ export async function visitTick() {
   const users = (await sb('team_users?select=chat_id,user_id')) || [];
   if (!users.length) return 0;
   const byUser = new Map(users.map((u: any) => [u.user_id, u.chat_id]));
-  const since = new Date(Date.now() - V.VISIT.FRESH_MIN * 60e3).toISOString();
-  const vis = (await sb(`field_visits?ended_at=gte.${q(since)}&agent_user=in.(${[...byUser.keys()].join(',')})&select=id,day,agent_user,supervisor_id,place_name,planned,started_at,ended_at,outcome&order=ended_at`).catch(e => { console.warn('visit: field', redact(e.message)); return []; })) || [];
+  const now = Date.now(), since = new Date(now - V.VISIT.FRESH_MIN * 60e3).toISOString(), day = p.date;
+  const ids = [...byUser.keys()].join(',');
+  // today's visits of linked agents: still going, or ended in the last 40 min
+  const vis = (await sb(`field_visits?day=eq.${day}&agent_user=in.(${ids})&or=(ended_at.is.null,ended_at.gte.${q(since)})&select=id,day,agent_user,supervisor_id,place_name,planned,started_at,ended_at,outcome&order=started_at`).catch(e => { console.warn('visit: field', redact(e.message)); return []; })) || [];
+  const asked = (await sb(`team_visit_reports?day=eq.${day}&select=id,visit_id,user_id,client,ended_at,status`).catch(() => [])) || [];
+  // a question sent while the agent was still inside: once he leaves, the visit's real end, length and LINKO marks are written in
+  const going = asked.filter((r: any) => !r.ended_at);
+  if (going.length) {
+    const ends = (await sb(`field_visits?id=in.(${going.map((r: any) => r.visit_id).join(',')})&ended_at=not.is.null&select=id,started_at,ended_at,outcome`).catch(() => [])) || [];
+    for (const e of ends) {
+      const r = going.find((x: any) => x.visit_id === e.id);
+      const minutes = Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 60000);
+      await sb(`team_visit_reports?id=eq.${r.id}`, { method: 'PATCH', body: { started_at: e.started_at, ended_at: e.ended_at, minutes } }).catch(() => {});
+      r.ended_at = e.ended_at;
+    }
+  }
   let sent = 0;
-  for (const fv of vis) {
-    const minutes = Math.round((Date.parse(fv.ended_at) - Date.parse(fv.started_at)) / 60000), chatId = byUser.get(fv.agent_user) as number;
-    if (minutes < V.VISIT.MIN_MINUTES || !fv.place_name || V.SELF.test(fv.place_name) || !chatId) continue;
+  for (const fv of V.visitsToAsk(vis, asked, now)) {
+    const chatId = byUser.get(fv.agent_user) as number, minutes = fv.minutes;
+    if (!chatId) continue;
     const who = await whoIs(chatId); if (!who) continue;
-    // the same client again soon after (GPS lost him for a minute) — one report
-    const again = (await sb(`team_visit_reports?user_id=eq.${fv.agent_user}&client=eq.${q(fv.place_name)}&asked_at=gte.${q(new Date(Date.now() - V.VISIT.REASK_MIN * 60e3).toISOString())}&select=id`).catch(() => [])) || [];
-    if (again.length) continue;
     const cab = await cabinetOf(fv.agent_user);
     const hit = cab ? findClient(cab, fv.place_name)[0] : null, crm = hit && hit.s >= 0.75 ? hit.x : null;
     const facts = V.visitFacts(cab, crm, fv.outcome || [], p.date), agent = cab?.agent || who.name;
     const row = await sb('team_visit_reports?on_conflict=visit_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
-      body: { visit_id: fv.id, user_id: fv.agent_user, chat_id: chatId, supervisor_id: who.supervisor_id || fv.supervisor_id || null, agent, day: fv.day || p.date, client: fv.place_name, crm_client: crm, planned: !!fv.planned, started_at: fv.started_at, ended_at: fv.ended_at, minutes, facts } }).catch(e => { console.warn('visit: insert', redact(e.message)); return null; });
+      body: { visit_id: fv.id, user_id: fv.agent_user, chat_id: chatId, supervisor_id: who.supervisor_id || fv.supervisor_id || null, agent, day: fv.day || p.date, client: fv.place_name, crm_client: crm, planned: !!fv.planned, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes, facts } }).catch(e => { console.warn('visit: insert', redact(e.message)); return null; });
     if (!row?.length) continue;
-    const r = await tg('sendMessage', { chat_id: chatId, text: V.visitQuestions({ agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at, minutes }, facts, CFG.tz()), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
+    const r = await tg('sendMessage', { chat_id: chatId, text: V.visitQuestions({ agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes }, facts, CFG.tz()), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
     if (r?.result?.message_id) await sb(`team_visit_reports?id=eq.${row[0].id}`, { method: 'PATCH', body: { asked_msg: r.result.message_id } }).catch(() => {});
     await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`);
     sent++;

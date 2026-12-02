@@ -97,6 +97,7 @@ function reset() {
     const t1 = (r: any, k: string, e: string) => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
       if (op === 'is') return v === 'null' ? a == null : String(a) === v;
+      if (op === 'not') return v === 'is.null' ? a != null : !t1(r, k, v);
       if (op === 'in') return v.slice(1, -1).split(',').includes(String(a));
       if (a == null) return op === 'neq';
       const c = String(a).localeCompare(v, 'en', { numeric: true });
@@ -570,7 +571,10 @@ Deno.test("report questions name every client visited yesterday, today's route a
     await M.handle({ update_id: 9101, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, voice: { file_id: 'v1', duration: 300, mime_type: 'audio/ogg' } } });
     const gem1 = calls.slice(g0).filter(c => c.url.includes('generativelanguage'));
     eq(gem1[0].body.generationConfig.audioTranscriptionConfig.customVocabulary.slice(0, 3), ['Fozilxon Fargona', 'Nasibilloh Quva', 'Iqbol Fargona']);
-    ok(String(gem1[1].body.contents[0].parts[0].text).includes('узбекской латиницей'), 'the correction pass');
+    // 02.12: the correction pass listens to the voice itself (audio first), with the brands of the competitors in the prompt
+    const fix = gem1[1].body.contents[0].parts;
+    ok(fix[0].inlineData?.mimeType === 'audio/ogg' && String(fix[1].text).includes('узбекской латиницей') && String(fix[1].text).includes('ПРОСЛУШАЙ') && String(fix[1].text).includes('Liqui Moly'), 'the correction pass hears the audio');
+    ok(gem1[0].body.generationConfig.audioTranscriptionConfig.customVocabulary.includes('Hyundai XTeer'), 'brands in the speech vocabulary');
     const rep = state.team_reports.find((r: any) => r.day === today);
     ok(/^\[\d\d:\d\d 🎤\] Fozilxon Fargonada bo'ldim, prays berdim$/.test(rep.transcript), rep.transcript);
     eq(rep.status, 'done');
@@ -628,7 +632,31 @@ Deno.test('visit report: he left a client → questions with CRM facts; «🎤»
   const r2 = state.team_visit_reports.find((x: any) => x.visit_id === 510);
   await M.handle(cq(`vr:absent:${r2.id}`)); eq(r2.status, 'absent');
   state.field_visits.push({ id: 511, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-8), ended_at: iso(0), outcome: [] });
-  eq(await M.visitTick(), 0, 'the same client within 90 minutes');
+  eq(await M.visitTick(), 0, 'the same client right after (GPS lost him for a minute) — one report');
+  E.delete('TEAM_VISIT_SUNDAY');
+});
+
+Deno.test('02.12: asked after 5 min inside (still there); the real end is written in later; a second real visit is asked at once', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  V.VISIT.FROM = '00:00'; V.VISIT.TO = '23:59'; E.set('TEAM_VISIT_SUNDAY', 'on');
+  const now = Date.now(), iso = (m: number) => new Date(now + m * 60e3).toISOString();
+  state.field_visits = [{ id: 601, day: today, agent_user: A, place_name: 'Iqbol Fargona', started_at: iso(-4), ended_at: null, outcome: [] }];
+  eq(await M.visitTick(), 0, '4 minutes inside — not yet');
+  state.field_visits[0].started_at = iso(-6);
+  eq(await M.visitTick(), 1, '6 minutes inside — the question goes now, he is still there');
+  const r = state.team_visit_reports[0];
+  ok(state.sent.at(-1).text.includes('Iqbol Fargona — 6 daqiqadan beri shu yerdasiz'), state.sent.at(-1).text);
+  eq([r.ended_at, r.minutes], [null, 6]);
+  eq(await M.visitTick(), 0, 'still inside — asked once');
+  Object.assign(state.field_visits[0], { ended_at: iso(30), started_at: iso(-6) });
+  eq(await M.visitTick(), 0, 'he left — no second question');
+  eq([r.ended_at, r.minutes], [iso(30), 36], 'the real end and length are written in');
+  // the old rule «same client within 90 min of the question» asked the next real visit 40 min late; now it is asked right away
+  state.field_visits.push({ id: 602, day: today, agent_user: A, place_name: 'Iqbol Fargona', started_at: iso(70), ended_at: iso(82), outcome: [] });
+  const V2 = V.visitsToAsk(state.field_visits, state.team_visit_reports, now + 83 * 60e3);
+  eq(V2.map((x: any) => [x.id, x.minutes]), [[602, 12]], 'came back 40 min after leaving — a new visit, asked at once');
+  // the tracker slept: a visit saved as 2 min is still a pass-by (field-watch now saves the real length)
+  eq(V.visitsToAsk([{ id: 603, agent_user: A, place_name: 'X', started_at: iso(0), ended_at: iso(2) }], [], now + 3 * 60e3), []);
   E.delete('TEAM_VISIT_SUNDAY');
 });
 

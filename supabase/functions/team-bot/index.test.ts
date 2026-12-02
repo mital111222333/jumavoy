@@ -734,3 +734,44 @@ Deno.test('vocab: the owner\'s Fergana competitors — ZOON is a competitor, not
   const v = M.sttVocabulary(CAB_A, []);
   for (const w of ['Micking', 'Korion', 'Zitron', 'Forsaj', 'Valesco', 'Winiron', 'Fozilxon Fargona']) ok(v.includes(w), w);
 });
+
+// ───────────── 02.12: the client's memory — past reports shown at the next visit, questions about them, the mentor's tip ─────────────
+const PAST = () => ({ id: 900, visit_id: 9000, user_id: A, chat_id: 100, agent: 'Fozil Agentov', day: addD(-3), client: 'Fozilxon Fargona', crm_client: 'Fozilxon Fargona', status: 'done', minutes: 20,
+  data: { is_report: true, order: { made: false, why_not: 'дорого, у Lukoil дешевле' }, payment: { promise_amount: 200, promise_date: addD(-1), currency: 'USD' },
+    competitors: [{ competitor: 'Lukoil', product: '10W-40', price: 85000, currency: 'UZS' }], interest: 'warm', next: 'prays olib kelish', next_date: null, summary: 'Без заказа, обещал $200.', note_uz: "Narxga qaraydi, Lukoil bilan solishtiradi" } });
+Deno.test('client memory (pure): a broken promise, his own step, the last refusal, competitors; plain brief; history questions', () => {
+  const m = V.clientMemory([PAST(), { id: 1, day: addD(-20), data: { is_report: true, order: { made: true, what: '4 karobka' }, next: 'eski' } }], { debt: 100 }, addD(-4), today);
+  eq([m.visits.length, m.promise?.state, m.promise?.amount, m.step?.text, m.rivals[0].competitor], [2, 'broken', 200, 'prays olib kelish', 'Lukoil']);
+  const tips = V.briefTips(m);
+  ok(tips[0].includes("$200") && tips[0].includes("to'lov yo'q") && tips[1].includes('prays olib kelish'), JSON.stringify(tips));
+  const t = V.briefFinal('Fozilxon Fargona', m, 'ok');
+  ok(t.startsWith('📋 Fozilxon Fargona') && t.includes('Narxga qaraydi') && t.includes("85 000 so'm") && t.includes('💡 Bugun'), t);
+  eq(V.briefFinal('X', m, '📋 X — oldingi tashriflar:\n• 29.11: zakaz yo\'q, narx qimmat'), "📋 X — oldingi tashriflar:\n• 29.11: zakaz yo'q, narx qimmat", 'the model text is used when it looks right');
+  eq(V.historyQuestions(m).length, 2);
+  // a payment after the visit → the promise is kept, no nagging
+  eq(V.clientMemory([PAST()], null, addD(-1), today).promise, null);
+  eq(V.historyQuestions(null), []);
+});
+Deno.test('client memory: brief at 2 min inside (once), the question then asks about the past; the tip is shown; client_history tool', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  V.VISIT.FROM = '00:00'; V.VISIT.TO = '23:59'; E.set('TEAM_VISIT_SUNDAY', 'on');
+  const now = Date.now(), iso = (m: number) => new Date(now + m * 60e3).toISOString();
+  state.team_visit_reports = [PAST()];
+  state.field_visits = [{ id: 701, day: today, agent_user: A, place_name: 'Fozilxon Fargona', started_at: iso(-3), ended_at: null, outcome: [] },
+                        { id: 702, day: today, agent_user: A, place_name: 'Iqbol Fargona', started_at: iso(-3), ended_at: null, outcome: [] }]; // no past reports
+  eq(await M.visitTick(), 0, 'no question yet at 3 min');
+  const briefs = state.sent.filter((s: any) => String(s.text).startsWith('📋'));
+  eq(briefs.length, 1, 'one brief — only the client with a past'); ok(briefs[0].text.includes('Fozilxon Fargona') && briefs[0].text.includes('prays olib kelish'), briefs[0].text);
+  await M.visitTick(); eq(state.sent.filter((s: any) => String(s.text).startsWith('📋')).length, 1, 'once a client a day');
+  state.field_visits[0].started_at = iso(-6);
+  eq(await M.visitTick(), 1);
+  const qm = state.sent.at(-1).text; ok(/\n8\. \$200 .*va'da qilgan edi/.test(qm) && /\n9\. O'tgan safar «prays olib kelish»/.test(qm), qm);
+  const row = state.team_visit_reports.find((r: any) => r.visit_id === 701);
+  eq(row.facts.memory.promise.state, 'broken', 'the extraction sees the past promise');
+  ok(V.visitPrompt({ agent: 'A', client: 'C', today, minutes: 6, facts: row.facts, transcript: 'x', followups: 0 }).includes('prays olib kelish'));
+  ok(V.visitDoneText('C', V.parseVisit(JSON.stringify({ tip: "Keyingi safar praysni olib boring" })) as any).includes("💡 Keyingi safar praysni"), 'the mentor tip');
+  const h = await M.TOOLS.client_history.run(CAB_A, { client: 'fozilxon' }, { chatId: 100 });
+  eq([h.client, h.reports, h.open_promise.state, h.tips.length > 0], ['Fozilxon Fargona', 1, 'broken', true]);
+  ok((await M.TOOLS.client_history.run(CAB_A, { client: 'Nasibilloh' }, { chatId: 100 })).error, 'no reports → says so');
+  E.delete('TEAM_VISIT_SUNDAY');
+});

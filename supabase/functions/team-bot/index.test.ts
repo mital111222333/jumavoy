@@ -696,7 +696,8 @@ Deno.test('01.12 the owner\'s JUMAVOY update: Uzbek / Russian answer line, fake 
 const VOC = await import('./vocab.ts');
 const VV = await import('./visit.ts');
 Deno.test('vocab: sure mishearings of brands are fixed, Latin and Cyrillic', () => {
-  eq(VOC.fixTerms('Lubek, Lukoyl, Avesta, Delfin olgan'), 'Lubex, Lukoil, Avista, DELPIN olgan');
+  eq(VOC.fixTerms('Lubek, Lukoyl, Avesta, Delfin olgan'), 'Lubex, Lukoil, Aveno, DELPIN olgan');
+  eq(VOC.fixTerms('Koryon, Bitron, Miking, German gold, Форсаж'), 'Korion, Zitron, Micking, Germangold, Forsaj');
   eq(VOC.fixTerms('дельфин и матекс, голден бустер 5w30'), 'DELPIN и MATTEX, Golden Booster 5W-30');
   eq(VOC.fixTerms('likvi moli 10 v 40, metanol S-Force'), 'Liqui Moly 10W-40, Mitanol S-Force');
 });
@@ -715,7 +716,7 @@ Deno.test('vocab: own product lines come from the warehouse', () => {
 Deno.test('vocab: the speech model gets own brands and competitors, and still the clients', () => {
   const v = M.sttVocabulary(CAB_A, ['Chortoq Abdurahmon']);
   ok(v.length <= 150, String(v.length));
-  for (const w of ['Chortoq Abdurahmon', 'DELPIN', 'MATTEX', 'Mitanol', 'Lubex', 'Liqui Moly', 'Fozilxon Fargona']) ok(v.includes(w), w);
+  for (const w of ['Chortoq Abdurahmon', 'DELPIN', 'MATTEX', 'Mitanol', 'ZOON', 'Liqui Moly', 'Fozilxon Fargona']) ok(v.includes(w), w);
   ok(!v.includes('Delfin'));
 });
 Deno.test('vocab: the report prompts know own vs competitor brands', () => {
@@ -725,4 +726,11 @@ Deno.test('vocab: the report prompts know own vs competitor brands', () => {
 Deno.test('visit: own brands never land in competitors, names are fixed', () => {
   const d = VV.parseVisit(JSON.stringify({ is_report: true, competitors: [{ competitor: 'Lubek', product: 'масло' }, { competitor: 'Golden Booster', product: '5W-30' }, { competitor: 'Delfin' }, { competitor: 'Mobil', product: 'Super 3000' }] }))!;
   eq(d.competitors.map((c: any) => c.competitor), ['Lubex', 'Mobil']);
+});
+Deno.test('vocab: the owner\'s Fergana competitors — ZOON is a competitor, not ours', () => {
+  ok(VOC.RIVALS_MAIN.includes('ZOON') && !VOC.OWN.includes('ZOON'));
+  const d = VV.parseVisit(JSON.stringify({ is_report: true, competitors: [{ competitor: 'Zoon', product: '5W-30' }, { competitor: 'Koryon' }] }))!;
+  eq(d.competitors.map((c: any) => c.competitor), ['ZOON', 'Korion']);
+  const v = M.sttVocabulary(CAB_A, []);
+  for (const w of ['Micking', 'Korion', 'Zitron', 'Forsaj', 'Valesco', 'Winiron', 'Fozilxon Fargona']) ok(v.includes(w), w);
 });

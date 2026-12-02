@@ -1,16 +1,20 @@
 // The trade vocabulary of the agents (02.12.2026) — pure, covered by tests. Agents answer by voice in Uzbek / Russian / mixed,
 // and the speech models did not know our words: own brands came out wrong («Delfin» for DELPIN), competitors as «Lubek»,
-// «Hyundai G70», «Micking». One list feeds every step: the speech model's vocabulary, the correction pass (listens to the audio),
+// «Hyundai G70». (Micking, Korion, Zitron are REAL competitors — the owner's list of 02.12.) One list feeds every step: the speech model's vocabulary, the correction pass (listens to the audio),
 // a code pass for the sure mishearings (works even when the AI quota is spent), and the AI that fills the report.
 // deno-lint-ignore-file no-explicit-any
 
 // OUR brands (the warehouse: MITANOL, DELPIN, MATTEX, GOLDEN BOOSTER, LIMAN OIL, ECO FILTER)
-export const OWN = ['MITAL', 'Mitanol', 'DELPIN', 'MATTEX', 'Golden Booster', 'Liman', 'ECO FILTER', 'ZOON'];
-// competitors seen in Uzbekistan (shops, oil change points): world brands, Russian, Korean, Turkish, Iranian, local
-export const RIVALS = ['Mobil', 'Shell', 'Castrol', 'Total', 'Total Quartz', 'Elf', 'Lukoil', 'Rosneft', 'Gazpromneft', 'G-Energy', 'Taneco', 'Sintec',
-  'Rolf', 'Mannol', 'Liqui Moly', 'Motul', 'Ravenol', 'Rowe', 'Fuchs', 'Addinol', 'Bizol', 'Eneos', 'Idemitsu', 'Petronas', 'Repsol', 'Valvoline',
-  'Gulf', 'Wolf', 'Comma', 'Areca', 'ZIC', 'Kixx', 'S-Oil Seven', 'Hyundai XTeer', 'Mobis', 'Lubex', 'Petrol Ofisi', 'Opet', 'Alpet', 'Aminol',
-  'Avista', 'Prista', 'Xado', 'Teboil', 'Neste', 'Behran', 'Iranol', 'Sepahan', 'Speedy', 'Divinol', 'Toyota', 'Honda', 'Nissan', 'GM', 'dexos'];
+export const OWN = ['MITAL', 'Mitanol', 'DELPIN', 'MATTEX', 'Golden Booster', 'Liman', 'ECO FILTER'];
+// the MAIN competitors on the Fergana market — the owner's list «Бренд давлат» (02.12.2026); they go to the speech model first
+export const RIVALS_MAIN = ['Mannol', 'Fanfaro', 'Total', 'Forsaj', 'Castrol', 'ZIC', 'Pemco', 'Valvoline', 'Graumann', 'ZOON', 'Synheon', 'Aveno',
+  'Hyundai XTeer', 'Lukoil', 'Zitron', 'Liqui Moly', 'Fosser', 'SRS', 'Fuchs', 'LUXE', 'Rowe', 'Shell', 'Micking', 'Winiron', 'Korion', 'Lotos',
+  'Wolf', 'Champion', 'Petrovoll', 'Germangold', 'Auster', 'Speedex', 'Wezer', 'MN', 'S-Oil Seven', 'Sintec', 'Rolf', 'Valesco'];
+// other brands an agent may name (for the AI prompts and the sound-alike fixes, not the short speech list)
+export const RIVALS_OTHER = ['Mobil', 'Elf', 'Rosneft', 'Gazpromneft', 'G-Energy', 'Taneco', 'Motul', 'Ravenol', 'Addinol', 'Bizol', 'Eneos',
+  'Idemitsu', 'Petronas', 'Repsol', 'Gulf', 'Comma', 'Kixx', 'Mobis', 'Lubex', 'Petrol Ofisi', 'Opet', 'Xado', 'Teboil', 'Neste', 'Toyota', 'Honda',
+  'Nissan', 'GM'];
+export const RIVALS = [...RIVALS_MAIN, ...RIVALS_OTHER];
 export const SPECS = ['0W-20', '5W-30', '5W-40', '10W-40', '10W-60', '15W-40', '20W-50', '75W-90', '75W-80', 'ATF', 'Dexron', 'Dexron VI', 'CVT', 'DCT',
   'SAE', 'API', 'SN', 'SP', 'SL', 'CF', 'GL-5', 'C3'];
 // Uzbek / Russian trade words of the agents
@@ -29,7 +33,24 @@ const ALIASES: [RegExp, string][] = [
   [W('(?:golden|голден|гольден)[\\s-]+(?:booster|buster|bustr|бустер|бустр|бастер)'), 'Golden Booster'],
   [W('(?:eko|eco|эко)[\\s-]+(?:filtr|filter|фильтр)'), 'ECO FILTER'],
   [W('lubek|lubeks|lyubeks|lyubek|любек|любекс|лубекс|лубек'), 'Lubex'],
-  [W('avesta|avista|авеста|ависта'), 'Avista'],
+  [W('avesta|aveno|avena|авеста|авено|авена'), 'Aveno'],
+  [W('koryon|koreon|korion|kurion|корион|корён|корион|кореон'), 'Korion'],
+  [W('miking|mikking|micking|микинг|миккинг'), 'Micking'],
+  [W('bitron|zitron|sitron|битрон|зитрон|ситрон'), 'Zitron'],
+  [W('forsaj|forsazh|форсаж'), 'Forsaj'],
+  [W('fanfaro|фанфаро'), 'Fanfaro'],
+  [W('pemko|pemco|пемко'), 'Pemco'],
+  [W('grauman|graumann|грауман|грауманн'), 'Graumann'],
+  [W('sinxeon|sinheon|synheon|синхеон|синеон'), 'Synheon'],
+  [W('foser|fosser|фоссер|фосер'), 'Fosser'],
+  [W('viniron|winiron|винирон'), 'Winiron'],
+  [W('petrovol|petrovoll|петровол|петроволл'), 'Petrovoll'],
+  [W('(?:german|герман)[\\s-]?(?:gold|голд)'), 'Germangold'],
+  [W('auster|аустер'), 'Auster'],
+  [W('spidex|spideks|speedex|спидекс'), 'Speedex'],
+  [W('vezer|wezer|везер'), 'Wezer'],
+  [W('valesko|valesco|валеско'), 'Valesco'],
+  [W('zoon|зун|зоон'), 'ZOON'],
   [W('(?:likvi|likvid|liki|ликви|ликвид)[\\s-]+(?:moli|moly|molli|моли|молли)'), 'Liqui Moly'],
   [W('motyul|мотюль|мотуль'), 'Motul'],
   [W('kastrol|кастрол|кастрoл'), 'Castrol'],
@@ -76,11 +97,11 @@ export function productLines(cab: any) {
 
 // for the speech model (its list is short — ~150 entries with the clients): own brands and lines, competitors, grades, key words
 export const STT_TERMS = [...OWN, 'Mitanol S-Force', 'Mitanol X-Force', 'Mitanol Turbo', 'DELPIN Classic', 'MATTEX Impulse', 'Golden Booster Purple',
-  'Golden Booster Red', ...RIVALS, '5W-30', '5W-40', '10W-40', '15W-40', '0W-20', 'ATF', 'Dexron', 'karobka', 'zakaz', 'qarz', "to'lov", 'nasiya',
+  'Golden Booster Red', ...RIVALS_MAIN, 'Mobil', 'Motul', 'Rosneft', 'G-Energy', 'Kixx', '5W-30', '5W-40', '10W-40', '15W-40', '0W-20', 'ATF', 'Dexron', 'karobka', 'zakaz', 'qarz', "to'lov", 'nasiya',
   'shartnoma', 'zamena', 'motorist', 'sintetika', 'polusintetika', 'antifriz', 'prays', 'skidka', 'aksiya'];
 
 // for the AI prompts: who is who, and how the words sound when misheard
 export const HINTS = `НАШИ марки (компания MITAL — это мы, НЕ конкуренты): ${OWN.join(', ')}; линейки: Mitanol S-Force / X-Force / M-Force / Turbo / Syngear, DELPIN Classic SX / Extreme / Gasoline / Premium SP, MATTEX Impulse, Golden Booster Purple / Red / Hybrid, Liman (и Liman green).
-КОНКУРЕНТЫ (пиши марку ТАК, если звучит похоже): ${RIVALS.join(', ')}.
-Как это часто слышится: «Дельфин / Delfin» = DELPIN; «Матекс» = MATTEX; «Метанол / Митанол» = Mitanol; «Голден бустер» = Golden Booster; «Любек / Lubek» = Lubex; «Авеста» = Avista; «Ликви моли» = Liqui Moly; «Кикс» = Kixx; «Экстир», «Хёндай G700» = Hyundai XTeer (G700 — линейка масла XTeer, не машина); «Зик» = ZIC; «Эс ойл» = S-Oil Seven.
+ГЛАВНЫЕ КОНКУРЕНТЫ на рынке Ферганы (пиши марку ТАК, если звучит похоже): ${RIVALS_MAIN.join(', ')}. Другие марки: ${RIVALS_OTHER.join(', ')}.
+Как это часто слышится: «Дельфин / Delfin» = DELPIN; «Матекс» = MATTEX; «Метанол / Митанол» = Mitanol; «Голден бустер» = Golden Booster; «Корион / Koryon» = Korion; «Микинг» = Micking; «Зитрон / Битрон» = Zitron; «Авено / Авеста» = Aveno; «Форсаж» = Forsaj; «Герман голд» = Germangold; «Зун» = ZOON (конкурент, Корея); «Любек» = Lubex; «Ликви моли» = Liqui Moly; «Кикс» = Kixx; «Экстир», «Хёндай G700» = Hyundai XTeer (G700 — линейка масла XTeer, не машина); «Зик» = ZIC; «Эс ойл» = S-Oil Seven.
 Вязкость пиши так: 5W-30, 10W-40 («besh v o'ttiz», «пять в тридцать» = 5W-30). karobka moyi / коробка = трансмиссионное масло (ATF); tosol / antifriz = охлаждающая жидкость.`;

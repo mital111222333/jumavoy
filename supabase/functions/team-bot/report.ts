@@ -21,7 +21,7 @@ const key = (s: any) => String(s || '').toLowerCase().replace(/[ʻʼ'’`‘]/g,
 
 // the schedule (owner, 01.12): questions at 8:30, a reminder at 8:45, everybody has reported by 9:00; late answers until 14:00
 export const REPORT_AT = '08:30', REPORT_REMIND = '08:45', REPORT_DEADLINE = '09:00', REPORT_LATE_UNTIL = '14:00';
-export const KEEP_DAYS = 31; // reports (with the written-down voice) and the agents' chat are kept one month, then deleted
+export const KEEP_DAYS = 186; // reports (with the written-down voice) and the agents' chat are kept six months (02.12: was one month), then deleted
 export const hhmm = (v: string, d: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '').trim()) ? String(v).trim() : d;
 // the working day the report is about: yesterday; on Monday — Saturday (Sunday is the day off)
 export function aboutDay(today: string) { let d = addDays(today, -1); if (wday(d) === 0) d = addDays(d, -1); return d; }

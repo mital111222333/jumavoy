@@ -536,7 +536,7 @@ async function withGithub(fn: () => Promise<void>) {
 }
 
 Deno.test('report times: questions 8:30, reminder 8:45, everybody by 9:00; a month of storage', () => {
-  eq([R.REPORT_AT, R.REPORT_REMIND, R.REPORT_DEADLINE], ['08:30', '08:45', '09:00']); eq(R.KEEP_DAYS, 31);
+  eq([R.REPORT_AT, R.REPORT_REMIND, R.REPORT_DEADLINE], ['08:30', '08:45', '09:00']); eq(R.KEEP_DAYS, 186);
   eq(R.LAST_TEXT('Fozil Agentov').includes('9:00'), true);
 });
 

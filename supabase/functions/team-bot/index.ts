@@ -1073,7 +1073,7 @@ export async function linkApi(req: Request) {
 // 01.12 (2): times 8:30 / 8:45 / 9:00 (owner); the questions name every client the agent visited yesterday (LINKO visits) and
 // today's LINKO route with what he promised there; the voice is written down by the speech model with those names, then
 // corrected by a Flash model (polishPrompt); every piece is kept with its time in team_reports.transcript; reports and the
-// agents' chat older than KEEP_DAYS (31) are deleted once a day — the database does not grow.
+// agents' chat older than KEEP_DAYS (186, six months) are deleted once a day — the database does not grow.
 const RCFG = {
   on: () => env('TEAM_REPORT', 'on') !== 'off',
   at: () => R.hhmm(env('TEAM_REPORT_AT'), R.REPORT_AT),
@@ -1369,7 +1369,7 @@ export async function visitTick() {
   return sent;
 }
 
-// once a day: reports (with the written-down voice), the agents' chat and sent reminders older than a month are deleted
+// once a day: reports (with the written-down voice), the agents' chat and sent reminders older than six months are deleted
 let CLEANED = '';
 export async function cleanup(force = false) {
   const t = todayStr(); if (CLEANED === t && !force) return; CLEANED = t;

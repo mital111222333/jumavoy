@@ -535,7 +535,7 @@ async function withGithub(fn: () => Promise<void>) {
   try { M._resetVisits(); await fn(); } finally { (globalThis as any).fetch = realFetch; E.delete('GH_TOKEN'); M._resetVisits(); }
 }
 
-Deno.test('report times: questions 8:30, reminder 8:45, everybody by 9:00; a month of storage', () => {
+Deno.test('report times: questions 8:30, reminder 8:45, everybody by 9:00; six months of storage', () => {
   eq([R.REPORT_AT, R.REPORT_REMIND, R.REPORT_DEADLINE], ['08:30', '08:45', '09:00']); eq(R.KEEP_DAYS, 186);
   eq(R.LAST_TEXT('Fozil Agentov').includes('9:00'), true);
 });
@@ -581,11 +581,11 @@ Deno.test("report questions name every client visited yesterday, today's route a
   });
 });
 
-Deno.test("a month of storage: old reports, the agents' chat and sent reminders are deleted once a day", async () => {
+Deno.test("six months of storage: old reports, the agents' chat and sent reminders are deleted once a day", async () => {
   reset();
-  state.team_reports = [{ id: 1, day: addD(-40), user_id: A }, { id: 2, day: addD(-3), user_id: A }];
+  state.team_reports = [{ id: 1, day: addD(-200), user_id: A }, { id: 3, day: addD(-40), user_id: A }, { id: 2, day: addD(-3), user_id: A }];
   await M.cleanup(true); await M.cleanup();
-  eq(state.team_reports.map((r: any) => r.id), [2]);
+  eq(state.team_reports.map((r: any) => r.id), [3, 2]);
   const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
   eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports'], 'once a day, four tables');
 });

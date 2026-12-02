@@ -521,7 +521,9 @@ export async function setSetting(chatId: number, key: string, value: string) {
   MEMC.delete(chatId);
 }
 async function saveTurn(chatId: number, question: string, answer: string, tools: string) {
-  await sb('team_messages', { method: 'POST', body: [{ chat_id: chatId, role: 'user', text: question.slice(0, 2000) }, { chat_id: chatId, role: 'model', text: answer.slice(0, 3000), tools }] }).catch(e => console.warn('history', e.message));
+  // both rows carry every column: in a bulk insert a key missing from one row becomes NULL, and tools is NOT NULL —
+  // before 02.12 every save failed with 400 and the agents' chat had no memory at all
+  await sb('team_messages', { method: 'POST', body: [{ chat_id: chatId, role: 'user', text: question.slice(0, 2000), tools: '' }, { chat_id: chatId, role: 'model', text: answer.slice(0, 3000), tools: tools || '' }] }).catch(e => console.warn('history', e.message));
 }
 
 export function systemPrompt(cab: any, mem: any[]) {

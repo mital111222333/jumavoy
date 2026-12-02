@@ -92,7 +92,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
@@ -774,4 +774,41 @@ Deno.test('client memory: brief at 2 min inside (once), the question then asks a
   eq([h.client, h.reports, h.open_promise.state, h.tips.length > 0], ['Fozilxon Fargona', 1, 'broken', true]);
   ok((await M.TOOLS.client_history.run(CAB_A, { client: 'Nasibilloh' }, { chatId: 100 })).error, 'no reports → says so');
   E.delete('TEAM_VISIT_SUNDAY');
+});
+
+// ───────────── 02.12 stage 2: the owner's price list, our analogs for a competitor's oil, the client's lasting dossier ─────────────
+const PR = await import('./price.ts');
+Deno.test('price list: brand + viscosity, filters by car, kinds; analogs for a competitor (cans, not drums; no diesel for a car oil)', () => {
+  eq(PR.findPrice('Golden Booster 5w30 narxi').map(p => p.name), ['Golden Booster Red 5W-30', 'Golden Booster Purple 5W-30']);
+  eq(PR.findPrice('filtr Nexia').map(p => p.name), ['ECO FILTER OF-00205E']);
+  ok(PR.findPrice('ATF').every(p => p.group === 'atf') && PR.findPrice('ATF').length === 7);
+  eq(PR.findPrice('CVT').map(p => p.name), ['Mitanol ATF CVT']);
+  eq(PR.findPrice('Delfin 10 v 40').map(p => `${p.name} ${p.price}`), ['DELPIN Premium SP 10W-40 28.17']);
+  eq(PR.findPrice('qandaydir kosmik moy'), []);
+  const a = PR.analogs('Lukoil 10W-40');
+  eq(a[0].name, 'Liman 10W-40'); ok(a.every(p => p.group === 'motor' && !/208/.test(p.pack)), JSON.stringify(a));
+  ok(PR.analogs('Shell Rimula 15W-40 dizel').every(p => p.group === 'diesel'));
+  eq(PR.priceLine(PR.findPrice('Mitanol S-Force 10W-40 5L')[0]), 'Mitanol S-Force 10W-40 Classic 5L — $43.73 ($8.75/l), karobkada 4');
+  const t = M.TOOLS.price_list.run(CAB_A, { analog_for: 'ZOON 5W-30' }, { chatId: 100 });
+  ok(t.rows.length > 0 && t.rows.every((r: string) => /5W-30/.test(r)) && t.prices_in.includes('USD'), JSON.stringify(t));
+});
+Deno.test('client memory: our analog for the competitor in the tips; the dossier is written after a report and shown in the brief', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  const m = V.clientMemory([PAST()], null, null, today);
+  ok(m.offers[0].rival.includes('Lukoil') && m.offers[0].ours[0].startsWith('Liman 10W-40'), JSON.stringify(m.offers));
+  ok(V.briefTips(m).some(t => t.includes("o'rniga bizning moyni taklif qiling: Liman 10W-40")), JSON.stringify(V.briefTips(m)));
+  ok(V.visitPrompt({ agent: 'A', client: 'C', today, minutes: 6, facts: {}, transcript: 'x', followups: 0 }).includes('Golden Booster Purple 10W-40 4L $29.32'), 'the tip may name our product');
+  eq(V.dossierClean('ok', 'eski'), 'eski', 'a broken answer keeps the old dossier'); eq(V.dossierClean('{"a":1}'), '');
+  // the dossier after a report
+  state.gemini.push(gem("• Egasi — Umidjon aka, narxga qaraydi\n• Lukoil 10W-40 turibdi, 85 000 so'm\n• To'lovni cho'zadi"));
+  await M.updateDossier({ crm_client: 'Fozilxon Fargona', client: 'Fozilxon Fargona', day: today, agent: 'Fozil Agentov', user_id: A, chat_id: 100 }, PAST().data);
+  const dn = state.team_client_notes[0]; eq([dn.client, dn.visits, dn.last_user], ['Fozilxon Fargona', 1, A]); ok(dn.notes.includes('narxga qaraydi'));
+  // the next visit: the brief starts with the dossier
+  const mem = await M.clientMem(A, CAB_A, 'Fozilxon Fargona', 'Fozilxon Fargona', today);
+  ok(mem!.dossier.includes('Umidjon aka') && V.briefText('Fozilxon Fargona', mem!).includes('🧠 • Egasi'), V.briefText('Fozilxon Fargona', mem!));
+  // only a dossier, no reports in the last six months → still a memory; client_history finds it
+  state.team_visit_reports = [];
+  ok((await M.clientMem(A, CAB_A, 'Fozilxon Fargona', 'Fozilxon Fargona', today))!.dossier);
+  const h = await M.TOOLS.client_history.run(CAB_A, { client: 'Fozilxon' }, { chatId: 100 });
+  eq([h.client, h.reports, !!h.dossier], ['Fozilxon Fargona', 0, true]);
 });

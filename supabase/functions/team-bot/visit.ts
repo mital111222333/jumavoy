@@ -4,6 +4,9 @@
 // Nothing goes to the supervisor's Telegram. The CRM facts (debt, payments due, last order) come from the agent's own cabinet.
 // deno-lint-ignore-file no-explicit-any
 import { addDays, GLOSSARY, money, usd } from './report.ts';
+import { fixTerms, OWN } from './vocab.ts';
+const OWN_KEYS = OWN.map(b => b.toLowerCase());
+const isOwn = (name: string) => { const k = name.toLowerCase().trim(); return !!k && OWN_KEYS.some(b => k === b || k.startsWith(b + ' ')); };
 
 const n = (v: any) => Number(v) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -121,8 +124,9 @@ export function parseVisit(text: string) {
     talk: clip(j.talk, 700), offered: clip(j.offered, 400), answer: clip(j.answer, 400),
     order: { made: o.made === true ? true : o.made === false ? false : null, what: clip(o.what, 300), sum: num(o.sum), currency: cur(o.currency, o.sum), why_not: clip(o.why_not, 300) },
     payment: { paid: num(p.paid), promise_amount: num(p.promise_amount), promise_date: dateOk(p.promise_date), currency: cur(p.currency, p.paid ?? p.promise_amount), note: clip(p.note, 200) },
-    competitors: (Array.isArray(j.competitors) ? j.competitors : []).filter((c: any) => c && (c.competitor || c.product)).slice(0, 10)
-      .map((c: any) => ({ competitor: clip(c.competitor, 120), product: clip(c.product, 160), price: num(c.price), currency: cur(c.currency, c.price), unit: clip(c.unit, 20), note: clip(c.note, 200) })),
+    // our own brands are never «competitors»; the names go through the same sound-alike fixes as the voice
+    competitors: (Array.isArray(j.competitors) ? j.competitors : []).filter((c: any) => c && (c.competitor || c.product) && !isOwn(fixTerms(String(c.competitor || '')))).slice(0, 10)
+      .map((c: any) => ({ competitor: fixTerms(clip(c.competitor, 120)), product: fixTerms(clip(c.product, 160)), price: num(c.price), currency: cur(c.currency, c.price), unit: clip(c.unit, 20), note: clip(c.note, 200) })),
     interest: ['hot', 'warm', 'cold'].includes(j.interest) ? j.interest : null,
     next: clip(j.next, 300), next_date: dateOk(j.next_date),
     problems: strs(j.problems, 6), requests: strs(j.requests, 6), missing: strs(j.missing, 2, 200), summary: clip(j.summary, 500),

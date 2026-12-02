@@ -20,6 +20,7 @@
 // deno-lint-ignore-file no-explicit-any
 import * as R from './report.ts';
 import * as V from './visit.ts';
+import * as VOC from './vocab.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
@@ -40,6 +41,9 @@ const CFG = {
   // voice: Google's speech-to-text model (Uzbek + Russian, custom vocabulary), then a Flash model with a prompt
   stt: () => env('TEAM_STT_MODEL') || env('GEMINI_STT_MODEL', 'gemini-3.5-transcribe'),
   sttLlm: () => env('GEMINI_STT_LLM', 'gemini-3.6-flash'),
+  // 02.12: the reports (correction by ear + the fields) need a Flash model, not Flash-Lite. 3.6 Flash's daily free quota ran out by
+  // noon, then everything fell to Flash-Lite — so 3.5 Flash (its own quota) comes second; a model the key may not use is skipped
+  smart: () => [...new Set([CFG.sttLlm(), ...(env('TEAM_SMART_MODELS') || 'gemini-3.5-flash,gemini-2.5-flash').split(/[,\s]+/), CFG.model(), ...CFG.fallbacks()].filter(m => m && m !== 'off'))],
   tts: () => (env('TEAM_TTS_MODEL') || env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts')).split(/[,\s]+/).filter(Boolean),
   voiceName: () => env('TEAM_TTS_VOICE') || env('GEMINI_TTS_VOICE', 'Charon'),
   // the morning plan (code only, no AI): hour, «off» switches it off for the whole team
@@ -587,7 +591,7 @@ export function withThinking(body: any, model: string, level = '') {
   return body;
 }
 // opts.models: try only these (voice, speech); opts.think: the thinking level for Flash models
-export async function gemini(body: any, opts: { models?: string[]; think?: string } = {}): Promise<any> {
+export async function gemini(body: any, opts: { models?: string[]; think?: string; ms?: number } = {}): Promise<any> {
   const keys = CFG.gKeys();
   if (!keys.length) throw Object.assign(new Error('no key'), { user: NO_KEY });
   const models = (opts.models || [CFG.model(), ...CFG.fallbacks()]).filter((m, i, a) => m && m !== 'off' && a.indexOf(m) === i);
@@ -602,8 +606,10 @@ export async function gemini(body: any, opts: { models?: string[]; think?: strin
       if ((SPENT.get(tag) || 0) > Date.now() || DEAD.get(tag) === quotaDay() || bad.has(model)) continue;
       let b = withThinking(body, model, opts.think);
       const once1 = () => fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(b) }, 90000);
-      let r = await once1();
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(b) }, opts.ms || 90000);
+      // a model that did not answer in opts.ms (hung, overloaded) — the next model, not a lost voice
+      let r: Response;
+      try { r = await once1(); } catch (e) { if (!opts.ms || !/abort/i.test(String((e as Error)?.message || e))) throw e; overloaded = true; console.warn('gemini slow', model, opts.ms); continue; }
       // 500/503 «high demand»: one retry, then the next model (the fallback is another model, usually not overloaded)
       for (const wait of [2000]) { if (r.status !== 500 && r.status !== 503) break; await r.body?.cancel().catch(() => {}); await sleep(wait); r = await once1(); }
       let d = await r.json().catch(() => ({}));
@@ -695,15 +701,16 @@ async function botName() { if (!BOT_NAME) BOT_NAME = (await tg('getMe', {}))?.re
 
 const TRANSCRIBE = `Запиши ДОСЛОВНО, что сказано в аудио. Только текст речи, без пояснений и кавычек. Говорит торговый агент из Узбекистана (автомасла):
 по-узбекски (пиши латиницей: o', g', sh, ch, q, x), по-русски или вперемешку — не переводи. Числа и суммы пиши цифрами.
-Марки масел (пиши так, если звучит похоже): ${R.BRANDS.join(', ')}. Слова: ${R.OIL_WORDS.join(', ')}, Jumavoy, mijoz, qoldiq, reja, oylik, marshrut, eslat.
+${VOC.HINTS}
+Слова: ${R.OIL_WORDS.join(', ')}, Jumavoy, mijoz, qoldiq, reja, oylik, marshrut, eslat.
 Речи нет — ответь: ПУСТО`;
 // the speech model's vocabulary is kept to ~150 words (the API's limit is not documented; 110 worked for weeks): brands first —
-// the model knows ordinary Uzbek words, it does not know «Liqui Moly» or the agent's clients
-const STT_WORDS = ['Jumavoy', ...R.BRANDS, 'karobka', 'prays', 'zakaz', 'qarz', "to'lov", 'motorist', 'zamena', 'sintetika', 'polusintetika', 'antifriz',
-  'Fargona', "Farg'ona", 'Namangan', 'Andijon', "Qo'qon", "Marg'ilon", 'Quva', 'Chortoq', 'Chust', 'Pop', 'Kosonsoy', 'Toshloq', 'Rishton', "Uchqo'rg'on"];
+// the model knows ordinary Uzbek words, it does not know «Liqui Moly», «DELPIN» or the agent's clients
+const STT_WORDS = ['Jumavoy', ...VOC.STT_TERMS,
+  'Fargona', "Farg'ona", 'Namangan', 'Andijon', "Qo'qon", "Marg'ilon", 'Quva', 'Chortoq', 'Chust', 'Pop', 'Kosonsoy', 'Toshloq', 'Rishton', "Uchqo'rg'on", "To'raqo'rg'on", 'Uychi'];
 // the vocabulary: fixed words + the agent's own clients (most debt / sales first) — only his cabinet, as everywhere here
 export function sttVocabulary(cab: any, extra: string[] = []) {
-  const out = new Set<string>([...extra.slice(0, 50), ...STT_WORDS]); // the report's names (yesterday's visits, today's route) first
+  const out = new Set<string>([...extra.slice(0, 30), ...STT_WORDS]); // the report's names (yesterday's visits, today's route) first
   const cl = [...clientsOf(cab)].sort((x, y) => (n(y.debt) + n(y.sold)) - (n(x.debt) + n(x.sold)));
   for (const c of cl) { if (out.size >= 150) break; if (c?.name) out.add(String(c.name)); }
   return [...out];
@@ -723,7 +730,7 @@ async function transcribe(chatId: number, media: any, cab: any, max = 2000, extr
       for (const c of [{ languageCodes: ['uz-UZ', 'ru-RU'], customVocabulary: voc }, { customVocabulary: voc }]) {
         try {
           spent++;
-          const t = cleanHeard(partsText(await gemini({ contents: [{ role: 'user', parts: [media] }], generationConfig: { audioTranscriptionConfig: c } }, { models: [stt] })), max);
+          const t = VOC.fixTerms(cleanHeard(partsText(await gemini({ contents: [{ role: 'user', parts: [media] }], generationConfig: { audioTranscriptionConfig: c } }, { models: [stt] })), max));
           return /^ПУСТО\.?$/i.test(t) ? '' : t;
         } catch (e) {
           if ((e as any).user) { limit = e; break; }
@@ -735,7 +742,7 @@ async function transcribe(chatId: number, media: any, cab: any, max = 2000, extr
     try {
       spent++;
       const d = await gemini({ contents: [{ role: 'user', parts: [media, { text: TRANSCRIBE }] }], generationConfig: { temperature: 0 } }, { models: [llm, CFG.model(), ...CFG.fallbacks()], think: 'minimal' });
-      const t = cleanHeard(partsText(d), max);
+      const t = VOC.fixTerms(cleanHeard(partsText(d), max));
       return /^ПУСТО\.?$/i.test(t) ? '' : t;
     } catch (e) { if ((e as any).user) limit = e; console.warn('transcribe', redact((e as Error).message)); }
     if (limit) throw limit;
@@ -999,7 +1006,7 @@ export async function handle(u: any): Promise<unknown> {
     let h = await transcribe(chatId, media, cab, tgt ? 9000 : 2000, names);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
     // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
-    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media); }
+    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media, VOC.productLines(cab)); }
     heard = h;
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
     const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
@@ -1139,14 +1146,15 @@ export async function linkoVisits(day: string): Promise<any | null> {
 const reportNames = (rep: any) => [...new Set<string>([...(rep?.facts?.visited || []).map((v: any) => v.client), ...(rep?.facts?.route_today || [])].filter(Boolean))];
 // the speech model's words → corrected Uzbek Latin with the right client names (one cheap text request); the raw text if it fails
 // 02.12: the correction pass LISTENS to the voice too (the draft text alone cannot tell «Micking» from «Liqui Moly»); text only if the audio pass fails
-async function polishReport(chatId: number, raw: string, names: string[], media: any = null) {
+async function polishReport(chatId: number, raw: string, names: string[], media: any = null, lines: string[] = []) {
   if (!RCFG.polish() || raw.length < 20) return raw;
   try {
-    const ask = (audio: boolean) => gemini({ contents: [{ role: 'user', parts: [...(audio ? [media] : []), { text: R.polishPrompt(raw, names, audio) }] }], generationConfig: { temperature: 0 } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: audio ? 'low' : 'minimal' });
+    // by ear: 40 s per model (a hung request used to eat the whole 90 s and lose the pass), then the text alone
+    const ask = (audio: boolean) => gemini({ contents: [{ role: 'user', parts: [...(audio ? [media] : []), { text: R.polishPrompt(raw, names, audio, lines) }] }], generationConfig: { temperature: 0 } }, { models: CFG.smart(), think: audio ? 'low' : 'minimal', ms: audio ? 40000 : 25000 });
     let d: any = null;
     if (media) try { d = await ask(true); } catch (e) { if ((e as any).user) throw e; console.warn('report: polish audio', redact((e as Error).message)); }
     d ||= await ask(false);
-    const t = cleanHeard(partsText(d), 9000);
+    const t = VOC.fixTerms(cleanHeard(partsText(d), 9000));
     // a «correction» that lost or invented a lot is not trusted (with the audio it may add what the draft missed)
     return t && t.length > raw.length * 0.6 && t.length < raw.length * (media ? 2.2 : 1.6) ? t : raw;
   } catch (e) { if ((e as any).user) throw e; console.warn('report: polish', redact((e as Error).message)); return raw; }
@@ -1156,7 +1164,7 @@ const clientMatcher = (cab: any) => (name: string) => { const h = findClient(cab
 async function extractReport(chatId: number, cab: any, rep: any, transcript: string) {
   const prompt = R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups) });
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'low' });
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
     return R.parseExtract(partsText(d), clientMatcher(cab));
   } finally { await usage(chatId, 1); }
 }
@@ -1268,7 +1276,7 @@ export async function reportTarget(chatId: number, uid: string, m: any): Promise
 }
 async function extractVisit(chatId: number, row: any, transcript: string) {
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups) }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: [CFG.sttLlm(), CFG.model(), ...CFG.fallbacks()], think: 'low' });
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups) }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
     return V.parseVisit(partsText(d));
   } finally { await usage(chatId, 1); }
 }

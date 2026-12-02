@@ -4,6 +4,7 @@
 // really visited (LINKO visits, the CRM auto-loader's visits.json) and orders / payments from his cabinet. The AI only turns
 // the agent's words into fields — it never invents a number.
 // deno-lint-ignore-file no-explicit-any
+import { HINTS, OWN, RIVALS, SPECS, WORDS } from './vocab.ts';
 
 const n = (v: any) => Number(v) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -122,29 +123,27 @@ export const LAST_TEXT = (agent: string) => `⏰ ${first(agent)} aka, soat 9:00 
 // ── the voice → clean Uzbek text: the speech model's words are corrected with the agent's client names and the trade words ──
 // 02.12: agents said the voice is written down badly — competitors' oils came out as «Micking», «Koryon», «Hyundai G70». The speech
 // model, the correction pass and the AI that fills the report all get the same words: brands, oil terms, Uzbek trade words.
-export const BRANDS = ['MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'ECO FILTER', 'X-Force', 'Delfin', 'ZOON', 'Mobil', 'Shell', 'Castrol', 'Total', 'Total Quartz',
-  'Lukoil', 'Rosneft', 'G-Energy', 'Gazpromneft', 'Liqui Moly', 'Motul', 'ZIC', 'Hyundai XTeer', 'Kixx', 'S-Oil Seven', 'Rowe', 'Ravenol', 'Mannol', 'Sintec',
-  'Taneco', 'Eneos', 'Petronas', 'Elf', 'Fuchs', 'Valvoline', 'Repsol', 'Wolf', 'Areca', 'Comma', 'Chevrolet', 'GM', 'Toyota', 'Dexron', 'ATF',
-  '5W-30', '5W-40', '10W-40', '0W-20', '15W-40', '20W-50', 'SAE', 'API'];
-export const OIL_WORDS = ['moy', 'motor moyi', 'sintetika', 'yarim sintetika', 'polusintetika', 'mineral moy', 'transmissiya moyi', 'antifriz', 'tormoz suyuqligi',
-  'filtr', 'moy filtri', 'havo filtri', 'kanistra', 'bochka', 'karobka', 'dona', 'litr', 'motorist', 'zamena', 'moy almashtirish', 'avtoservis', 'zapchast',
-  'aksiya', 'chegirma', 'bonus', 'prays', 'narx', 'zakaz', 'qarz', "to'lov", "va'da", 'nasiya', 'naqd', 'perechisleniye', 'ombor', 'sklad', 'mijoz', 'raqobatchi',
-  'ming', 'mln', "so'm", 'dollar'];
+// the lists live in vocab.ts (own brands from the warehouse — DELPIN, not «Delfin» — competitors, grades, sound-alikes)
+export const BRANDS = [...OWN, ...RIVALS, ...SPECS.slice(0, 12)];
+export const OIL_WORDS = WORDS;
 // how the agents speak → what it means (for the AI that writes the report in Russian)
 export const GLOSSARY = `Узбекские слова агентов: zakaz/buyurtma — заказ; oldi — взял; olmadi — не взял; qarz — долг; to'lov — оплата; va'da — обещание; nasiya — в долг;
 naqd — наличными; perechisleniye — перечислением; beradi/to'laydi — заплатит; ertaga — завтра; indinga — послезавтра; keyingi hafta — на следующей неделе;
 tovar bor / joy yo'q / ombor to'la — товар ещё есть, склад полон; pul yo'q — нет денег; qimmat — дорого; arzon — дёшево; egasi — хозяин; sotuvchi — продавец;
 motorist / usta — моторист / мастер; zamena / moy almashtirish — точка замены масла; raqobatchi — конкурент; karobka — коробка; dona — штука; ming — тысяча; mln — миллион;
-yarim — половина; sintetika / yarim sintetika / mineral — синтетика / полусинтетика / минеральное; mijoz yo'q edi — клиента не было; keyin kelaman — заеду позже.
-Марки масел (пиши так): ${BRANDS.slice(0, 40).join(', ')}.`;
+yarim — половина; sintetika / yarim sintetika / mineral — синтетика / полусинтетика / минеральное; mijoz yo'q edi — клиента не было; keyin kelaman — заеду позже;
+yog' — масло; shartnoma — договор; yuk urish / yuk chiqarish — отгрузка; skidka / chegirma — скидка; usta / shogird — мастер / ученик; nollash — обнулить долги.
+${HINTS}
+В competitors — ТОЛЬКО чужие марки; наши марки (Mitanol, DELPIN, MATTEX, Golden Booster, Liman, ECO FILTER) туда не пиши.`;
 
-export function polishPrompt(raw: string, names: string[], withAudio = false) {
+export function polishPrompt(raw: string, names: string[], withAudio = false, lines: string[] = []) {
   return `${withAudio ? 'Выше — само голосовое сообщение. Ниже — черновая' : 'Это'} расшифровка голосового сообщения торгового агента (Узбекистан, автомасла). Распознавание делает ошибки.
 ${withAudio ? 'ПРОСЛУШАЙ аудио целиком и исправь по нему всё, что расслышано неверно или пропущено (каждое предложение агента должно быть в тексте). ' : ''}Исправь ТОЛЬКО ошибки распознавания и верни исправленный текст:
 • узбекская речь — правильной узбекской латиницей (oʻ, gʻ, sh, ch, q, x, h; кириллицу узбекских слов переведи в латиницу);
 • русские слова оставь по-русски, ничего не переводи и не пересказывай, не добавляй и не убирай смысл, порядок сохрани;
 • имена клиентов пиши ТОЧНО как в списке, если агент имел в виду их: ${names.slice(0, 120).join('; ')};
-• марки масел (агент часто называет конкурентов — пиши марку ТАК, если звучит похоже): ${BRANDS.join(', ')};
+• марки масел — агент называет наши марки и конкурентов, пиши марку ТАК, если звучит похоже:
+${HINTS}${lines.length ? `\nТовары нашего склада: ${lines.join(', ')}.` : ''}
 • слова: ${OIL_WORDS.join(', ')};
 • числа и суммы пиши цифрами, как сказано («bir yarim million» → «1,5 mln»).
 Верни только исправленный текст, без кавычек и пояснений.

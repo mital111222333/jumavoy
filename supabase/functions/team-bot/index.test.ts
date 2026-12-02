@@ -691,3 +691,38 @@ Deno.test('01.12 the owner\'s JUMAVOY update: Uzbek / Russian answer line, fake 
   ok(mv.ok && mv.when, 'moved: ' + JSON.stringify(mv));
   ok(state.rem[0].due_at.startsWith('2030-01-07'), 'due_at changed');
 });
+
+// ── 02.12: the trade vocabulary (vocab.ts) — own brands, competitors, sound-alikes ──
+const VOC = await import('./vocab.ts');
+const VV = await import('./visit.ts');
+Deno.test('vocab: sure mishearings of brands are fixed, Latin and Cyrillic', () => {
+  eq(VOC.fixTerms('Lubek, Lukoyl, Avesta, Delfin olgan'), 'Lubex, Lukoil, Avista, DELPIN olgan');
+  eq(VOC.fixTerms('дельфин и матекс, голден бустер 5w30'), 'DELPIN и MATTEX, Golden Booster 5W-30');
+  eq(VOC.fixTerms('likvi moli 10 v 40, metanol S-Force'), 'Liqui Moly 10W-40, Mitanol S-Force');
+});
+Deno.test('vocab: ordinary words and numbers are left alone', () => {
+  const s = "Delfinario yo'q, 5 ta 30 dollar, 15-chislo, 250 000 so'm, mobil telefon";
+  eq(VOC.fixTerms(s), s);
+  eq(VOC.fixTerms('5 v 3'), '5 v 3', 'not a grade');
+});
+Deno.test('vocab: own product lines come from the warehouse', () => {
+  const lines = VOC.productLines({ stock: { items: [
+    { brand: 'MITANOL', name: 'Mitanol S-Force 10W40 Classic - 5 Ltr.' }, { brand: 'DELPIN', name: 'DELPIN Classic SX 5w30 SL/CF s.s. 5L' },
+    { brand: 'LIMAN OIL', name: 'Liman 10W-40 SN/CF 4L.' }, { brand: 'MATTEX', name: 'MATTEX ATF DEXRON VI 1 LT' }, { brand: '', name: 'Деревянный поддон' }] } });
+  ok(lines.includes('Mitanol S-Force') && lines.includes('DELPIN Classic SX') && lines.includes('LIMAN OIL') && lines.includes('MATTEX'), JSON.stringify(lines));
+  ok(!lines.some(l => /ATF|поддон/.test(l)), JSON.stringify(lines));
+});
+Deno.test('vocab: the speech model gets own brands and competitors, and still the clients', () => {
+  const v = M.sttVocabulary(CAB_A, ['Chortoq Abdurahmon']);
+  ok(v.length <= 150, String(v.length));
+  for (const w of ['Chortoq Abdurahmon', 'DELPIN', 'MATTEX', 'Mitanol', 'Lubex', 'Liqui Moly', 'Fozilxon Fargona']) ok(v.includes(w), w);
+  ok(!v.includes('Delfin'));
+});
+Deno.test('vocab: the report prompts know own vs competitor brands', () => {
+  const vp = VV.visitPrompt({ agent: 'A', client: 'C', today: '2026-12-02', minutes: 10, facts: {}, transcript: 'x', followups: 0 });
+  ok(/НАШИ марки/.test(vp) && /DELPIN/.test(vp) && /Lubex/.test(vp) && /ТОЛЬКО чужие/.test(vp));
+});
+Deno.test('visit: own brands never land in competitors, names are fixed', () => {
+  const d = VV.parseVisit(JSON.stringify({ is_report: true, competitors: [{ competitor: 'Lubek', product: 'масло' }, { competitor: 'Golden Booster', product: '5W-30' }, { competitor: 'Delfin' }, { competitor: 'Mobil', product: 'Super 3000' }] }))!;
+  eq(d.competitors.map((c: any) => c.competitor), ['Lubex', 'Mobil']);
+});

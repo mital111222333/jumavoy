@@ -94,7 +94,7 @@ function reset() {
   }
   if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
-    const t1 = (r: any, k: string, e: string) => {
+    const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
       if (op === 'is') return v === 'null' ? a == null : String(a) === v;
       if (op === 'not') return v === 'is.null' ? a != null : !t1(r, k, v);

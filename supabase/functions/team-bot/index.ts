@@ -1068,6 +1068,15 @@ export async function handle(u: any): Promise<unknown> {
     try { rr = rep ? await reportStep(chatId, cab, rep, said) : await visitStep(chatId, cab, vis, said); }
     catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis ? V.visitFollowKb(vis.id) : R.followKb() }; }
     if (rr) {
+      // 03.12: a written answer (often Telegram's own speech-to-text) loses the audio the brand check listens to —
+      // ask for a voice once per report, only for a real answer, not «ha» / a number
+      if (!v && text.trim().length >= 25) {
+        const hk = `${tgt.kind}:${(tgt.row as any)?.id}`;
+        if (await setting(chatId, 'vhint') !== hk) {
+          await setSetting(chatId, 'vhint', hk);
+          rr = { ...rr, text: `${rr.text}\n\n${VOICE_HINT}` };
+        }
+      }
       const outR = v ? `🎤 «${shown}»\n\n${rr.text}` : rr.text;
       const okR = echo && outR.length <= 4000 && (await tg('editMessageText', { chat_id: chatId, message_id: echo, text: outR, disable_web_page_preview: true, ...(rr.kb ? { reply_markup: rr.kb } : {}) }))?.ok;
       if (!okR) { await gone(); await say(chatId, rr.text, rr.kb); }
@@ -1084,6 +1093,8 @@ export async function handle(u: any): Promise<unknown> {
   const vm = await setting(chatId, 'voice') || 'auto';
   if (vm === 'on' || (vm !== 'off' && v) || VOICE_ASK.test(text)) await sayVoice(chatId, body);
 }
+
+export const VOICE_HINT = "💡 Hisobotni ovozli xabar bilan yuboring — bot ovozni eshitib, brendlar va mijoz nomlarini aniqroq yozadi. Matn ham qabul qilindi ✅\n💡 Отчёт лучше голосовым — бот слушает запись и точнее пишет бренды и имена клиентов. Текст тоже принят ✅";
 
 // ───────────────────────────── the cabinet asks for a link code (agent signed in with his login) ─────────────────────────────
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, x-tg-init', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Max-Age': '86400' };

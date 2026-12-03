@@ -666,9 +666,67 @@ Deno.test('02.12: asked after 5 min inside (still there); the real end is writte
 
 Deno.test('visit flags; home and «007» are not clients', () => {
   const d = V.parseVisit(JSON.stringify({ talk: '', answer: '', order: { made: false }, payment: {} }))!;
-  eq(V.visitFlags({ debt: 500, late: true, due: 200 }, d, 50), ['Нет заказа — причину не назвал', 'Просрочка $200 — про оплату ничего не сказал', '50 мин у клиента — без заказа и оплаты', 'Не рассказал, о чём говорил']);
+  eq(V.visitFlags({ debt: 500, late: true, due: 200 }, d, 50), ['Нет заказа — причину не назвал', 'Просрочка $200 — про оплату ничего не сказал', '50 мин у клиента — без заказа и оплаты', 'Не рассказал, о чём говорил',
+    'Отчёт неполный 0/7 — нет: с кем и о чём говорил, что предложил, ответ клиента, заказ, долг и оплата, конкурент, следующий шаг']);
   eq(V.SELF.test('Fozil 007') && V.SELF.test('Uy') && !V.SELF.test('Uychi Nodirbek'), true, 'home / 007 are not clients, «Uychi» is');
   eq(V.parseVisit('nope'), null);
+});
+
+Deno.test('03.12 seven points (pure): coverage, «нет» counts, order needs its reason, one question at a time, twice at most', () => {
+  const d = V.mergeVisit(null, V.parseVisit(JSON.stringify({ contact: 'egasi', talk: 'aksiya', order: { made: false }, points: { 2: true, 3: true, 6: true } }))!);
+  eq(d.score, 4, '1 (fields) + 2, 3, 6 (AI said answered, e.g. «конкурента нет»)');
+  eq(V.nextAsk(d), 4, 'no order without a reason — asked first');
+  ok(V.visitAskText(d, 4).includes("Nega zakaz bo'lmadi"), 'the order is known to be «no» — the question asks why');
+  eq(JSON.stringify(V.visitAskKb(1, d, 4)).includes('vr:o0'), false, 'no yes/no buttons when the answer is known');
+  d.asked = { 4: 2 };
+  eq(V.nextAsk(d), 5, 'asked twice — the next point');
+  ok(JSON.stringify(V.visitAskKb(1, d, 5)).includes('vr:p0:1') && JSON.stringify(V.visitAskKb(1, d, 6)).includes('vr:c0:1'), 'buttons for 5 and 6');
+  const m = V.mergeVisit(d, { ...d, manual: { p: 'none' } });
+  eq([m.score, m.asked[4], m.manual.p], [5, 2, 'none'], 'a tap answers 5; earlier asks are kept');
+  const y = V.mergeVisit(null, { ...V.parseVisit('{}')!, manual: { o: 'yes' } });
+  eq([y.order.made, y.covered[4]], [true, true], '«✅ Zakaz bo\'ldi» → order made');
+  eq(V.completeness([{ status: 'done', data: { score: 7 } }, { status: 'missed' }, { status: 'absent' }, { status: 'done', data: { score: 0 } }]), 33);
+  eq(V.completenessText([{ agent: 'Ali Valiyev', status: 'done', data: { score: 7 } }, { agent: 'Bobur X', status: 'done', data: { score: 3 } }], '2026-12-02'),
+    '📋 Полнота отчётов после визитов 02.12: Bobur 43% 🔴, Ali 100%');
+  ok(V.visitDoneText('C', V.score({ ...V.parseVisit('{}')! })).includes('0/7'), 'the agent sees his score');
+});
+
+Deno.test('03.12 seven points (flow): a short answer → one question per silent point → buttons → «Yuborish» warns → forced', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  V.VISIT.FROM = '00:00'; V.VISIT.TO = '23:59'; E.set('TEAM_VISIT_SUNDAY', 'on');
+  const now = Date.now(), iso = (m: number) => new Date(now + m * 60e3).toISOString();
+  state.field_visits = [{ id: 701, day: today, agent_user: A, place_name: 'Fozilxon Fargona', planned: true, started_at: iso(-20), ended_at: iso(-2), outcome: [] }];
+  eq(await M.visitTick(), 1);
+  ok(state.sent.at(-1).text.includes("javobsizini o'zim qayta so'rayman"), 'the agent is told every point is needed');
+  const id = state.team_visit_reports[0].id;
+  const cq = (data: string) => ({ update_id: Date.now() + Math.random(), callback_query: { id: 'q', data, from: { id: 100 }, message: { message_id: 7, chat: { id: 100 }, text: '' } } });
+  // only «talked to the owner, offered the promo» — 5 points silent
+  state.gemini.push(gem(JSON.stringify({ is_report: true, contact: 'egasi', talk: 'aksiya haqida', offered: 'GB 10+1', order: {}, payment: {}, points: { 1: true, 2: true } })));
+  await M.handle({ update_id: 9301, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: 'Egasi bilan gaplashdim, aksiya taklif qildim' } });
+  let r = state.team_visit_reports[0];
+  eq([r.status, r.data.score, r.data.asked[3]], ['open', 2, 1], 'not sent: point 3 is asked');
+  ok(r.transcript.includes('❓] 3. Mijoz nima dedi'), 'the question is kept in the transcript');
+  // he answers 3 by voice; the order is next, with yes/no buttons
+  state.gemini.push(gem(JSON.stringify({ is_report: true, contact: 'egasi', talk: 'aksiya haqida', offered: 'GB 10+1', answer: "o'ylab ko'raman dedi", order: {}, payment: {}, points: { 1: true, 2: true, 3: true } })));
+  await M.handle({ update_id: 9302, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: "O'ylab ko'raman dedi" } });
+  r = state.team_visit_reports[0];
+  eq([r.data.score, r.data.asked[4]], [3, 1]);
+  // «❌ Zakaz bo'lmadi» → no AI request; the reason is asked next (point 4 again)
+  const g0 = state.gemini.length;
+  await M.handle(cq(`vr:o0:${id}`));
+  r = state.team_visit_reports[0];
+  eq([r.data.order.made, r.data.manual.o, r.data.asked[4], state.gemini.length], [false, 'no', 2, g0]);
+  ok(r.transcript.includes("👆] Zakaz bo'lmadi (tugma)") && state.sent.at(-1).text.includes("Nega zakaz bo'lmadi"), state.sent.at(-1).text);
+  // «✅ Yuborish» now → a warning, not sent
+  await M.handle(cq(`vr:done:${id}`));
+  eq(state.team_visit_reports[0].status, 'open');
+  ok(state.sent.at(-1).text.includes("Hisobot to'liq emas: 3/7") && JSON.stringify(state.sent.at(-1).reply_markup).includes(`vr:force:${id}`), state.sent.at(-1).text);
+  await M.handle(cq(`vr:force:${id}`));
+  r = state.team_visit_reports[0];
+  eq([r.status, r.data.score], ['done', 3]);
+  ok(r.flags.some((f: string) => f.startsWith('Отчёт неполный 3/7')), JSON.stringify(r.flags));
+  ok(state.sent.at(-1).text.includes('⚠️ 3/7'), 'the agent sees the score');
+  E.delete('TEAM_VISIT_SUNDAY');
 });
 
 Deno.test('01.12 the owner\'s JUMAVOY update: Uzbek / Russian answer line, fake «eslatib qo\'yaman» re-asked, calc, moving a reminder', async () => {

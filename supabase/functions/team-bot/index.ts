@@ -1325,18 +1325,28 @@ export async function visitStep(chatId: number, cab: any, row: any, said: string
     return null;
   }
   if (!d) return { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: V.visitFollowKb(row.id) };
-  const saved = await sb(`team_visit_reports?id=eq.${row.id}&data_len=lt.${full.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data: d, data_len: full.length } }).catch(() => []);
-  if (!saved?.length) return { text: 'Qabul qildim ✅', kb: V.visitFollowKb(row.id) };
-  if (d.missing.length && n(row.followups) < 1) {
-    await sb(`team_visit_reports?id=eq.${row.id}`, { method: 'PATCH', body: { followups: n(row.followups) + 1 } });
-    return { text: V.visitFollowText(d), kb: V.visitFollowKb(row.id) };
+  return visitNext(row, cab, V.mergeVisit(hasVisitData(row) ? row.data : null, d), full);
+}
+const hasVisitData = (row: any) => !!row?.data && typeof row.data.is_report === 'boolean';
+// 03.12: after every answer — the next silent point of the seven is asked (one question, at most twice each), or the report goes.
+// The question asked is kept in the transcript too («[10:41 ❓] 6. …»): the next extraction knows what the short answer is about.
+async function visitNext(row: any, cab: any, d: any, full: string): Promise<{ text: string; kb?: any }> {
+  const k = V.nextAsk(d);
+  let text = full;
+  if (k) {
+    d.asked = { ...(d.asked || {}), [k]: n(d.asked?.[k]) + 1 };
+    const p = V.POINTS.find(x => x.k === k)!;
+    text = String((await sb('rpc/team_visit_append', { method: 'POST', body: { p_id: row.id, p_text: `[${localParts().time} ❓] ${k}. ${k === 4 && d.order?.made === false ? p.no : p.q}` } }).catch(() => null)) || full);
   }
+  const saved = await sb(`team_visit_reports?id=eq.${row.id}&data_len=lt.${text.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data: d, data_len: text.length, ...(k ? { followups: n(row.followups) + 1 } : {}) } }).catch(() => []);
+  if (!saved?.length) return { text: 'Qabul qildim ✅', kb: V.visitFollowKb(row.id) };
+  if (k) return { text: V.visitAskText(d, k), kb: V.visitAskKb(row.id, d, k) };
   const ok = await finishVisit(saved[0], cab);
   return { text: ok ? V.visitDoneText(row.crm_client || row.client, d) : 'Qabul qildim ✅' };
 }
 export async function finishVisit(row: any, cab: any | null) {
-  const d = row.data && typeof row.data.is_report === 'boolean' ? row.data : null;
-  const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), flags: V.visitFlags(row.facts, d, n(row.minutes)) } }).catch(() => []);
+  const d = hasVisitData(row) ? V.score({ ...row.data }) : null; // the final score of the seven points (CRM: «полнота отчётов»)
+  const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), flags: V.visitFlags(row.facts, d, n(row.minutes)), ...(d ? { data: d } : {}) } }).catch(() => []);
   if (!done?.length) return false;
   if (d) {
     const client = row.crm_client || row.client;
@@ -1366,11 +1376,28 @@ async function visitButton(cq: any, chatId: number, who: any, data: string) {
     await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
     return answer(act === 'absent' ? "Yozib qo'ydim: mijoz yo'q edi" : "Yozib qo'ydim: bu mijoz emas");
   }
-  if (act === 'done') {
+  // 03.12: a tap instead of a voice answer (order yes/no, no debt talk, no rival oil) → the line goes into the transcript, the data
+  // changes by code (no AI request), and the next silent point is asked
+  if (V.MANUAL[act]) {
+    if (!hasVisitData(row)) return answer('Avval ovozli xabar yuboring');
+    const m = V.MANUAL[act];
+    const full = String((await sb('rpc/team_visit_append', { method: 'POST', body: { p_id: row.id, p_text: `[${localParts().time} 👆] ${m.line}` } })) || row.transcript || '');
+    await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
+    await answer('✅');
+    const d = V.mergeVisit(row.data, { ...row.data, manual: { ...(row.data.manual || {}), ...m.set } });
+    const r = await visitNext(row, await cabinetOf(who.user_id), d, full);
+    return say(chatId, r.text, r.kb);
+  }
+  if (act === 'done' || act === 'force') {
     if (!row.transcript) return answer('Avval ovozli xabar yuboring');
+    // points still silent → one warning with «Baribir yuborish»; the forced report goes with its score
+    if (act === 'done' && hasVisitData(row) && V.silentPoints(row.data).length) {
+      await answer(`⚠️ ${n(V.score({ ...row.data }).score)}/7 — hisobot to'liq emas`);
+      return say(chatId, V.visitWarnText(V.score({ ...row.data })), V.visitWarnKb(row.id));
+    }
     await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
     await answer('Yuborilyapti…');
-    return say(chatId, (await finishVisit(row, await cabinetOf(who.user_id))) ? V.visitDoneText(client, row.data?.is_report !== undefined ? row.data : null) : 'Hisobot allaqachon yuborilgan ✅');
+    return say(chatId, (await finishVisit(row, await cabinetOf(who.user_id))) ? V.visitDoneText(client, hasVisitData(row) ? row.data : null) : 'Hisobot allaqachon yuborilgan ✅');
   }
   return answer();
 }
@@ -1556,7 +1583,13 @@ async function reportTick() {
   // one short line a day to the supervisor's JUMAVOY (no cards there — the reports are read in the CRM); TEAM_REPORT_TG=off — none
   const all = (await sb(`team_reports?day=eq.${p.date}&select=id,agent,status,flags,owner_sent_at`)) || [];
   if (!all.length || all.some((r: any) => r.owner_sent_at)) return;
-  if (RCFG.tgDigest()) await ownerSay(R.digestText(all, p.date, RCFG.crmUrl()));
+  if (RCFG.tgDigest()) {
+    // 03.12: + yesterday's completeness of the reports after visits (the seven points), the worst first
+    const yv = (await sb(`team_visit_reports?day=eq.${R.addDays(p.date, -1)}&status=in.(done,missed)&select=agent,status,data`).catch(() => [])) || [];
+    const cl = V.completenessText(yv, R.addDays(p.date, -1));
+    const txt = R.digestText(all, p.date, RCFG.crmUrl());
+    await ownerSay(cl ? txt.replace(/\n(Подробно — в CRM)/, `\n${cl}\n$1`) + (txt.includes('Подробно — в CRM') ? '' : `\n${cl}`) : txt);
+  }
   await sb(`team_reports?id=in.(${all.map((r: any) => r.id).join(',')})`, { method: 'PATCH', body: { owner_sent_at: nowIso() } });
 }
 

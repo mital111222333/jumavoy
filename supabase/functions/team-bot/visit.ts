@@ -70,15 +70,104 @@ export function visitQuestions(v: { agent: string; client: string; started_at: s
   if (crm.length) out.push(`📊 CRM: ${crm.join(', ')}.`);
   if (f.linko) out.push(`LINKO: ${f.linko}.`);
   out.push(`${first(v.agent)} aka, «🎤 Hisobot berish» ni bosing va bitta ovozli xabarda ayting:
-1. Kim bilan gaplashdingiz, nima haqida?
-2. Nima taklif qildingiz (aksiya, yangi moy, narx)?
-3. Mijoz nima dedi, nimaga kelishdingiz?
-4. Zakaz bo'ldimi? Bo'lmagan bo'lsa — nega?
-5. Qarz va to'lov: qachon, qancha beradi?
-6. Raqobatchi: kimning moyi turibdi, narxi qancha?
-7. Keyingi qadam: qachon qaytasiz, nima olib borasiz?${extra.map((x, i) => `\n${8 + i}. ${x}`).join('')}`);
+${POINTS.map(p => `${p.k}. ${p.q}`).join('\n')}${extra.map((x, i) => `\n${8 + i}. ${x}`).join('')}
+Har bir savolga javob kerak — javobsizini o'zim qayta so'rayman.`);
   return out.join('\n\n');
 }
+
+// ───────────── 03.12: the seven points — every one must be answered («нет / не было» counts, silence does not) ─────────────
+// The AI marks which points the agent spoke to; code adds what the fields prove and what the agent pressed; a point still silent
+// is asked again, ONE question at a time, at most twice each. The score (0–7) goes into data and to the CRM.
+export const POINTS = [
+  { k: 1, ru: 'с кем и о чём говорил', q: 'Kim bilan gaplashdingiz (egasi, sotuvchi, usta), nima haqida?' },
+  { k: 2, ru: 'что предложил', q: 'Nima taklif qildingiz — qaysi moy, aksiya, narx?' },
+  { k: 3, ru: 'ответ клиента', q: 'Mijoz nima dedi, nimaga kelishdingiz?' },
+  { k: 4, ru: 'заказ', q: "Zakaz bo'ldimi? Bo'lmagan bo'lsa — nega?", no: "Nega zakaz bo'lmadi? Sababini ayting." },
+  { k: 5, ru: 'долг и оплата', q: "Qarz va to'lov: bugun to'ladimi? Qachon, qancha beradi?" },
+  { k: 6, ru: 'конкурент', q: 'Raqobatchi: kimning moyi turibdi, narxi qancha?' },
+  { k: 7, ru: 'следующий шаг', q: 'Keyingi qadam: qachon qaytasiz, nima olib borasiz?' },
+];
+export const MAX_ASKS = 2; // one point is asked again at most twice; then the report goes with what is there (the score shows it)
+type Manual = { o?: 'yes' | 'no'; p?: 'none'; c?: 'none' };
+// which points are answered (pure): the AI's marks + what the fields and the buttons prove. Point 4 is code only: an order, or
+// no order WITH its reason.
+export function coverage(d: any): Record<number, boolean> {
+  const pt = d?.points || {}, m: Manual = d?.manual || {}, o = d?.order || {}, p = d?.payment || {};
+  return {
+    1: !!pt[1] || (!!d?.contact && !!d?.talk),
+    2: !!pt[2] || !!d?.offered,
+    3: !!pt[3] || !!d?.answer,
+    4: o.made === true || (o.made === false && !!o.why_not),
+    5: !!pt[5] || m.p === 'none' || p.paid != null || !!p.promise_amount || !!p.promise_date,
+    6: !!pt[6] || m.c === 'none' || (Array.isArray(d?.competitors) && d.competitors.length > 0),
+    7: !!pt[7] || !!d?.next,
+  };
+}
+export function score(d: any) {
+  const cov = coverage(d);
+  d.covered = cov; d.score = POINTS.filter(p => cov[p.k]).length;
+  return d;
+}
+// a fresh extraction + what the earlier steps of this report left (asks, buttons) → the data to save, with its score
+export function mergeVisit(prev: any, d: any) {
+  const old = prev && typeof prev === 'object' ? prev : {};
+  const manual: Manual = { ...(old.manual || {}), ...(d.manual || {}) };
+  const out: any = { ...d, manual, asked: { ...(old.asked || {}), ...(d.asked || {}) }, order: { ...(d.order || {}) } };
+  if (manual.o === 'yes' && out.order.made == null) out.order.made = true;
+  if (manual.o === 'no' && out.order.made == null) out.order.made = false;
+  return score(out);
+}
+// the next point to ask about, or null: the first silent one that was not asked twice yet
+export function nextAsk(d: any): number | null {
+  const cov = coverage(d), asked = d?.asked || {};
+  const p = POINTS.find(x => !cov[x.k] && n(asked[x.k]) < MAX_ASKS);
+  return p ? p.k : null;
+}
+export const silentPoints = (d: any) => { const cov = coverage(d); return POINTS.filter(p => !cov[p.k]); };
+// one question about one point; buttons where a tap is enough
+export function visitAskText(d: any, k: number) {
+  const p = POINTS.find(x => x.k === k)!, q = k === 4 && d?.order?.made === false ? p.no : p.q;
+  const rest = silentPoints(d).filter(x => x.k !== k).map(x => x.k);
+  return `📝 Qabul qildim — ${n(d?.score)}/7.\n\n❓ ${k}. ${q}\n\n🎤 Ovozli javob bering${k === 4 || k === 5 || k === 6 ? ' yoki tugmani bosing' : ''}.${rest.length ? `\nKeyin yana: ${rest.join(', ')}-savol.` : ''}`;
+}
+export function visitAskKb(id: number, d: any, k: number) {
+  const rows: any[] = [];
+  if (k === 4 && d?.order?.made == null) rows.push([{ text: "✅ Zakaz bo'ldi", callback_data: `vr:o1:${id}` }, { text: "❌ Zakaz bo'lmadi", callback_data: `vr:o0:${id}` }]);
+  if (k === 5) rows.push([{ text: "🙅 Qarzi yo'q / to'lov gapi bo'lmadi", callback_data: `vr:p0:${id}` }]);
+  if (k === 6) rows.push([{ text: "🚫 Raqobatchi moyi ko'rinmadi", callback_data: `vr:c0:${id}` }]);
+  rows.push([{ text: '✅ Yuborish', callback_data: `vr:done:${id}` }]);
+  return { inline_keyboard: rows };
+}
+// what a button means: the line kept in the transcript and the change of the data
+export const MANUAL: Record<string, { line: string; set: Manual }> = {
+  o1: { line: "Zakaz bo'ldi (tugma)", set: { o: 'yes' } },
+  o0: { line: "Zakaz bo'lmadi (tugma)", set: { o: 'no' } },
+  p0: { line: "Qarzi yo'q / to'lov gapi bo'lmadi (tugma)", set: { p: 'none' } },
+  c0: { line: "Raqobatchi moyi ko'rinmadi (tugma)", set: { c: 'none' } },
+};
+// how full one agent's visit reports were (pure): done reports by their score, a visit left unanswered counts as 0/7;
+// «client was not there» / «not a client» do not count. null — nothing to count.
+export function completeness(rows: any[]) {
+  let got = 0, of = 0;
+  for (const r of rows) {
+    if (r.status === 'missed') { of += 7; continue; }
+    if (r.status !== 'done' || !r.data || typeof r.data !== 'object') continue;
+    got += Number.isFinite(Number(r.data.score)) && r.data.score !== null ? Number(r.data.score) : POINTS.filter(p => coverage(r.data)[p.k]).length;
+    of += 7;
+  }
+  return of ? Math.round((got / of) * 100) : null;
+}
+// the line in the 9:00 message: yesterday's completeness per agent, the worst first
+export function completenessText(rows: any[], day: string) {
+  const by = new Map<string, any[]>();
+  for (const r of rows) { const k = r.agent || '—'; by.set(k, [...(by.get(k) || []), r]); }
+  const list = [...by].map(([a, rs]) => [a, completeness(rs)] as [string, number | null]).filter(x => x[1] != null).sort((a, b) => a[1]! - b[1]!);
+  if (!list.length) return '';
+  return `📋 Полнота отчётов после визитов ${day.slice(8, 10)}.${day.slice(5, 7)}: ${list.map(([a, p]) => `${first(a)} ${p}%${p! < 80 ? ' 🔴' : ''}`).join(', ')}`;
+}
+// «✅ Yuborish» while points are silent: one warning, then «Baribir yuborish»
+export const visitWarnText = (d: any) => `⚠️ Hisobot to'liq emas: ${n(d?.score)}/7.\nJavobsiz:\n${silentPoints(d).map(p => `${p.k}. ${p.q}`).join('\n')}\n\nOvozli javob bering — yoki baribir yuboring (rahbar ${n(d?.score)}/7 ni ko'radi).`;
+export const visitWarnKb = (id: number) => ({ inline_keyboard: [[{ text: '📤 Baribir yuborish', callback_data: `vr:force:${id}` }]] });
 // ───────────── 02.12: the client's memory — the agent's own past reports about this client, shown when he comes again ─────────────
 // The facts are picked by code (which promise is broken, what he himself said he would do, competitors' prices); a cheap model
 // only turns them into living Uzbek. Without the model the same facts go as a plain text (briefText).
@@ -239,12 +328,12 @@ ${o.transcript.slice(0, 10000)}
  "interest": "hot"|"warm"|"cold"|null — насколько клиент готов покупать у нас,
  "next": "что агент сделает дальше (принесёт, предложит, заедет) или пусто", "next_date": "YYYY-MM-DD"|null,
  "problems": ["по-русски"], "requests": ["что агент просит у руководителя"],
- "missing": ["короткий вопрос агенту по-узбекски (латиница)"],
+ "points": {"1": true|false, "2": …, "3": …, "4": …, "5": …, "6": …, "7": …} — ответил ли агент на каждый из 7 вопросов (1 с кем и о чём; 2 что предложил; 3 ответ клиента и договорённость; 4 заказ, а если нет — причина; 5 долг и оплата; 6 конкурент и цена; 7 следующий шаг). true — ответил по существу, в том числе прямо сказал «нет / не было / не предлагал / конкурента нет / долга нет». false — промолчал или сказал общими словами без сути («gaplashdik», «yaxshi»). Строго: не додумывай за агента,
  "summary": "2–3 предложения по-русски: итог визита — всё главное из всех сообщений",
  "note_uz": "одна строка по-узбекски (латиница): что агенту важно помнить об этом клиенте к следующему визиту",
  "tip": "совет наставника агенту по-узбекски (латиница), 1 предложение: что сделать в следующий раз, чтобы продать или получить оплату. Только из сказанного, memory и нашего прайса (можно назвать наш аналог с ценой из прайса вместо масла конкурента) — без выдуманных скидок и акций. Нечего посоветовать — пусто"}
 Числа только из слов агента («1,5 mln» = 1500000 UZS, «200$» = 200 USD, «ming» = тысяча; без валюты больше 50000 — UZS). Даты: «ertaga» = завтра от ${o.today}. Нет данных — null / пусто, не придумывай.
-missing — максимум 2 вопроса, только если не сказал главного: о чём договорились, или почему нет заказа.${o.followups ? ' Агента уже переспрашивали — missing оставь пустым.' : ''}`;
+Ответы на переспрос приходят отдельными сообщениями после первого — относи их к тому вопросу, о котором спросили; строки «(tugma)» — агент нажал кнопку, это его ответ.`;
 }
 
 const num = (v: any) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : r2(Number(v)));
@@ -269,6 +358,7 @@ export function parseVisit(text: string) {
     next: clip(j.next, 300), next_date: dateOk(j.next_date),
     problems: strs(j.problems, 6), requests: strs(j.requests, 6), missing: strs(j.missing, 2, 200), summary: clip(j.summary, 500),
     note_uz: clip(j.note_uz, 200), tip: clip(j.tip, 250),
+    points: Object.fromEntries(POINTS.map(x => [x.k, j.points?.[x.k] === true || j.points?.[String(x.k)] === true])) as Record<number, boolean>,
   };
 }
 export type VisitData = NonNullable<ReturnType<typeof parseVisit>>;
@@ -281,6 +371,8 @@ export function visitFlags(f: any, d: VisitData | null, minutes: number) {
   if (n(f?.debt) > 0.5 && f?.late && d.payment.paid == null && !d.payment.promise_amount && !d.payment.promise_date) out.push(`Просрочка ${usd(f.due)} — про оплату ничего не сказал`);
   if (minutes >= 45 && d.order.made !== true && d.payment.paid == null) out.push(`${minutes} мин у клиента — без заказа и оплаты`);
   if (!d.talk && !d.answer) out.push('Не рассказал, о чём говорил');
+  const silent = silentPoints(d);
+  if (silent.length) out.push(`Отчёт неполный ${7 - silent.length}/7 — нет: ${silent.map(p => p.ru).join(', ')}`);
   return out;
 }
 
@@ -295,6 +387,7 @@ export function visitClientFacts(client: string, d: VisitData, agent: string, da
 
 export function visitDoneText(client: string, d: VisitData | null) {
   const bits = d ? [d.order.made === true ? '🛒 zakaz' : d.order.made === false ? "zakaz yo'q" : '', d.payment.promise_amount || d.payment.promise_date ? `💵 va'da${d.payment.promise_amount ? ' ' + money(d.payment.promise_amount, d.payment.currency) : ''}${d.payment.promise_date ? ' — ' + d.payment.promise_date.slice(8, 10) + '.' + d.payment.promise_date.slice(5, 7) : ''}` : '', d.competitors.length ? `🥊 ${d.competitors.length} raqobatchi` : '', d.next ? `➡️ ${d.next}` : ''].filter(Boolean) : [];
-  return `✅ Rahmat! «${client}» bo'yicha hisobot qabul qilindi.${bits.length ? '\n' + bits.join(' · ') : ''}${d?.tip ? '\n💡 ' + d.tip : ''}`;
+  const sc = d ? coverage(d) : null, got = sc ? POINTS.filter(p => sc[p.k]).length : null;
+  const mark = got == null ? '' : got === 7 ? '\n🏆 To\'liq hisobot — 7/7' : `\n⚠️ ${got}/7 — javobsiz: ${POINTS.filter(p => !sc![p.k]).map(p => p.k).join(', ')}-savol. Keyingi safar hammasini ayting.`;
+  return `✅ Rahmat! «${client}» bo'yicha hisobot qabul qilindi.${bits.length ? '\n' + bits.join(' · ') : ''}${mark}${d?.tip ? '\n💡 ' + d.tip : ''}`;
 }
-export const visitFollowText = (d: VisitData) => `Rahmat! Yana:\n${d.missing.map(x => `• ${x}`).join('\n')}\n\nJavob bering yoki «✅ Yuborish» ni bosing.`;

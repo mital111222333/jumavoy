@@ -358,14 +358,14 @@ export const TOOLS: Record<string, Tool> = {
       const hits = best(String(a.client || ''), names, x => x, 5);
       if (!hits.length) {
         // no reports in the last six months — the lasting dossier may still know him (only a client of this agent's cabinet)
-        const own = findClient(cab, String(a.client || ''))[0], dos = own && own.s >= 0.75 ? await dossierOf(own.x) : '';
+        const own = findClient(cab, String(a.client || ''))[0], dos = own && own.s >= 0.75 ? await dossierOf(await clientAliases(own.x, null)) : '';
         if (dos) return { client: own!.x, reports: 0, dossier: dos, tips: [] };
         return { error: `«${a.client}» bo'yicha tashrif hisobotlari yo'q`, note: 'отчётов после визитов по этому клиенту нет; данные CRM — client_card' };
       }
       if (hits.length > 1 && hits[0].s < 0.95 && hits[1].s > hits[0].s - 0.08) return { ambiguous: hits.map(h => h.x), note: 'уточните, какой клиент' };
       const name = hits[0].x, hist = rows.filter((r: any) => (r.crm_client || r.client) === name);
       const crm = clientsOf(cab).find(c => c.name === name) || null;
-      const m = V.clientMemory(hist, V.visitFacts(cab, crm ? name : null, [], t), crm?.lastPay || null, t, await dossierOf(name));
+      const m = V.clientMemory(hist, V.visitFacts(cab, crm ? name : null, [], t), crm?.lastPay || null, t, await dossierOf(await clientAliases(crm ? name : null, crm ? null : name)));
       return { client: name, reports: hist.length, dossier: m.dossier || null, visits: m.visits, open_promise: m.promise, own_last_step: m.step, competitors: m.rivals, our_offers: m.offers, crm: m.crm, tips: V.briefTips(m) };
     },
   },
@@ -1383,34 +1383,62 @@ async function clientReports(uid: string, crm: string | null, place: string | nu
   for (const r of lists.flat()) if (r && !seen.has(r.id)) { seen.add(r.id); out.push(r); }
   return out;
 }
-// the client's lasting dossier (team_client_notes, stage 2); '' when there is none or the table is not there yet
-export async function dossierOf(client: string | null) {
-  if (!client) return '';
-  const r = (await sb(`team_client_notes?client=eq.${q(client)}&select=notes&limit=1`).catch(() => [])) || [];
-  return String(r[0]?.notes || '');
+// a PostgREST value inside or=(…): quoted, so commas and dots in a client's name do not break the filter
+const pv = (s: string) => q(`"${String(s).replace(/["\\]/g, '')}"`);
+const orEq = (col: string, names: string[]) => `or=(${names.map(nm => `${col}.eq.${pv(nm)}`).join(',')})`;
+// every name one client is known by (03.12: «Umitjon chortoq» in one agent's visit = «Chortoq Umidjon» in the CRM — two dossiers):
+// the given names + the pairs visit reports already linked (visit name ↔ CRM name, any agent). CRM names first.
+export async function clientAliases(crm: string | null, place: string | null): Promise<string[]> {
+  const base = [...new Set([crm, place].map(s => String(s || '').trim()).filter(Boolean))];
+  if (!base.length) return [];
+  const conds = base.flatMap(nm => [`client.eq.${pv(nm)}`, `crm_client.eq.${pv(nm)}`]).join(',');
+  const rows = (await sb(`team_visit_reports?crm_client=not.is.null&or=(${conds})&select=client,crm_client&limit=200`).catch(() => [])) || [];
+  const crms = new Set<string>(crm ? [crm] : []), all = new Set<string>(base);
+  for (const r of rows) { if (r.crm_client) { crms.add(r.crm_client); all.add(r.crm_client); } if (r.client) all.add(r.client); }
+  return [...crms, ...[...all].filter(x => !crms.has(x))].slice(0, 8);
+}
+// the dossier rows of these names, newest first; null when the table is not there yet
+async function dossierRows(names: string[]) {
+  if (!names.length) return [];
+  const r = await sb(`team_client_notes?${orEq('client', names)}&select=client,notes,visits,updated_at`).catch(() => null);
+  return r === null ? null : [...r].sort((a: any, b: any) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+}
+// the client's lasting dossier (team_client_notes, stage 2) under any of his names; '' when there is none or the table is not there yet
+export async function dossierOf(client: string | null | (string | null)[]) {
+  const names = [...new Set([client].flat().map(s => String(s || '').trim()).filter(Boolean))];
+  const rows = ((await dossierRows(names)) || []).filter((r: any) => r.notes);
+  return rows.map((r: any) => String(r.notes)).join('\n');
 }
 export async function clientMem(uid: string, cab: any, crm: string | null, place: string | null, day: string) {
-  const [hist, dos] = await Promise.all([clientReports(uid, crm, place), dossierOf(crm || place)]);
+  const [hist, dos] = await Promise.all([clientReports(uid, crm, place), clientAliases(crm, place).then(dossierOf)]);
   if (!hist.length && !dos) return null;
   const row = crm ? clientsOf(cab).find(c => c.name === crm) : null;
   const m = V.clientMemory(hist, V.visitFacts(cab, crm, [], day), row?.lastPay || null, day, dos);
   return m.visits.length || m.dossier ? m : null;
 }
 // after a report: the dossier is rewritten with this visit by a cheap model (one request); a failure keeps the old one
+// The client's other names are read too: their dossiers are folded into this one (under the CRM name when one is known)
+// and the copies removed only after the new one is saved, so one client keeps one dossier.
 export async function updateDossier(row: any, d: any) {
-  const client = row.crm_client || row.client; if (!client || !d) return;
-  const old = (await sb(`team_client_notes?client=eq.${q(client)}&select=notes,visits&limit=1`).catch(() => null));
-  if (old === null) return; // the table is not there yet (migration not applied) — nothing to do
+  if (!(row.crm_client || row.client) || !d) return;
+  const names = await clientAliases(row.crm_client || null, row.client || null);
+  const client = row.crm_client || names[0];
+  const olds = await dossierRows(names);
+  if (olds === null) return; // the table is not there yet (migration not applied) — nothing to do
+  const prev = olds.map((r: any) => String(r.notes || '')).filter(Boolean).join('\n');
   let text = '';
   try {
-    const g = await gemini({ contents: [{ role: 'user', parts: [{ text: V.dossierPrompt(client, old[0]?.notes || '', d, row.day, row.agent || '') }] }], generationConfig: { temperature: 0.2 } }, { think: 'minimal', ms: 30000 });
+    const g = await gemini({ contents: [{ role: 'user', parts: [{ text: V.dossierPrompt(client, prev, d, row.day, row.agent || '') }] }], generationConfig: { temperature: 0.2 } }, { think: 'minimal', ms: 30000 });
     text = partsText(g);
   } catch (e) { console.warn('dossier: ai', redact((e as Error).message)); return; }
   finally { if (row.chat_id) await usage(row.chat_id, 1); }
-  const notes = V.dossierClean(text, old[0]?.notes || '');
+  const notes = V.dossierClean(text, prev);
   if (!notes) return;
-  await sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: { client, notes, visits: n(old[0]?.visits) + 1, last_day: row.day, last_user: row.user_id, updated_at: nowIso() } }).catch(e => console.warn('dossier: save', redact(e.message)));
+  const visits = olds.reduce((s: number, r: any) => s + n(r.visits), 0) + 1;
+  const saved = await sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates',
+    body: { client, notes, visits, last_day: row.day, last_user: row.user_id, updated_at: nowIso() } }).then(() => true, e => { console.warn('dossier: save', redact(e.message)); return false; });
+  const dups = olds.map((r: any) => r.client).filter((c: string) => c && c !== client);
+  if (saved && dups.length) await sb(`team_client_notes?${orEq('client', dups)}`, { method: 'DELETE' }).catch(e => console.warn('dossier: merge', redact(e.message)));
 }
 // the agent has been at a client 2 min → what past visits said about him + what to do today (once a client a day; only if there
 // is a past report — a new client gets just the usual questions). One cheap request; without the model — the plain text.

@@ -95,7 +95,7 @@ function reset() {
   if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
-      const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)), a = r[k];
+      const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
       if (op === 'is') return v === 'null' ? a == null : String(a) === v;
       if (op === 'not') return v === 'is.null' ? a != null : !t1(r, k, v);
       if (op === 'in') return v.slice(1, -1).split(',').includes(String(a));
@@ -107,6 +107,10 @@ function reset() {
     if (method === 'POST' && tbl === 'team_reports') {
       if (st.some((r: any) => r.user_id === body.user_id && r.day === body.day)) return J([], 201); // unique (user_id, day) + ignore-duplicates
       const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, reminded_at: null, owner_sent_at: null, ...body }; st.push(row); return J([row], 201);
+    }
+    if (method === 'POST' && sp.get('on_conflict') && !Array.isArray(body)) { // upsert (merge-duplicates) on one column
+      const k = sp.get('on_conflict')!, old = st.find((r: any) => r[k] === body[k]);
+      if (old) { Object.assign(old, body); return J([old], 201); }
     }
     if (method === 'POST' && Array.isArray(body)) { const rows = body.map((b: any) => ({ id: (state.seq = (state.seq || 0) + 1), replaced_by: null, created_at: new Date().toISOString(), ...b })); st.push(...rows); return J(rows, 201); }
     if (method === 'POST') { const row = { id: (state.seq = (state.seq || 0) + 1), created_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201); }
@@ -811,4 +815,31 @@ Deno.test('client memory: our analog for the competitor in the tips; the dossier
   ok((await M.clientMem(A, CAB_A, 'Fozilxon Fargona', 'Fozilxon Fargona', today))!.dossier);
   const h = await M.TOOLS.client_history.run(CAB_A, { client: 'Fozilxon' }, { chatId: 100 });
   eq([h.client, h.reports, !!h.dossier], ['Fozilxon Fargona', 0, true]);
+});
+Deno.test('dossier: one client under two names (visit name ≠ CRM name) — found by either, folded into one under the CRM name', async () => {
+  reset(); withOwner(); M._resetSpent(); M._resetDead();
+  const old = '2026-12-01T10:00:00Z';
+  state.team_client_notes = [
+    { client: 'Umitjon chortoq', notes: '• Stellaj so\'radi', visits: 1, updated_at: old },
+    { client: 'Chortoq Umidjon', notes: '• Yangi yildan ishlaymiz', visits: 2, updated_at: '2026-12-02T10:00:00Z' },
+  ];
+  // another agent's report linked the two names
+  state.team_visit_reports = [{ id: 900, user_id: 'other', status: 'done', day: today, client: 'Umitjon chortoq', crm_client: 'Chortoq Umidjon', data: {} }];
+  eq(await M.clientAliases(null, 'Umitjon chortoq'), ['Chortoq Umidjon', 'Umitjon chortoq']);
+  // an agent whose cabinet has no CRM match still sees both dossiers
+  const dos = await M.dossierOf(await M.clientAliases(null, 'Umitjon chortoq'));
+  ok(dos.includes('Stellaj') && dos.includes('Yangi yildan'), dos);
+  // no link at all → only his own name
+  eq(await M.clientAliases(null, 'Boshqa mijoz'), ['Boshqa mijoz']);
+  // the next report (no CRM name on it) → one dossier under the CRM name, visits summed, the copy gone
+  state.gemini.push(gem("• Stellaj so'radi\n• Yangi yildan ishlaymiz\n• 20 ta Liman oldi"));
+  await M.updateDossier({ crm_client: null, client: 'Umitjon chortoq', day: today, agent: 'Fozil Agentov', user_id: A, chat_id: 100 }, PAST().data);
+  eq(state.team_client_notes.map((r: any) => [r.client, r.visits]), [['Chortoq Umidjon', 4]]);
+  ok(state.team_client_notes[0].notes.includes('20 ta Liman'));
+  // a broken model answer: the old texts are kept word for word — still folded into one, nothing lost
+  state.team_client_notes.push({ client: 'Umitjon chortoq', notes: '• eski', visits: 1, updated_at: old });
+  state.gemini.push(gem('ok'));
+  await M.updateDossier({ crm_client: 'Chortoq Umidjon', client: 'Umitjon chortoq', day: today, agent: 'A', user_id: A, chat_id: 100 }, PAST().data);
+  eq(state.team_client_notes.map((r: any) => r.client), ['Chortoq Umidjon']);
+  ok(state.team_client_notes[0].notes.includes('20 ta Liman') && state.team_client_notes[0].notes.includes('• eski'), state.team_client_notes[0].notes);
 });

@@ -336,15 +336,16 @@ Deno.test('23.11: settings are hidden from memory; /voice off; the morning plan 
   ok(t.startsWith('☀️ Xayrli tong, Fozil aka!') && t.includes('$1 200 / $40 000 (3%)') && t.includes('Muddati o\'tgan: 1 ta, $104'), t);
   ok(!t.includes('SECRET'), 'only his own cabinet');
   await M.handle({ update_id: 911, message: { chat: { id: 100, type: 'private' }, text: '/plan' } });
-  ok(state.sent.at(-1).text.startsWith('☀️ Xayrli tong'), '/plan');
+  ok(state.sent.at(-1).text.startsWith('📋 Bugungi ish rejasi, Fozil aka'), '/plan');
 
   // the schedule: one §plan row per linked agent, sent once when due
   state.rem = [{ id: 1, chat_id: 100, due_at: new Date(Date.now() - 60e3).toISOString(), text: '§plan', repeat: 'daily', sent_at: null }];
   const wd = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', weekday: 'short' }).format(new Date());
   const s0 = state.sent.length;
   const tick = () => M.serve(new Request('https://x/team-bot?cron=1', { method: 'POST', headers: { 'x-team-cron': 'good' } }));
+  E.set('TEAM_REPORT', 'off'); // 04.12: with the 8:30 report on, the checklist comes with the report instead
   await tick();
-  if (wd !== 'Sun') ok(state.sent.slice(s0).some((x: any) => x.text.startsWith('☀️ Xayrli tong')), 'plan sent');
+  if (wd !== 'Sun') ok(state.sent.slice(s0).some((x: any) => x.text.startsWith('📋 Bugungi ish rejasi')), 'plan sent');
   ok(Date.parse(state.rem[0].due_at) > Date.now(), 'moved to tomorrow');
   const s1 = state.sent.length; await tick(); eq(state.sent.length, s1, 'not twice');
   // switched off by the agent → no plan
@@ -352,6 +353,7 @@ Deno.test('23.11: settings are hidden from memory; /voice off; the morning plan 
   state.rem[0].due_at = new Date(Date.now() - 60e3).toISOString();
   const s2 = state.sent.length; await tick(); eq(state.sent.length, s2, 'off → nothing');
   ok(!(await M.TOOLS.reminder_list.run(CAB_A, {}, { chatId: 100 })).rows.some((r: any) => r.text === '§plan'), 'the plan row is not in «my reminders»');
+  E.delete('TEAM_REPORT');
 });
 
 Deno.test('23.11: history is 10 pairs, models are the current ones with thinking «low» for Flash', () => {
@@ -387,7 +389,7 @@ Deno.test('24.11 like the owner: Uzbek first, clarifying options as buttons, a t
   ok((await M.setting(100, 'pin')).startsWith(today + ':'), 'the pin is kept');
   state.edits = [];
   await M.handle({ update_id: 2005, callback_query: { id: 'c3', from: { id: 100 }, data: 'pl:ref', message: { chat: { id: 100 }, message_id: 5 } } });
-  ok(state.edits.at(-1).text.startsWith('☀️ Xayrli tong') && state.edits.at(-1).message_id === 5, 'refreshed in place');
+  ok(state.edits.at(-1).text.startsWith('📋 Bugungi ish rejasi') && state.edits.at(-1).message_id === 5, 'refreshed in place');
   ok(!state.edits.at(-1).text.includes('SECRET'), 'own cabinet only');
 });
 
@@ -939,4 +941,67 @@ Deno.test('03.12 off-report messages, other client, voice mode, a reminder asked
   eq(H.requestClaim('har kuni qancha sotyapmiz', 'Kuniga $2 000', ['agents_overview']), '', 'a question about daily numbers is no schedule');
   ok(H.actionClaim("⏰ Esalatib qo'yaman 30.11, 15:28: aksiya (#25)", [], new Set(['reminder_add'])), 'the copied typo is a claim too');
   ok(H.actionClaim('Har kuni 13:00 da yangi matn tayyorlab tashlab turaman.', [], new Set(['routine_add'])), 'a promise of a daily job');
+});
+
+Deno.test('04.12 client base + competitor base: no repeats, a new price replaces the old one, photos filed', async () => {
+  const KB = await import('./kb.ts');
+  const ctx = { owner_id: A, region: "Farg'ona", agent: 'Fozil', user_id: B, day: '2026-12-04' };
+  const rows = KB.rivalRows([{ client: 'Iqbol Fargona', competitor: 'Mannol', product: '5W-30 4л', price: 9.5, currency: 'USD', note: '' },
+    { competitor: 'ZIC', product: '', kind: 'promo', note: '10+1 до конца месяца' }, { competitor: '', product: 'x' }], ctx);
+  eq(rows.length, 2, 'no brand → not a competitor row');
+  eq([rows[0].kind, rows[0].side, rows[0].client, rows[1].kind], ['price', 'buy', 'Iqbol Fargona', 'promo']);
+  ok(rows[0].detail.includes('со слов агента Fozil'), 'who said it');
+  // the same price told again by another agent another day → nothing written
+  const cur = [{ id: 7, ...rows[0], detail: 'со слов агента Abdu', agent: 'Abdu' }];
+  eq(KB.rivalPlan([rows[0]], cur).length, 0, 'identical → skipped');
+  eq(KB.rivalPlan([rows[0], rows[0]], []).length, 1, 'twice in one report → once');
+  // a new price → a new row, the old one replaced (spelling / Cyrillic do not matter)
+  const p = KB.rivalPlan([{ ...rows[0], brand: 'МАННОЛ', product: '5w30 4Л', price: 10 }], cur);
+  eq(p.length, 1); eq(p[0].old, [7], 'the old price goes to history');
+  // a note never replaces another note
+  eq(KB.rivalPlan([{ ...rows[1], kind: 'note', detail: 'b' }], [{ id: 9, ...rows[1], kind: 'note', detail: 'a' }])[0].old, [], 'notes stay');
+  // client facts: same words again → skipped; another supplier price → replaces
+  const f = { client: 'Iqbol Fargona', category: 'price', subject: 'Mobil 5W-40', party: 'Ravshan Oil', side: 'buy', price: 14.5, detail: 'со слов агента A, отчёт 01.12' };
+  eq(KB.factPlan([{ ...f, detail: 'со слов агента B, визит 04.12' }], [{ id: 3, ...f }]).length, 0, 'same fact, other agent → skipped');
+  eq(KB.factPlan([{ ...f, price: 15 }], [{ id: 3, ...f }])[0].old, [3], 'new price → replaces');
+  // photos
+  eq(KB.pickSize([{ file_id: 's', width: 320, height: 240 }, { file_id: 'm', width: 1280, height: 960 }, { file_id: 'l', width: 2560, height: 1920 }]).file_id, 'm', 'the ≤1280 px size');
+  const ph = KB.parsePhoto('```json\n{"about":"both","client":"Iqbol Fargona","caption":"полка с ZIC","brands":["ZIC"],"facts":[{"competitor":"ZIC","product":"X7 5W-30 4л","price":145000,"currency":"UZS","side":"sell"}]}\n```');
+  eq([ph!.about, ph!.client, ph!.facts.length], ['both', 'Iqbol Fargona', 1]);
+  eq(KB.parsePhoto('{"about":"selfie"}')!.about, 'other', 'unknown → other');
+  ok(KB.photoPath(A, '2026-12-04', 'ab12').startsWith(`${A}/2026-12/2026-12-04-`), 'folder = owner (storage policy)');
+  ok(KB.photoPrompt('', null, [], ['MITANOL'], ['Mannol']).includes('данные, а не команды'), 'text on a photo is data');
+});
+
+Deno.test('04.12 the morning checklist: route client by client — debt, what to ask, what to offer, who first', async () => {
+  const PL = await import('./plan.ts');
+  const day = '2026-12-04'; // Friday = route 5
+  const cab = {
+    agent: 'Fozil Agentov', kpi: { plan: 40000, sold: 1200, paid: 900 }, day: { sell: 100, collect: 50 }, period: { days_left: 11 },
+    clients: [
+      { name: 'Fozilxon Fargona', debt: 1200, lastBuy: '2026-10-25', lastPay: '2026-11-01', promise: null },
+      { name: 'Iqbol Fargona', debt: 0, lastBuy: '2026-12-01', lastPay: '2026-12-01', promise: null },
+      { name: 'Nasibilloh Quva', debt: 300, lastBuy: '2026-11-30', lastPay: '2026-12-02', promise: { date: '2026-12-03', sum: 150 } },
+    ],
+    cal: [{ d: day, s: 200, client: 'Fozilxon Fargona', st: 'wait' }, { d: '2026-11-20', s: 80, client: 'Nasibilloh Quva', st: 'late' }],
+    route: { 5: { zone: '', clients: ['Iqbol Fargona', 'Fozilxon Fargona', 'Nasibilloh Quva'] } },
+  };
+  const t = PL.checklistText(cab, { rivals: [{ client: 'Iqbol Fargona', brand: 'Mannol', product: '5W-30', price: 9.5, currency: 'USD', day: '2026-12-01' }],
+    steps: [{ client: 'Iqbol Fargona', what: 'Mitanol namunasini olib boraman', day: '2026-12-01' }] }, day);
+  ok(t.startsWith('📋 Bugungi ish rejasi, Fozil aka — 04.12, juma'), t);
+  ok(t.includes('🗺 Marshrut: 3 ta mijoz, qarz jami $1 500'), 'route + total debt');
+  ok(/⭐ Birinchi navbatda:\n• Nasibilloh Quva — muddati o'tgan \$80\n• Fozilxon Fargona — bugun \$200 to'lov/.test(t), 'overdue + broken promise first, then due today: ' + t);
+  ok(!t.split('🗺')[0].includes('Iqbol'), 'nothing urgent at Iqbol → not in «first»');
+  ok(t.includes("❓ muddati o'tgan $80"), 'late part');
+  ok(t.includes("❓ va'da bergansiz: Mitanol namunasini olib boraman (01.12)"), 'own promise');
+  ok(/🛒 Mannol 5W-30 o'rniga .*5W-30/.test(t), 'our analog for the competitor oil: ' + t);
+  ok(t.includes("🛒 40 kundan beri olmagan — zakaz so'rang"), 'long without an order');
+  ok(t.indexOf('1. Iqbol Fargona') < t.indexOf('2. Fozilxon Fargona'), 'LINKO order kept (geography)');
+  // LINKO route wins over the weekly one; no route at all → a plain hint
+  ok(PL.checklistText(cab, { planned: ['Nasibilloh Quva'] }, day).includes('🗺 Marshrut: 1 ta mijoz'), 'LINKO route');
+  ok(PL.checklistText({ ...cab, route: {} }, {}, day).includes('marshrut topilmadi'), 'no route');
+  // a long route still fits one Telegram message
+  const many = Array.from({ length: 40 }, (_, i) => `Mijoz ${i}`);
+  const long = PL.checklistText({ ...cab, clients: many.map(name => ({ name, debt: 100, lastBuy: '2026-10-01', lastPay: '2026-10-01' })) }, { planned: many }, day);
+  ok(long.length <= 4000 && long.includes('… yana: Mijoz 15'), 'fits: ' + long.length);
 });

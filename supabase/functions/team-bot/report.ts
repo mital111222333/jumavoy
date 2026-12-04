@@ -5,6 +5,7 @@
 // the agent's words into fields — it never invents a number.
 // deno-lint-ignore-file no-explicit-any
 import { HINTS, OWN, RIVALS, SPECS, WORDS } from './vocab.ts';
+import { kindOf as kindOk } from './kb.ts';
 
 const n = (v: any) => Number(v) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -171,7 +172,7 @@ is_report = false, если это последнее сообщение НЕ п
 {"is_report": true|false — false, если это вообще не отчёт, а обычный вопрос боту ("qarzim qancha?", "reja"),
  "visits": [{"client": "", "talk": "о чём говорил, подробно по-русски", "offered": "что предложил клиенту", "answer": "что ответил / решил клиент", "ordered": число|null, "paid": число|null, "currency": "USD"|"UZS", "next": "что агент обещал сделать / принести / предложить в следующий раз, или пусто", "next_date": "YYYY-MM-DD"|null}],
  "promises": [{"client": "", "amount": число|null, "currency": "USD"|"UZS", "date": "YYYY-MM-DD"|null, "note": ""}],
- "competitors": [{"client": "", "competitor": "фирма/поставщик", "product": "масло/товар", "price": число|null, "currency": "USD"|"UZS", "unit": "шт/л/коробка/бочка или пусто", "note": ""}],
+ "competitors": [{"client": "", "competitor": "фирма/поставщик", "product": "масло/товар", "price": число|null, "currency": "USD"|"UZS", "unit": "шт/л/коробка/бочка или пусто", "kind": "price — цена | promo — акция (10+1, подарок) | discount — скидка | contract — условия договора (отсрочка, бонус, ретро) | product — просто стоит их товар", "side": "buy — оптовая цена для точки | sell — цена на полке", "valid_to": "YYYY-MM-DD до какого числа акция, или пусто", "note": "условия акции / скидки / договора подробно"}],
  "problems": ["по-русски"], "requests": ["что агент просит у руководителя, по-русски"],
  "plan": {"clients": число|null, "collect": число|null, "collect_currency": "USD"|"UZS", "orders": число|null, "note": ""},
  "said": {"orders": число заказов вчера по словам агента|null, "paid": сумма собранных денег вчера по словам агента|null, "currency": "USD"|"UZS"},
@@ -198,7 +199,7 @@ export function parseExtract(text: string, match: (name: string) => string | nul
     is_report: j.is_report !== false,
     visits: arr(j.visits, 40).map(v => ({ client: cl(v.client), talk: clip(v.talk ?? v.result, 500), offered: clip(v.offered, 300), answer: clip(v.answer, 300), ordered: num(v.ordered), paid: num(v.paid), currency: cur(v.currency, v.paid), next: clip(v.next, 200), next_date: dateOk(v.next_date) })).filter(v => v.client),
     promises: arr(j.promises, 30).map(p => ({ client: cl(p.client), amount: num(p.amount), currency: cur(p.currency, p.amount), date: dateOk(p.date), note: clip(p.note, 200) })).filter(p => p.client),
-    competitors: arr(j.competitors, 30).map(c => ({ client: cl(c.client), competitor: clip(c.competitor, 120), product: clip(c.product, 160), price: num(c.price), currency: cur(c.currency, c.price), unit: clip(c.unit, 20), note: clip(c.note, 200) })).filter(c => c.competitor || c.product),
+    competitors: arr(j.competitors, 30).map(c => ({ client: cl(c.client), competitor: clip(c.competitor, 120), product: clip(c.product, 160), price: num(c.price), currency: cur(c.currency, c.price), unit: clip(c.unit, 20), kind: kindOk(c.kind, c.price), side: c.side === "sell" ? "sell" : "", valid_to: dateOk(c.valid_to), note: clip(c.note, 300) })).filter(c => c.competitor || c.product),
     problems: strs(j.problems, 10), requests: strs(j.requests, 10),
     plan: { clients: num(j.plan?.clients), collect: num(j.plan?.collect), collect_currency: cur(j.plan?.collect_currency, j.plan?.collect), orders: num(j.plan?.orders), note: clip(j.plan?.note, 300) },
     said: { orders: num(j.said?.orders), paid: num(j.said?.paid), currency: cur(j.said?.currency, j.said?.paid) },

@@ -22,6 +22,8 @@ import * as R from './report.ts';
 import * as V from './visit.ts';
 import * as VOC from './vocab.ts';
 import * as P from './price.ts';
+import * as KB from './kb.ts';
+import * as PL from './plan.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
@@ -524,7 +526,7 @@ export const TOOLS: Record<string, Tool> = {
     parameters: { type: 'object', properties: { on: { type: 'boolean', description: 'только если агент просит включить (true) или выключить (false) утреннюю рассылку' } } },
     run: async (cab, a, { chatId }) => {
       if (a.on === false || a.on === true) { await setSetting(chatId, 'morning', a.on ? '' : 'off'); return { ok: true, morning_plan: a.on ? `включён, каждый день в ${CFG.morningHour()}:00 (кроме воскресенья)` : 'выключен' }; }
-      return { plan_text: morningText(cab), note: 'покажи plan_text как есть' };
+      return { plan_text: await checklistOf(chatId, cab), note: 'покажи plan_text как есть' };
     },
   },
 };
@@ -926,8 +928,33 @@ export function followKeyboard(used: string[], text: string) {
 // ── 📌 the plan of the day pinned at the top of the chat: every morning (and /plan) a fresh one, yesterday's unpinned;
 // «🔄 Yangilash» and every hour from 9 to 20 redraw it in place. Its message is kept as the «pin» setting (date:id).
 const planKb = () => ({ inline_keyboard: [[{ text: '🔄 Yangilash', callback_data: 'pl:ref' }], [boardButton(), walletButton()]] });
+// 04.12: the pinned plan is the client-by-client checklist (plan.ts): today's LINKO route, what he promised there (his reports of
+// 30 days), competitors' oil seen at those clients (competitor base + reports); any failure → the same checklist without them
+export async function planExtra(userId: string, cab: any): Promise<PL.Extra> {
+  const day = todayStr(), agent = cab?.agent || '';
+  const [tv, prev, vprev] = await Promise.all([linkoVisits(day).catch(() => null),
+    sb(`team_reports?user_id=eq.${userId}&day=gte.${R.addDays(day, -30)}&day=lt.${day}&select=day,about,data`).catch(() => []),
+    sb(`team_visit_reports?user_id=eq.${userId}&day=gte.${R.addDays(day, -60)}&status=eq.done&select=day,client,crm_client,data`).catch(() => [])]);
+  const planned = tv ? R.plannedOf(tv, agent) : [];
+  const route = PL.routeOf(cab, { planned }, day);
+  const steps = R.nextSteps([...(prev || []), ...(vprev || []).filter((r: any) => r.day >= R.addDays(day, -30)).map((r: any) => ({ day: r.day, about: r.day, data: { visits: [{ client: r.crm_client || r.client, next: r.data?.next, next_date: r.data?.next_date }] } }))], route, day);
+  const rivals: PL.Rival[] = [];
+  for (const r of [...(vprev || [])].sort((a: any, b: any) => String(b.day).localeCompare(String(a.day)))) for (const c of Array.isArray(r.data?.competitors) ? r.data.competitors : []) rivals.push({ client: r.crm_client || r.client, brand: c.competitor || '', product: c.product || '', price: c.price ?? null, currency: c.currency || null, day: r.day });
+  for (const r of prev || []) for (const c of Array.isArray(r.data?.competitors) ? r.data.competitors : []) if (c.client) rivals.push({ client: c.client, brand: c.competitor || '', product: c.product || '', price: c.price ?? null, currency: c.currency || null, day: r.day });
+  const b = await baseOf(userId).catch(() => null);
+  if (b?.owner && route.length) {
+    const base = await sb(`competitor_info?owner_id=eq.${b.owner}&replaced_by=is.null&seen_day=gte.${R.addDays(day, -120)}&${orEq('client', route)}&order=seen_day.desc&select=client,brand,product,price,currency,seen_day`).catch(() => []);
+    for (const c of base || []) rivals.unshift({ client: c.client, brand: c.brand, product: c.product, price: c.price, currency: c.currency, day: c.seen_day });
+  }
+  return { planned, steps, rivals };
+}
+export async function checklistOf(chatId: number, cab: any) {
+  const who = await whoIs(chatId);
+  const x = who ? await planExtra(who.user_id, cab).catch(e => { console.warn('plan: extra', redact((e as Error).message)); return {}; }) : {};
+  return PL.checklistText(cab, x, todayStr());
+}
 export async function sendPlan(chatId: number, cab: any, quiet = false) {
-  const r = await tg('sendMessage', { chat_id: chatId, text: morningText(cab), reply_markup: planKb(), disable_web_page_preview: true, disable_notification: quiet });
+  const r = await tg('sendMessage', { chat_id: chatId, text: await checklistOf(chatId, cab), reply_markup: planKb(), disable_web_page_preview: true, disable_notification: quiet });
   const id = n(r?.result?.message_id); if (!id) return 0;
   const old = n((await setting(chatId, 'pin')).split(':')[1]);
   if (old && old !== id) await tg('unpinChatMessage', { chat_id: chatId, message_id: old });
@@ -938,7 +965,7 @@ export async function sendPlan(chatId: number, cab: any, quiet = false) {
 export async function refreshPlan(chatId: number, cab: any, messageId = 0) {
   const [d, id] = (await setting(chatId, 'pin')).split(':');
   const mid = messageId || (d === todayStr() ? n(id) : 0); if (!mid) return false;
-  const r = await tg('editMessageText', { chat_id: chatId, message_id: mid, text: morningText(cab), reply_markup: planKb(), disable_web_page_preview: true });
+  const r = await tg('editMessageText', { chat_id: chatId, message_id: mid, text: await checklistOf(chatId, cab), reply_markup: planKb(), disable_web_page_preview: true });
   return !!r?.ok || /not modified/i.test(String(r?.description || ''));
 }
 async function onButton(cq: any): Promise<unknown> {
@@ -1049,6 +1076,9 @@ export async function handle(u: any): Promise<unknown> {
     tg('sendChatAction', { chat_id: chatId, action: 'typing' });
     qText = stripWake(h); parts = [{ text: `[голосовое, распознано] ${qText}` }];
   } else if (m.photo?.length) {
+    // 04.12: a photo of a client or a competitor is kept in the base; anything else (or a question) goes to the assistant as before
+    const kept = await photoToBase(chatId, who, cab, m).catch(e => { console.warn('photo: base', redact((e as Error).message)); return null; });
+    if (kept) return say(chatId, kept);
     const ph = m.photo[m.photo.length - 1];
     parts = [{ inlineData: { mimeType: 'image/jpeg', data: b64(await tgDownload(ph.file_id)) } }, { text: text || 'Что на фото? Если это касается моей работы — помоги.' }];
     qText = '[фото] ' + text;
@@ -1247,6 +1277,8 @@ export async function askReport(chatId: number) {
   const facts = R.dayFacts(cab, about, p.date, { visited: R.visitedOf(yv, agent), planned, steps: R.nextSteps(steps, route0, p.date) });
   const row = await sb('team_reports?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { user_id: who.user_id, chat_id: chatId, supervisor_id: who.supervisor_id || null, agent, day: p.date, about, facts } }).catch(e => { console.warn('report: insert', redact(e.message)); return null; });
   if (!row?.length) return false;
+  // 04.12 (owner): every working morning the checklist of the day comes with the report — a separate pinned message first
+  await sendPlan(chatId, cab).catch(e => console.warn('report: plan', redact((e as Error).message)));
   await say(chatId, R.questionsText(agent, facts), R.questionsKb());
   await setSetting(chatId, 'act', `rep:${row[0].id}:${Date.now()}`); // the next voice is for the morning report
   return true;
@@ -1283,21 +1315,93 @@ export async function finishReport(rep: any, cab: any | null, late: boolean) {
   await sb(`team_reports?id=eq.${row.id}`, { method: 'PATCH', body: { flags: fl, checks } }).catch(e => console.warn('report: flags', redact(e.message)));
   if (d) {
     await saveClientFacts(row, cab, d).catch(e => console.warn('report: client facts', redact(e.message)));
+    await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day }).catch(e => console.warn('report: rivals', redact(e.message)));
     await promiseReminders(row, d).catch(e => console.warn('report: reminders', redact(e.message)));
   }
   return true;
 }
+// 04.12: no repeats — the same fact again is not written (kb.ts factPlan: same client / section / product / supplier / price /
+// words); a new value of the same thing replaces the old one (replaced_by → the CRM shows «было → стало»)
 async function saveClientFacts(row: any, cab: any, d: R.Extract, given?: any[]) {
   const facts = given || R.clientFacts(d, row.agent, row.day); if (!facts.length) return;
-  const owner = (await sb(`agent_cabinets?agent_id=eq.${row.user_id}&select=updated_by`))?.[0]?.updated_by || null, chat = Number(RCFG.ownerChat()) || null;
+  const owner = (await baseOf(row.user_id)).owner, chat = Number(RCFG.ownerChat()) || null;
   if (!owner && !chat) return;
   const crm = new Set(clientsOf(cab).map(c => c.name)), scope = owner ? `owner_id=eq.${owner}` : `chat_id=eq.${chat}`;
-  const ins = (await sb('ai_client_info', { method: 'POST', prefer: 'return=representation', body: facts.map(f => ({ ...f, chat_id: chat, owner_id: owner, crm_client: crm.has(f.client) ? f.client : null, source: 'bot' })) })) || [];
-  // an older fact with the same client + category + product + supplier is marked replaced — history stays, as in the owner's bot
-  for (const r of ins) {
-    const old = (await sb(`ai_client_info?${scope}&client=eq.${q(r.client)}&category=eq.${r.category}&subject=eq.${q(r.subject)}&party=eq.${q(r.party)}&side=eq.${q(r.side || '')}&replaced_by=is.null&id=neq.${r.id}&select=id`)) || [];
-    if (old.length) await sb(`ai_client_info?id=in.(${old.map((o: any) => o.id).join(',')})`, { method: 'PATCH', body: { replaced_by: r.id } });
+  const names = [...new Set(facts.map(f => f.client).filter(Boolean))];
+  const cur = names.length ? (await sb(`ai_client_info?${scope}&replaced_by=is.null&${orEq('client', names)}&select=id,client,category,subject,party,side,price,detail`)) || [] : [];
+  for (const p of KB.factPlan(facts, cur)) {
+    const ins = await sb('ai_client_info', { method: 'POST', prefer: 'return=representation', body: { ...p.row, chat_id: chat, owner_id: owner, crm_client: crm.has(p.row.client) ? p.row.client : null, source: 'bot' } });
+    const id = ins?.[0]?.id;
+    if (id && p.old.length) await sb(`ai_client_info?id=in.(${p.old.join(',')})`, { method: 'PATCH', body: { replaced_by: id } });
   }
+}
+// ── the competitor base (04.12, owner): prices, promos, discounts, contract terms of the competitors, from the agents' words and
+// photos → competitor_info of the owner's CRM (MitalCRM migration 20261204000001_rivals_photos.sql; page «Конкуренты»).
+// Whose base: the owner of the agent's CRM (agent_cabinets.updated_by); the region: the agent's region in «Пользователи».
+const BASE = new Map<string, { at: number; v: { owner: string | null; region: string } }>();
+export async function baseOf(userId: string) {
+  const c = BASE.get(userId); if (c && Date.now() - c.at < 10 * 60e3) return c.v;
+  const [cab, pr] = await Promise.all([
+    sb(`agent_cabinets?agent_id=eq.${userId}&select=updated_by`).catch(() => []),
+    sb(`profiles?id=eq.${userId}&select=regions(name)`).catch(() => [])]);
+  const v = { owner: cab?.[0]?.updated_by || null, region: String(pr?.[0]?.regions?.name || '') };
+  BASE.set(userId, { at: Date.now(), v }); return v;
+}
+// an identical fact is skipped; a new price / new terms of the same brand + product + kind + side + region replace the old one
+export async function saveRivals(list: any[], ctx: { user_id: string; agent: string; day: string; client?: string; photo?: string | null }, how?: string) {
+  if (!Array.isArray(list) || !list.length || !ctx.user_id) return 0;
+  const b = await baseOf(ctx.user_id); if (!b.owner) return 0;
+  const own = VOC.OWN.map(o => KB.norm(o));
+  const rows = KB.rivalRows(list.filter(c => !own.some(o => o && KB.norm(c?.competitor || c?.brand).includes(o))), { owner_id: b.owner, region: b.region, agent: ctx.agent || '', user_id: ctx.user_id, day: ctx.day, client: ctx.client, photo: ctx.photo }, how);
+  if (!rows.length) return 0;
+  const cur = await sb(`competitor_info?owner_id=eq.${b.owner}&replaced_by=is.null&select=id,brand,product,kind,side,region,price,currency,detail&limit=5000`).catch(e => { console.warn('rivals: read', redact(e.message)); return null; });
+  if (cur === null) return 0; // the table is not there yet (the migration is not applied)
+  let saved = 0;
+  for (const p of KB.rivalPlan(rows, cur)) {
+    const ins = await sb('competitor_info', { method: 'POST', prefer: 'return=representation', body: p.row }).catch(e => { console.warn('rivals: save', redact(e.message)); return null; });
+    const id = ins?.[0]?.id; if (!id) continue; saved++;
+    if (p.old.length) await sb(`competitor_info?id=in.(${p.old.join(',')})`, { method: 'PATCH', body: { replaced_by: id } }).catch(e => console.warn('rivals: replace', redact(e.message)));
+  }
+  return saved;
+}
+// where the agent is now: his newest visit today that is still going on or ended less than an hour ago
+async function currentClient(userId: string, day: string) {
+  const r = (await sb(`team_visit_reports?user_id=eq.${userId}&day=eq.${day}&order=started_at.desc&limit=1&select=client,crm_client,ended_at`).catch(() => [])) || [];
+  const v = r[0]; if (!v) return null;
+  return !v.ended_at || Date.now() - Date.parse(v.ended_at) < 60 * 60e3 ? v.crm_client || v.client || null : null;
+}
+// ── a photo from the agent (04.12): a shop / a shelf → the client's photos; a price tag / a leaflet / a contract → the competitor
+// base too. One cheap request reads it; a question about the photo («bu qanday moy?») and «other» pictures stay with the assistant.
+export async function photoToBase(chatId: number, who: any, cab: any, m: any): Promise<string | null> {
+  if (env('TEAM_PHOTO_BASE', 'on') === 'off') return null;
+  const caption = String(m.caption || '').trim();
+  if (/\?\s*$/.test(caption)) return null;
+  const b = await baseOf(who.user_id); if (!b.owner) return null;
+  const size = KB.pickSize(m.photo); if (!size) return null;
+  const bytes = await tgDownload(size.file_id, 3e6);
+  const day = todayStr(), names = clientsOf(cab).map((c: any) => c.name);
+  const capHit = caption ? findClient(cab, caption)[0] : null, capClient = capHit && capHit.s >= 0.75 ? capHit.x : null;
+  const here = capClient || await currentClient(who.user_id, day);
+  let g: any;
+  try {
+    g = await gemini({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: b64(bytes) } }, { text: KB.photoPrompt(caption, here, names, VOC.OWN, VOC.RIVALS) }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } }, { think: 'minimal', ms: 40000 });
+  } finally { await usage(chatId, 1); }
+  const p = KB.parsePhoto(partsText(g)); if (!p || p.about === 'other') return null;
+  const client = (p.client && names.includes(p.client) ? p.client : here) || '';
+  if (p.about === 'client' && !client) return "📸 Qaysi mijozning rasmi? Rasmni qayta yuboring, izohga mijoz nomini yozing.\nЧьё это фото? Пришлите ещё раз с именем клиента в подписи.";
+  const path = KB.photoPath(b.owner, day, crypto.randomUUID().slice(0, 8));
+  const up = await fetchT(`${CFG.sbUrl()}/storage/v1/object/kb-photos/${path}`, { method: 'POST', headers: { apikey: CFG.sbKey(), Authorization: 'Bearer ' + CFG.sbKey(), 'Content-Type': 'image/jpeg' }, body: bytes as BodyInit }, 30000);
+  const upText = await up.text().catch(() => '');
+  if (!up.ok) { console.warn('photo: upload', up.status, redact(upText)); return null; } // no bucket yet → the assistant answers as before
+  const agent = cab.agent || who.name || '', brand = p.brands[0] || String(p.facts[0]?.competitor || '');
+  const okRow = await sb('kb_photos', { method: 'POST', body: { owner_id: b.owner, kind: p.about === 'client' ? 'client' : 'rival', client, crm_client: names.includes(client) ? client : null, brand: brand.slice(0, 120), path, caption: (p.caption || caption).slice(0, 300), agent, user_id: who.user_id, source: 'bot', day } }).then(() => true, e => { console.warn('photo: row', redact(e.message)); return false; });
+  if (!okRow) return null;
+  const saved = p.facts.length ? await saveRivals(p.facts.map((f: any) => ({ ...f, client })), { user_id: who.user_id, agent, day, client, photo: path }, 'с фото агента') : 0;
+  const out = [`📸 Saqladim${client ? ` — ${client}` : ''}${p.caption ? `: ${p.caption}` : ''}`];
+  if (p.facts.length) out.push(`🥊 Raqobatchi (${saved ? `${saved} ta yangi yozuv` : "bazada bor, o'zgarish yo'q"}):\n` + p.facts.slice(0, 6).map((f: any) => `• ${[f.competitor, f.product].filter(Boolean).join(' ')}${f.price !== null && f.price !== '' && Number.isFinite(+f.price) ? ` — ${R.money(+f.price, f.currency === 'UZS' ? 'UZS' : 'USD')}` : ''}${f.terms ? ` (${String(f.terms).slice(0, 80)})` : ''}`).join('\n'));
+  out.push('CRM → Клиенты: База клиентов / Конкуренты');
+  return out.join('\n\n');
 }
 async function promiseReminders(row: any, d: R.Extract) {
   const t = todayStr(), rows = d.promises.filter(p => p.date && p.date >= t).slice(0, 10).map(p => {
@@ -1397,6 +1501,7 @@ export async function finishVisit(row: any, cab: any | null) {
     const client = row.crm_client || row.client;
     const facts = V.visitClientFacts(client, d, row.agent, row.day);
     if (facts.length) await saveClientFacts({ ...row, about: row.day }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
+    await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client }).catch(e => console.warn('visit: rivals', redact(e.message)));
     if (d.payment.promise_date) await promiseReminders(row, { promises: [{ client, amount: d.payment.promise_amount, currency: d.payment.currency, date: d.payment.promise_date }] } as any).catch(() => {});
     // the dossier is rewritten in the background — the agent's «thank you» does not wait for it
     const dos = updateDossier(row, d).catch(e => console.warn('dossier', redact(e.message)));
@@ -1507,8 +1612,12 @@ export async function updateDossier(row: any, d: any) {
   const notes = V.dossierClean(text, prev);
   if (!notes) return;
   const visits = olds.reduce((s: number, r: any) => s + n(r.visits), 0) + 1;
-  const saved = await sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: { client, notes, visits, last_day: row.day, last_user: row.user_id, updated_at: nowIso() } }).then(() => true, e => { console.warn('dossier: save', redact(e.message)); return false; });
+  const body: any = { client, notes, visits, last_day: row.day, last_user: row.user_id, updated_at: nowIso() };
+  const owner = row.user_id ? (await baseOf(row.user_id)).owner : null;
+  const put = (b: any) => sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates', body: b });
+  // owner_id comes with the 04.12 migration; before it the dossier is saved without it
+  const saved = await (owner ? put({ ...body, owner_id: owner }).catch(e => /owner_id/.test(String(e.message)) ? put(body) : Promise.reject(e)) : put(body))
+    .then(() => true, e => { console.warn('dossier: save', redact(e.message)); return false; });
   const dups = olds.map((r: any) => r.client).filter((c: string) => c && c !== client);
   if (saved && dups.length) await sb(`team_client_notes?${orEq('client', dups)}`, { method: 'DELETE' }).catch(e => console.warn('dossier: merge', redact(e.message)));
 }
@@ -1669,7 +1778,7 @@ async function tick() {
     if (!live || (Array.isArray(claimed) && !claimed.length)) continue;
     if (r.text === PLAN_MARK) {
       // the morning plan: not on Sunday, not when the agent or the whole team switched it off, not more than 3 hours late
-      if (!CFG.morning() || localParts().wd === 'Sun' || Date.now() - Date.parse(r.due_at) > 3 * 3600e3 || (await setting(r.chat_id, 'morning')) === 'off') continue;
+      if (!CFG.morning() || RCFG.on() || localParts().wd === 'Sun' || Date.now() - Date.parse(r.due_at) > 3 * 3600e3 || (await setting(r.chat_id, 'morning')) === 'off') continue;
       const cab = await cabinetOf(live.user_id);
       if (cab) { await sendPlan(r.chat_id, cab); sent++; } // 📌 pinned at the top of the chat
       continue;

@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Калькулятор">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Калькулятор агента</title>
+<style>
+/* VOICE: the iPhone calculator: black, quiet, instant
+   IDEA: liquid-glass round keys on black; the price list is a counter where you tap goods into a client's order
+   PICTURE: what you type, large; the answer turns big and orange on "="
+   COLOUR and TYPE: black, graphite keys, orange accent; system font
+   LAYOUT: tabs on top (calculator + price lists), content fills the screen, order bar at the bottom of price tabs */
+:root{color-scheme:dark;--bg:#000;--ink:#fff;--mute:#8e8e93;--card:#1c1c1e;--line:#2c2c2e;--acc:#ff9f0a;
+  --s:max(48px,min(calc((100vw - 28px - 48px) / 4),calc((100dvh - 300px) / 5),88px))}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Display",Roboto,"Segoe UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.app{height:100dvh;max-width:480px;margin:0 auto;display:flex;flex-direction:column;gap:10px;
+  padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);padding:3px;border-radius:12px;background:var(--card);flex:none}
+.tabs button{all:unset;cursor:pointer;text-align:center;font-size:13px;font-weight:600;padding:8px 0;border-radius:9px;color:var(--mute);white-space:nowrap}
+.tabs button[aria-selected=true]{color:#fff;background:#3a3a3c;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 6px rgba(0,0,0,.4)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.view{display:none;flex:1;flex-direction:column;gap:10px;min-height:0}
+.view.on{display:flex}
+/* display: typing → expression big, answer small grey; after "=" → answer big orange */
+.disp{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:0 8px 6px;position:relative;min-height:120px;overflow:hidden}
+.top{position:absolute;top:4px;left:0;right:0;display:flex;justify-content:space-between;z-index:2;background:var(--bg)}
+.ico{all:unset;cursor:pointer;font-size:14px;font-weight:600;color:var(--acc);padding:10px 12px;border-radius:999px}
+.l1,.l2{text-align:right;font-variant-numeric:tabular-nums;transition:font-size .16s ease,color .16s ease}
+.l1{font-size:60px;font-weight:300;line-height:1.12;letter-spacing:-.02em;overflow-wrap:anywhere}
+.l2{font-size:32px;color:var(--mute);white-space:nowrap;min-height:1.25em;line-height:1.25}
+.disp.done .l1{font-size:24px;color:var(--mute);letter-spacing:0}
+.disp.done .l2{font-size:84px;color:var(--acc);font-weight:400;letter-spacing:-.03em;line-height:1.08;cursor:pointer}
+/* round keys */
+.pad{display:grid;grid-template-columns:repeat(4,var(--s));grid-auto-rows:var(--s);justify-content:space-between;row-gap:14px;flex:none;padding:0 2px}
+.k{all:unset;cursor:pointer;width:var(--s);height:var(--s);border-radius:50%;display:grid;place-items:center;
+  font-size:calc(var(--s) * .42);color:#fff;position:relative;
+  background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.16),rgba(255,255,255,0) 55%),#333336;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -2px 3px rgba(0,0,0,.45),inset 0 0 0 .5px rgba(255,255,255,.08);
+  transition:filter .35s ease,transform .35s ease}
+.k.p{filter:brightness(1.75);transform:scale(.96);transition:none}
+.k.fn{background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.22),rgba(255,255,255,0) 55%),#5c5c60;font-size:calc(var(--s) * .34);font-weight:500}
+.k.op,.k.eq{background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.35),rgba(255,255,255,0) 55%),var(--acc);font-size:calc(var(--s) * .48)}
+.k.op.p,.k.eq.p{filter:brightness(1.3)}
+.k.op.sel{background:#fff;color:var(--acc)}
+.k.xs{font-size:calc(var(--s) * .24);font-weight:600;letter-spacing:-.01em}
+.k svg{width:42%;height:42%}
+/* price lists */
+.list{overflow-y:auto;flex:1;min-height:0;scrollbar-width:none;padding-bottom:6px}
+.list::-webkit-scrollbar{display:none}
+.bh{display:flex;justify-content:space-between;align-items:baseline;margin:4px 2px 8px}
+.bh b{font-size:24px;letter-spacing:-.01em}
+.bh span{font-size:13px;color:var(--mute)}
+.gh{font-size:13px;font-weight:700;color:var(--mute);margin:14px 4px 6px}
+.grp{background:var(--card);border-radius:16px;overflow:hidden}
+.it{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:11px 12px;border-bottom:1px solid var(--line)}
+.it:last-child{border:0}
+.it .nm{font-size:16px;font-weight:600;line-height:1.25}
+.it .pr{font-size:19px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.it .sp{font-size:13px;color:var(--mute);line-height:1.35;align-self:center}
+.it .sp i{font-style:normal;color:#c7c7cc;font-weight:600}
+.it.inord{background:#2a2113}
+.step{display:flex;align-items:center;gap:6px;justify-self:end}
+.step button{all:unset;cursor:pointer;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:24px;line-height:1;background:#3a3a3c;color:#fff}
+.step button.add{background:var(--acc)}
+.step button:active{filter:brightness(1.4)}
+.step b{min-width:26px;text-align:center;font-size:18px;font-variant-numeric:tabular-nums}
+.obar{all:unset;cursor:pointer;flex:none;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 18px;border-radius:999px;background:var(--acc);color:#000;font-weight:700;font-size:16px;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+.obar[hidden]{display:none}
+.obar span{font-variant-numeric:tabular-nums;white-space:nowrap}
+/* sheets */
+.sheet{position:fixed;inset:0;z-index:5;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.6)}
+.sheet.on{display:flex}
+.sheet>div{width:min(480px,100%);max-height:86dvh;border-radius:22px 22px 0 0;background:var(--card);padding:16px 16px max(16px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+.sheet h2{margin:0;font-size:22px;display:flex;justify-content:space-between;align-items:center}
+.hl{overflow-y:auto;flex:1;min-height:0}
+.hl div{padding:10px 4px;border-bottom:1px solid var(--line);text-align:right;cursor:pointer}
+.hl div small{display:block;color:var(--mute);font-size:14px}
+.hl div b{font-size:22px;font-weight:400}
+.ol{overflow-y:auto;flex:1;min-height:0}
+.orow{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:10px 2px;border-bottom:1px solid var(--line);align-items:center}
+.orow .nm{font-size:15px;font-weight:600}
+.orow .sp{font-size:13px;color:var(--mute)}
+.tot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-top:6px}
+.tot span{color:var(--mute);font-size:15px}
+.tot b{font-size:34px;color:var(--acc);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tot.uzs b{font-size:24px;color:#fff}
+.rate{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}
+.rate input{all:unset;flex:1;font-size:18px;color:#fff;padding:8px 12px;border-radius:10px;background:#2c2c2e;-webkit-user-select:text;user-select:text}
+.btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.btns button{all:unset;cursor:pointer;text-align:center;padding:13px 4px;border-radius:14px;background:#3a3a3c;font-weight:600;font-size:15px}
+.btns button.pri{background:var(--acc);color:#000}
+.note{font-size:13px;color:var(--mute);text-align:center;margin:6px 0}
+.toast{position:fixed;left:50%;bottom:max(40px,env(safe-area-inset-bottom));transform:translate(-50%,30px);opacity:0;z-index:9;padding:10px 18px;border-radius:999px;background:#3a3a3c;font-size:14px;font-weight:600;transition:.25s;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<main class="app">
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-v="calc" aria-selected="true">Счёт</button>
+    <button role="tab" data-v="MITANOL" aria-selected="false">Mitanol</button>
+    <button role="tab" data-v="GOLDEN BOOSTER" aria-selected="false">Golden</button>
+    <button role="tab" data-v="LIMAN" aria-selected="false">Liman</button>
+    <button role="tab" data-v="MORE" aria-selected="false">Ещё</button>
+  </nav>
+
+  <section class="view on" id="calc">
+    <div class="disp" id="disp">
+      <div class="top"><button class="ico" id="histBtn">История</button><button class="ico" id="copyBtn">Копировать</button></div>
+      <div class="l1" id="l1">0</div>
+      <div class="l2" id="l2"></div>
+    </div>
+    <div class="pad" id="pad">
+      <button class="k fn" data-k="B" aria-label="Стереть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8.5 5H20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8.5L3 12z"/><path d="m11.5 9.5 5 5m0-5-5 5"/></svg></button>
+      <button class="k fn xs" data-k="R" aria-label="Перевести доллары в сумы">$→сум</button>
+      <button class="k fn" data-k="%">%</button>
+      <button class="k op" data-k="/">÷</button>
+      <button class="k" data-k="7">7</button><button class="k" data-k="8">8</button><button class="k" data-k="9">9</button>
+      <button class="k op" data-k="*">×</button>
+      <button class="k" data-k="4">4</button><button class="k" data-k="5">5</button><button class="k" data-k="6">6</button>
+      <button class="k op" data-k="-">−</button>
+      <button class="k" data-k="1">1</button><button class="k" data-k="2">2</button><button class="k" data-k="3">3</button>
+      <button class="k op" data-k="+">+</button>
+      <button class="k fn" data-k="C" id="cBtn">AC</button><button class="k" data-k="0">0</button><button class="k" data-k=".">,</button>
+      <button class="k eq" data-k="=">=</button>
+    </div>
+  </section>
+
+  <section class="view" id="price">
+    <div class="list" id="plist"></div>
+    <button class="obar" id="obar" hidden><span id="oCount"></span><span id="oSum"></span></button>
+  </section>
+</main>
+
+<div class="sheet" id="hSheet"><div>
+  <h2>История <button class="ico" id="clrHist">Очистить</button></h2>
+  <div class="hl" id="hl"></div>
+</div></div>
+
+<div class="sheet" id="oSheet"><div>
+  <h2>Заказ клиента <button class="ico" id="oClose">Закрыть</button></h2>
+  <div class="ol" id="ol"></div>
+  <div class="tot"><span>Итого</span><b id="oTot"></b></div>
+  <div class="tot uzs" id="oUzsRow"><span>В сумах</span><b id="oUzs"></b></div>
+  <label class="rate">Курс $<input id="rate" inputmode="decimal" placeholder="введите — покажу в сумах"></label>
+  <div class="btns"><button id="oClear">Очистить</button><button id="oCopy">Копировать</button><button class="pri" id="oCalc">В калькулятор</button></div>
+</div></div>
+<div class="sheet" id="rSheet"><div>
+  <h2>Курс доллара <button class="ico" id="rDone">Готово</button></h2>
+  <label class="rate">1 $ =<input id="rate2" inputmode="decimal" placeholder="например 12 800"> сум</label>
+  <p class="note">Кнопка «$→сум» умножит число на экране на этот курс. Чтобы сменить курс — удерживайте её.</p>
+</div></div>
+<div class="toast" id="toast"></div>
+<label id="hapt" aria-hidden="true" style="position:fixed;left:-200px;top:0;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
+
+<script>
+{
+/* price lists: «MITANOL PRICE (9).pdf» 23.10.2026, «MITAL PRICE (8).pdf» 30.10.2026. USD per piece; [pack, $ per litre, $ per piece, pieces per box] */
+const DATES={'MITANOL':'23.10.2026','GOLDEN BOOSTER':'30.10.2026','LIMAN':'30.10.2026','DELPIN':'30.10.2026','ECO FILTER':'30.10.2026'};
+const RAW=[
+['MITANOL','motor','Mitanol S-Force 10W-40 Classic','ACEA A3/B4 · API SL/CF',[['5L',8.75,43.73,4],['4L',8.96,35.84,5],['208L',7.88,1639.76,1]]],
+['MITANOL','motor','Mitanol S-Force 5W-30 Classic','ACEA A3/B4 · API SL/CF',[['5L',11.25,56.26,4],['4L',11.49,45.95,5],['208L',10.19,2118.81,1]]],
+['MITANOL','motor','Mitanol M-Force 10W-40 Advance','ACEA A3/B4 · API SN/CF',[['5L',9.49,47.46,4]]],
+['MITANOL','motor','Mitanol X-Force 5W-30 DX1','API SP · ILSAC GF-6A',[['5L',12.32,61.60,4],['4L',12.44,49.77,5]]],
+['MITANOL','motor','Mitanol X-Force 0W-20 Advance','API SP · ILSAC GF-6A',[['5L',13.09,65.47,4],['4L',13.22,52.87,5]]],
+['MITANOL','motor','Mitanol X-Force 5W-40 Advance','ACEA A3/B4 · API SN/CF',[['5L',11.88,59.39,4],['4L',12.00,48.01,5]]],
+['MITANOL','motor','Mitanol X-Force 10W-60 Classic','ACEA A3/B4 · API SN/CF',[['5L',15.07,75.33,4]]],
+['MITANOL','gear','Mitanol Syngear 75W-90','API GL-4/GL-5, MT-1',[['1L',17.37,17.37,12]]],
+['MITANOL','atf','Mitanol ATF DEXRON VI','Dexron VI',[['5L',14.64,73.20,4],['20L',14.31,286.14,1]]],
+['MITANOL','atf','Mitanol ATF CVT','вариатор CVT',[['1L',18.71,18.71,12]]],
+['MITANOL','atf','Mitanol DCT Fluid','робот DCT/DSG',[['1L',18.71,18.71,12]]],
+['MITANOL','diesel','Mitanol Turbo 10W-40 Advance+','ACEA E4/E7 · API CI-4/SL',[['20L',10.48,209.51,1]]],
+['MITANOL','diesel','Mitanol Turbo 10W-40 Advance LA','ACEA E6/E7/E9 · API CK-4',[['20L',10.43,208.58,1]]],
+['MITANOL','diesel','Mitanol Turbo 15W-40 Advance LA','ACEA E6/E7/E9 · API CK-4/SN',[['20L',9.74,194.74,1]]],
+['MITANOL','diesel','Mitanol Turbo 15W-40 Classic','ACEA E7 · API CI-4/SL',[['20L',9.24,184.71,1]]],
+['MITANOL','antifreeze','Mitanol C12 RED','антифриз G12',[['1,5L',8.05,12.08,12]]],
+['MITANOL','antifreeze','Mitanol C11 BLUE','антифриз G11',[['1,5L',7.54,11.31,12]]],
+['MITANOL','antifreeze','Mitanol C11 YELLOW','антифриз G11',[['1,5L',7.54,11.31,12]]],
+['GOLDEN BOOSTER','motor','Golden Booster Red 5W-30','API SQ · ILSAC GF-7A',[['4L',7.95,31.81,4]]],
+['GOLDEN BOOSTER','motor','Golden Booster Purple 5W-30','API SN/CF · ACEA A3/B4',[['4L',7.33,29.32,4]]],
+['GOLDEN BOOSTER','motor','Golden Booster Red 10W-40','API SQ · ILSAC GF-7A',[['4L',7.65,30.61,4]]],
+['GOLDEN BOOSTER','motor','Golden Booster Purple 10W-40','API SN/CF · ACEA A3/B4',[['4L',7.33,29.32,4]]],
+['GOLDEN BOOSTER','motor','Golden Booster Purple 5W-40','API SN/CF · ACEA A3/B4',[['4L',8.54,34.17,4]]],
+['GOLDEN BOOSTER','motor','Golden Booster Purple 0W-20','API SP · ILSAC GF-6A',[['4L',8.67,34.68,4]]],
+['GOLDEN BOOSTER','atf','Golden Booster ATF Multi LV','Dex HP, Dexron VI',[['4L',8.88,35.53,4]]],
+['LIMAN','motor','Liman 5W-30 green','API SP/CF',[['4L',7.18,28.73,4]]],
+['LIMAN','motor','Liman 10W-40 green','API SN/CF',[['4L',7.18,28.73,4]]],
+['LIMAN','motor','Liman 5W-30','API SP/CF',[['4L',6.60,26.40,4]]],
+['LIMAN','motor','Liman 10W-40','API SN/CF',[['4L',6.60,26.40,4]]],
+['LIMAN','atf','Liman ATF Dexron VI Full Synthetic','Dexron VI',[['5L',6.47,32.34,4]]],
+['DELPIN','motor','DELPIN Classic SX 5W-30','API SL/CF',[['4L',5.43,21.72,4]]],
+['DELPIN','motor','DELPIN Premium SP 5W-30','API SN/CF',[['4L',7.52,30.08,4],['5L',7.49,37.47,4]]],
+['DELPIN','motor','DELPIN Premium SP 10W-40','API SL/CF',[['5L',5.63,28.17,4]]],
+['DELPIN','atf','DELPIN Classic SX ATF Multi','ATF Multi',[['5L',8.27,41.37,4]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00202E','Spark',[['',null,1.30,60]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00201E','Matiz',[['',null,1.30,60]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00205E','Nexia',[['',null,1.53,60]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00208E','Captiva',[['',null,2.40,50]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00301E','Isuzu 5T, NQR, NP37',[['',null,6.18,18]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00211E','ВАЗ 2107, Granta, Niva, Priora',[['',null,2.36,40]]],
+['ECO FILTER','oil filter','ECO FILTER OF-00221E','ВАЗ 2101, Москвич, УАЗ, Patriot',[['',null,2.55,40]]],
+['ECO FILTER','air filter','ECO FILTER AF-00511R','Tracker 2',[['',null,3.70,60]]],
+['ECO FILTER','air filter','ECO FILTER AF-00512R','Malibu Turbo',[['',null,6.70,40]]]];
+const PRICE=[];RAW.forEach(([brand,group,name,spec,packs])=>packs.forEach(([pack,per_l,price,box])=>PRICE.push({id:name+'|'+pack,brand,group,name,spec,pack,per_l,price,box})));
+const GROUP={motor:'Моторное масло',gear:'Трансмиссионное масло',atf:'Для АКПП, вариатора, робота',diesel:'Дизельное масло',antifreeze:'Антифриз','oil filter':'Масляные фильтры','air filter':'Воздушные фильтры'};
+const TABS={'MITANOL':['MITANOL'],'GOLDEN BOOSTER':['GOLDEN BOOSTER'],'LIMAN':['LIMAN'],'MORE':['DELPIN','ECO FILTER']};
+const BNAME={'MITANOL':'Mitanol','GOLDEN BOOSTER':'Golden Booster','LIMAN':'Liman Oil','DELPIN':'Delpin','ECO FILTER':'Eco Filter'};
+
+const $=s=>document.querySelector(s);
+const store={get(k,d){try{const v=localStorage.getItem('gcalc.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('gcalc.'+k,JSON.stringify(v))}catch(e){}}};
+/* haptics: Android app → native tick; iPhone (iOS 18+) → toggling a hidden switch gives a tap; others → vibrate */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const hapt=$('#hapt');
+const tick=()=>{try{if(window.Android&&Android.tap){Android.tap();return}if(IOS&&hapt){hapt.click();return}if(navigator.vibrate)navigator.vibrate(8)}catch(e){}};
+/* iPhone home-screen version: works offline and picks up new versions by itself */
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+const nf=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:8});
+const nf2=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const nf0=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0});
+const clean=n=>parseFloat(Number(n).toPrecision(14));
+const sp=s=>s.replace(/[  ]/g,' ');
+const fmt=(n,f=nf)=>isFinite(n)?sp(f.format(clean(n))):'Ошибка';
+const usd=n=>'$'+fmt(n,nf2);
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),1500)};
+const copyRaw=(raw,msg)=>{try{if(window.Android&&Android.copy){Android.copy(raw);toast(msg);return}navigator.clipboard.writeText(raw).then(()=>toast(msg),()=>toast('Не удалось скопировать'))}catch(e){toast('Не удалось скопировать')}};
+window.appToast=toast;   // the Android app calls this after a self-update
+const copyNum=t=>copyRaw(t.replace(/[^\d,.\-]/g,''),'Скопировано: '+t);
+
+/* tabs */
+const tabs=[...document.querySelectorAll('.tabs button')];
+let tab='calc';
+function show(v){tab=TABS[v]||v==='calc'?v:'calc';tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.v===tab));
+  $('#calc').classList.toggle('on',tab==='calc');$('#price').classList.toggle('on',tab!=='calc');
+  if(tab!=='calc'){drawList();$('#plist').scrollTop=0}store.set('tab',tab)}
+tabs.forEach(b=>b.onclick=()=>{tick();show(b.dataset.v)});
+
+/* ───── calculator engine (own parser, no eval). a+b% = a + a·b/100, a×b% = a·b/100 ───── */
+let expr='',done=false,lastExpr='',hist=store.get('hist',[]);
+const OPS='+-*/';
+const tok=s=>s.match(/\d+\.?\d*%?|\.\d+%?|[+\-*/]/g)||[];
+function evaluate(s){
+  const t=tok(s);while(t.length&&OPS.includes(t[t.length-1]))t.pop();
+  if(!t.length)return null;
+  const terms=[];let cur=[],sign=1;
+  t.forEach((x,i)=>{if((x==='+'||x==='-')&&!(i>0&&(t[i-1]==='*'||t[i-1]==='/'))){terms.push([sign,cur]);cur=[];sign=x==='-'?-1:1}else cur.push(x)});
+  terms.push([sign,cur]);
+  const val=x=>parseFloat(x)/(x.endsWith('%')?100:1);
+  let acc=0;
+  terms.forEach(([sg,f],i)=>{
+    if(!f.length)return;
+    let v;
+    if(f.length===1&&f[0].endsWith('%')&&i>0&&terms[i-1][1].length)v=acc*parseFloat(f[0])/100;
+    else{v=val(f[0]);for(let j=1;j+1<f.length;j+=2){const n=val(f[j+1]);v=f[j]==='*'?v*n:v/n}}
+    acc+=sg*v});
+  return acc;
+}
+const prettyNum=x=>{const pc=x.endsWith('%');if(pc)x=x.slice(0,-1);const neg=x.startsWith('-');if(neg)x=x.slice(1);const[i,d]=x.split('.');const g=(i||'0').replace(/\B(?=(\d{3})+(?!\d))/g,' ');return(neg?'−':'')+g+(d!==undefined?','+d:'')+(pc?'%':'')};
+const SYM={'*':'×','/':'÷','-':'−','+':'+'};
+const pretty=s=>{let o='';tok(s).forEach((x,i)=>{o+=OPS.includes(x)?(i===0&&x==='-'?'−':' '+SYM[x]+' '):prettyNum(x)});return o};
+const lastNum=()=>{const m=expr.match(/[\d.]+%?$/);return m?m[0]:''};
+const disp=$('#disp'),l1=$('#l1'),l2=$('#l2'),cBtn=$('#cBtn'),opBtns=[...document.querySelectorAll('.k.op')];
+/* biggest size at which the text fits one line; below that let it wrap */
+function fitLine(el,sizes){el.style.whiteSpace='nowrap';for(const f of sizes){el.style.fontSize=f+'px';if(el.scrollWidth<=el.clientWidth+1)return}el.style.whiteSpace='normal'}
+function render(){
+  disp.classList.toggle('done',done);
+  if(done){
+    l1.textContent=lastExpr?pretty(lastExpr)+' =':'';l1.style.fontSize='';l1.style.whiteSpace='normal';
+    l2.textContent=prettyNum(expr);fitLine(l2,[84,72,62,54,46,40,34]);
+  }else{
+    l1.textContent=expr?pretty(expr):'0';fitLine(l1,[60,52,46,40,34,30]);
+    const hasOp=/[+\-*/%]/.test(expr.slice(1));const v=hasOp?evaluate(expr):null;
+    l2.textContent=v==null?'':'= '+fmt(v);l2.style.fontSize='';l2.style.whiteSpace='nowrap';
+  }
+  cBtn.textContent=expr&&!done?'C':'AC';
+  const lo=expr.slice(-1);opBtns.forEach(b=>b.classList.toggle('sel',!done&&expr.length>0&&b.dataset.k===lo));
+}
+function press(k){
+  if(/^\d$/.test(k)||k==='000'){
+    if(done){expr='';done=false}
+    if(lastNum().endsWith('%'))expr+='*';
+    const m=lastNum();
+    if(k==='000'){if(!m||m==='0')return;if(m.replace('.','').length>12)return;expr+='000'}
+    else{if(m==='0')expr=expr.slice(0,-1);if(m.replace('.','').length>=15)return;expr+=k}
+  }else if(k==='.'){
+    if(done){expr='';done=false}
+    const n=lastNum();if(n.includes('.')||n.endsWith('%'))return;expr+=n?'.':'0.';
+  }else if(OPS.includes(k)){
+    done=false;
+    if(!expr){expr=k==='-'?'-':'0'+k;return render()}
+    if(expr==='-')return;
+    if(expr.endsWith('.'))expr=expr.slice(0,-1);
+    const lo=expr.slice(-1);
+    if(OPS.includes(lo)){if(k==='-'&&(lo==='*'||lo==='/'))expr+='-';else{expr=expr.replace(/[+\-*/]+$/,'');expr+=k}}
+    else expr+=k;
+  }else if(k==='%'){
+    done=false;if(/\d$/.test(expr))expr+='%';
+  }else if(k==='B'){
+    if(done){done=false;return render()}expr=expr.slice(0,-1);
+  }else if(k==='C'){
+    expr='';done=false;lastExpr='';
+  }else if(k==='R'){
+    /* dollars → sum at the saved rate: "231,18 × 12 800 = 2 959 104" */
+    const v=done?parseFloat(expr):evaluate(expr);if(v==null||!isFinite(v))return;
+    const r=rate();if(!r){openRate();return}
+    const res=Math.round(v*r);lastExpr=String(clean(v))+'*'+String(r);
+    hist.unshift({e:lastExpr,r:res});hist=hist.slice(0,60);store.set('hist',hist);
+    expr=String(res);done=true;
+  }else if(k==='='){
+    if(done)return;const v=evaluate(expr);if(v==null)return;
+    if(!isFinite(v)){toast('На ноль делить нельзя');return}
+    const r=clean(v);
+    lastExpr=/[+\-*/%]/.test(expr.slice(1))?expr:'';
+    if(lastExpr){hist.unshift({e:expr,r});hist=hist.slice(0,60);store.set('hist',hist)}
+    expr=String(r);if(expr.includes('e'))expr=r.toFixed(8).replace(/\.?0+$/,'');done=true;
+  }
+  render();
+}
+/* keys react on touch-down, no click delay */
+const pad=$('#pad');
+let lp=null;   // $→сум: tap converts, hold 0.5 s opens the rate
+pad.addEventListener('pointerdown',e=>{const b=e.target.closest('.k');if(!b)return;e.preventDefault();b.classList.add('p');tick();
+  if(b.dataset.k==='R'){clearTimeout(lp);lp=setTimeout(()=>{lp=null;tick();b.classList.remove('p');openRate()},500);return}
+  press(b.dataset.k)});
+const up=e=>{const b=e.target.closest&&e.target.closest('.k');if(!b)return;b.classList.remove('p');
+  if(b.dataset.k==='R'&&lp){clearTimeout(lp);lp=null;if(e.type==='pointerup')press('R')}};
+['pointerup','pointercancel','pointerleave','pointerout'].forEach(t=>pad.addEventListener(t,up));
+pad.addEventListener('click',e=>{const b=e.target.closest('.k');if(b&&e.detail===0)press(b.dataset.k)});
+document.addEventListener('keydown',e=>{
+  if(tab!=='calc'||e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey)return;
+  const m={Enter:'=','=':'=',Backspace:'B',Escape:'C',Delete:'C',',':'.','.':'.','%':'%','+':'+','-':'-','*':'*','/':'/'};
+  const k=/^\d$/.test(e.key)?e.key:m[e.key];if(k){e.preventDefault();press(k)}});
+const shownValue=()=>done?l2.textContent:(l2.textContent?l2.textContent.replace('= ',''):l1.textContent);
+$('#copyBtn').onclick=()=>{tick();copyNum(shownValue())};
+l2.onclick=()=>{if(done){tick();copyNum(l2.textContent)}};
+/* history */
+function drawHist(){
+  const hl=$('#hl');hl.textContent='';
+  if(!hist.length){const p=document.createElement('p');p.className='note';p.textContent='Пока пусто — посчитайте что-нибудь.';hl.appendChild(p);return}
+  hist.forEach((h,i)=>{const d=document.createElement('div');d.dataset.i=i;const s=document.createElement('small');s.textContent=pretty(h.e)+' =';const b=document.createElement('b');b.textContent=fmt(h.r);d.append(s,b);hl.appendChild(d)});
+}
+$('#histBtn').onclick=()=>{tick();drawHist();
+  try{if(window.Android&&Android.version)$('#hl').append(el('p','note',Android.version()))}catch(e){}
+  $('#hSheet').classList.add('on')};
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.classList.remove('on')}));
+$('#hl').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;tick();const h=hist[d.dataset.i];
+  if(done||!expr){expr=String(h.r);lastExpr=h.e;done=true}
+  else{if(!OPS.includes(expr.slice(-1)))expr+='+';expr+=String(Math.abs(h.r))}
+  $('#hSheet').classList.remove('on');render()};
+$('#clrHist').onclick=()=>{tick();hist=[];store.set('hist',hist);drawHist()};
+window.addEventListener('resize',render);
+
+/* ───── price lists + client order ───── */
+let order=store.get('order',{});            // id → quantity
+const byId=Object.fromEntries(PRICE.map(p=>[p.id,p]));
+for(const id in order)if(!byId[id]||!(order[id]>0))delete order[id];
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+function stepper(id){
+  const q=order[id]||0,w=el('div','step');
+  if(q){const m=el('button','','−');m.dataset.a='-';m.dataset.id=id;m.setAttribute('aria-label','Убрать');w.append(m,el('b','',q))}
+  const p=el('button','add','+');p.dataset.a='+';p.dataset.id=id;p.setAttribute('aria-label','Добавить в заказ');w.append(p);return w}
+function drawList(){
+  const box=$('#plist');box.textContent='';
+  (TABS[tab]||[]).forEach(brand=>{
+    const h=el('div','bh');h.append(el('b','',BNAME[brand]),el('span','','прайс от '+DATES[brand]));box.append(h);
+    const items=PRICE.filter(p=>p.brand===brand);
+    [...new Set(items.map(p=>p.group))].forEach(g=>{
+      box.append(el('div','gh',GROUP[g]||g));const grp=el('div','grp');
+      items.filter(p=>p.group===g).forEach(p=>{
+        const r=el('div','it'+(order[p.id]?' inord':''));r.dataset.id=p.id;
+        const nm=el('div','nm',p.name+(p.pack?' · '+p.pack:''));
+        const s=el('div','sp');s.append(p.spec+' · ');
+        if(p.per_l){s.append(el('i','',usd(p.per_l)+'/л'),' · ')}
+        s.append('в коробке '+p.box+' шт');
+        r.append(nm,el('div','pr',usd(p.price)),s,stepper(p.id));grp.append(r)});
+      box.append(grp)})});
+  box.append(el('p','note','Цены в долларах за штуку. Нажмите «+», чтобы добавить в заказ клиента.'));
+  drawBar();
+}
+const orderTotal=()=>Object.entries(order).reduce((a,[id,q])=>a+byId[id].price*q,0);
+const orderCount=()=>Object.values(order).reduce((a,q)=>a+q,0);
+function drawBar(){const n=orderCount(),b=$('#obar');b.hidden=!n;if(!n)return;
+  $('#oCount').textContent='Заказ · '+n+' шт';$('#oSum').textContent=usd(orderTotal())+'  ›'}
+function setQty(id,d){const q=Math.max(0,(order[id]||0)+d);if(q)order[id]=q;else delete order[id];store.set('order',order);tick()}
+$('#plist').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;setQty(b.dataset.id,b.dataset.a==='+'?1:-1);
+  const row=b.closest('.it');row.classList.toggle('inord',!!order[b.dataset.id]);row.replaceChild(stepper(b.dataset.id),row.querySelector('.step'));drawBar()});
+/* one saved rate, editable in the order sheet and in the rate sheet (long-press $→сум) */
+const rateEl=$('#rate'),rate2=$('#rate2');rateEl.value=rate2.value=store.get('rate','');
+const rate=()=>{const v=parseFloat(rateEl.value.replace(/\s/g,'').replace(',','.'));return v>0?v:null};
+[rateEl,rate2].forEach(inp=>inp.addEventListener('input',()=>{let v=inp.value.replace(/[^\d.,]/g,'').replace('.',',');const p=v.split(',');
+  inp.value=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(p.length>1?','+p[1].slice(0,2):'');rateEl.value=rate2.value=inp.value;store.set('rate',inp.value);drawTotals()}));
+function openRate(){$('#rSheet').classList.add('on');setTimeout(()=>rate2.focus(),50)}
+$('#rDone').onclick=()=>{tick();$('#rSheet').classList.remove('on');if(rate())toast('Курс: 1 $ = '+rateEl.value+' сум')};
+function drawTotals(){const t=orderTotal(),r=rate();$('#oTot').textContent=usd(t);$('#oUzsRow').style.display=r?'':'none';if(r)$('#oUzs').textContent=fmt(t*r,nf0)+' сум'}
+function drawOrder(){
+  const ol=$('#ol');ol.textContent='';
+  const ids=Object.keys(order);
+  if(!ids.length)ol.append(el('p','note','Заказ пуст. Откройте прайс и нажмите «+» у товара.'));
+  ids.forEach(id=>{const p=byId[id],q=order[id],r=el('div','orow');
+    const info=el('div');info.append(el('div','nm',p.name+(p.pack?' · '+p.pack:'')),el('div','sp',q+' × '+usd(p.price)+' = '+usd(p.price*q)));
+    r.append(info,stepper(id));ol.append(r)});
+  drawTotals();
+}
+$('#ol').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;setQty(b.dataset.id,b.dataset.a==='+'?1:-1);drawOrder();drawBar();if(tab!=='calc')drawList()});
+$('#obar').onclick=()=>{tick();drawOrder();$('#oSheet').classList.add('on')};
+$('#oClose').onclick=()=>$('#oSheet').classList.remove('on');
+$('#oClear').onclick=()=>{tick();order={};store.set('order',order);drawOrder();drawBar();if(tab!=='calc')drawList();$('#oSheet').classList.remove('on')};
+$('#oCopy').onclick=()=>{tick();const r=rate(),lines=Object.keys(order).map(id=>{const p=byId[id];return p.name+(p.pack?' '+p.pack:'')+' — '+order[id]+' шт × '+usd(p.price)+' = '+usd(p.price*order[id])});
+  if(!lines.length)return;const t=orderTotal();lines.push('Итого: '+usd(t)+(r?' ≈ '+fmt(t*r,nf0)+' сум (курс '+rateEl.value+')':''));copyRaw(lines.join('\n'),'Заказ скопирован — вставьте в Telegram')};
+$('#oCalc').onclick=()=>{tick();const t=orderTotal(),r=rate();if(!t)return;const v=clean(r?Math.round(t*r):t);
+  expr=String(v);lastExpr='';done=true;$('#oSheet').classList.remove('on');show('calc');render();toast(r?'Итого в сумах':'Итого в долларах')};
+
+show(store.get('tab','calc'));render();
+}
+</script>
+</body>
+</html>

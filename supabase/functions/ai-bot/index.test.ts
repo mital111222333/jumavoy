@@ -1740,7 +1740,8 @@ D.test('app API: personal key from /app, questions and voice answered like in Te
   HEARD = 'сколько стоит 5 на 30 метанол';
   GEM = () => say('Mitanol X-Force 5W-30 4 л — $47,33');
   const v = await (await call({ audio: 'AAAA', mime: 'audio/webm;codecs=opus' })).json();
-  assert(v.heard === 'сколько стоит 5 на 30 метанол' && /47,33/.test(v.text), 'voice: ' + JSON.stringify(v));
+  // 03.12: the sure sound-alike fixes of the agents' bot apply to the owner's ears too («метанол» → Mitanol)
+  assert(v.heard === 'сколько стоит 5 на 30 Mitanol' && /47,33/.test(v.text), 'voice: ' + JSON.stringify(v));
 });
 
 D.test('app API: text written down by the phone (voice:true) is answered as a voice question, with the time it took', async () => {
@@ -2144,15 +2145,21 @@ D.test('24.11 Telegram only: the keyboard is taken away once, 📌 pinned plan o
     // a small, fast request: the template is translated, no functions, no instructions; every number must survive
     const g0 = GEM_LOG.length; let n = 0, small: any = null;
     const tr = (b: any) => { small = b; const t = b.contents[0].parts[0].text; return say('UZ: ' + t.slice(t.indexOf('\n\n') + 2)); };
-    GEM = (b: any) => b.tools ? (++n === 1 ? call('debtors', {}) : say('?')) : tr(b);
-    await tgPost({ text: 'qarzdorlar royxatini korsat' });
+    GEM = (b: any) => b.tools ? (++n === 1 ? call('client_card', { client: 'Fozilxon Fargona' }) : say('?')) : tr(b);
+    await tgPost({ text: 'Fozilxon Fargona kartasini korsat' });
     eq(GEM_LOG.length - g0, 2, 'two requests: the function, then the short translation');
     assert(!small.tools && !small.systemInstruction && JSON.stringify(small).length < 3000, 'the translation request is tiny');
     assert(/^UZ: /.test(SENT.filter(s => s.method === 'editMessageText').at(-1)!.body.text), 'answered in Uzbek');
     // a translation that lost a number → the Russian template goes out
-    n = 0; GEM = (b: any) => b.tools ? call('debtors', {}) : say("Qarzdorlar ro'yxati tayyor");
-    await tgPost({ text: 'qarzdorlar royxatini yana korsat' });
-    assert(/Должники/.test(SENT.filter(s => s.method === 'editMessageText').at(-1)!.body.text), 'numbers lost → Russian template');
+    n = 0; GEM = (b: any) => b.tools ? call('client_card', { client: 'Fozilxon Fargona' }) : say('Mijoz kartasi tayyor');
+    await tgPost({ text: 'Fozilxon Fargona kartasini yana korsat' });
+    assert(/Агент:/.test(SENT.filter(s => s.method === 'editMessageText').at(-1)!.body.text), 'numbers lost → Russian template');
+    // 03.12: the frequent reports have their own Uzbek template — no translation request at all
+    const g1 = GEM_LOG.length; n = 0;
+    GEM = (b: any) => b.tools ? (++n === 1 ? call('debtors', {}) : say('?')) : say('UZ: translated');
+    await tgPost({ text: 'qarzdorlar royxatini korsat' });
+    eq(GEM_LOG.length - g1, 1, 'one request: the function only');
+    assert(/Qarzdorlar|qarzdor yo'q/.test(SENT.filter(s => s.method === 'editMessageText').at(-1)!.body.text), 'the Uzbek template');
   } finally { TG_IDS = false; GEM = () => say('ok'); }
 });
 

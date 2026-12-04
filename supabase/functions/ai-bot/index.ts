@@ -29,7 +29,9 @@
 // «Verify JWT» у функции должен быть выключен (Telegram не присылает токен Supabase).
 
 // deno-lint-ignore-file no-explicit-any
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, cantClaim, mathClaim } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
+// the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
+import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms } from '../team-bot/vocab.ts';
 // secrets are trimmed: a space, line break or quotes copied together with a token would make GitHub/Telegram reject it.
 // Invisible characters (zero-width space, non-breaking space, BOM, line breaks) that come with a copy from a phone or
 // a web page are removed too: in an HTTP header they crash fetch («not a valid ByteString» — that broke the Tavily search).
@@ -2190,7 +2192,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   agent_report: {
-    desc: 'Сколько сделал агент за период: заказы (кол-во, сумма), возвраты, оплаты собранные, сколько клиентов брали (АКБ), план, долг его клиентов, просрочка, главные должники.',
+    desc: 'Сколько сделал ОДИН НАЗВАННЫЙ агент за период: заказы (кол-во, сумма), возвраты, оплаты собранные, сколько клиентов брали (АКБ), план, долг его клиентов, просрочка, главные должники. Только когда агент назван по имени; «отчёт / otchot / savdo bo\'yicha» без имени — это вся команда (agents_overview), не владелец сам.',
     params: { agent: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } },
     run(db, a) {
       const g = resolveAgent(db, a.agent); if (!g.name) return g;
@@ -2214,7 +2216,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   agents_overview: {
-    desc: 'Сравнение всех агентов за период: продажи, возвраты, собранные оплаты, клиенты, долг клиентов. Для вопросов «кто лучше/хуже», «итоги команды».',
+    desc: 'Сравнение всех агентов за период: продажи, возвраты, собранные оплаты, клиенты, долг клиентов. Для вопросов «кто лучше/хуже», «итоги команды». «Отчёт / otchot / hisobot за сегодня», «bugun nima bo\'ldi», «qaysi agent qancha sotdi, qancha yig\'di» без имени агента — СРАЗУ эта функция с from = to = сегодня (не переспрашивай «по какому направлению», не бери весь период и не отчёт владельца самого); «kecha» — вчера; «shu oy / за месяц» — с 1-го числа.',
     params: { from: { type: 'string' }, to: { type: 'string' } },
     run(db, a) {
       const bal = balanceFor(db, a.from, a.to);
@@ -4883,6 +4885,32 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
   reminder_set: r => r.error ? '⚠️ ' + r.error : r.moved_to ? `🔁 #${r.id} eslatmani ${r.moved_to} ga ko'chirdim (${r.was} edi): ${r.text}` : `${r.status === 'done' ? '✅ Bajarildi' : r.status === 'doing' ? '▶️ Jarayonda' : '⬜ Bajarilmagan'}: #${r.id} eslatma — ${r.text}`,
   remember: r => `🧠 Eslab qoldim${r.kind === 'rule' ? ' (qoida)' : ''} #${r.saved}: ${r.text}${r.until ? ` (${dm(r.until)} gacha)` : ''}`,
   send_saved_file: r => `📎 Yubordim: ${r.sent}`,
+  // 03.12: the owner's most frequent reports in Uzbek — the translation request took 1–6.5 s each (logs 02–03.12)
+  orders: r => [`🛒 Zakazlar ${per(r)}${r.client ? ' · ' + r.client : ''}${r.agent ? ' · ' + r.agent : ''}`,
+    `Zakazlar: ${r.orders_count} ta, ${$(r.orders_sum)}${n(r.returns_sum) > 0.5 ? `\nQaytarilgan: ${$(r.returns_sum)} → sof savdo ${$(r.net_sales)}` : ''}${!r.client ? `\nOlgan mijozlar: ${r.clients_count} ta` : ''}`,
+    r.orders?.length ? lines(r.orders, (o: any) => `• ${dm(o.date)} №${o.id}${o.client ? ' ' + o.client : ''} — ${$(o.sum)}${o.products ? '\n   ' + o.products.join('; ') : ''}`) + (r.orders_count > 15 ? `\n…yana ${r.orders_count - 15} ta` : '') : ''].filter(Boolean).join('\n') + warn(r),
+  payments: r => [`💵 To'lovlar ${per(r)}: ${r.count} ta, ${$(r.total)}`,
+    lines(r.payments || [], (p: any) => `• ${dm(p.date)}${p.client ? ' ' + p.client : ''} — ${$(p.amount)}${p.by && p.agent && p.by !== p.agent ? ` (${p.by} qabul qildi)` : ''}`),
+    r.count > 15 ? `…yana ${r.count - 15} ta` : '', "ℹ️ Faqat LINKOdagi naqd pul; kartaga o'tkazmalar — balans faylida."].filter(Boolean).join('\n') + warn(r),
+  agent_report: r => {
+    const out = [`👤 ${r.agent} · ${per(r)}`, `🛒 Savdo: ${$(r.orders_sum)} (${r.orders_count} ta zakaz, ${r.active_clients} ta mijoz)`];
+    if (n(r.returns_sum) > 0.5) out.push(`↩️ Qaytarilgan: ${$(r.returns_sum)} → sof ${$(r.net_sales)}`);
+    if (r.plan?.plan) out.push(`🎯 ${dm(r.plan.period_from)} dan davr rejasi: ${$(r.plan.plan)}`);
+    out.push(`💵 Naqd yig'di: ${$(r.collected_cash)} (${r.payments_count} ta to'lov)`);
+    if (r.balance_file) out.push(`📒 LINKO balansi ${per(r.balance_file)}: sotildi ${$(r.balance_file.sold)}, qaytdi ${$(r.balance_file.returned)}, karta bilan to'landi ${$(r.balance_file.paid_incl_card)}${r.balance_file.debt_at_end !== undefined ? `, oxiriga qarz ${$(r.balance_file.debt_at_end)}` : ''}`);
+    if (r.linko_period_stats) out.push(`📱 LINKO: tashriflar ${r.linko_period_stats.visits}, rad etishlar ${r.linko_period_stats.rejects}, AKB ${r.linko_period_stats.akb}`);
+    out.push(`📋 Mijozlari qarzi: ${$(r.clients_debt_total)} (${r.debtors_count} ta), grafikdan o'tgan ${$(r.overdue_by_schedule)}`);
+    if (r.top_debtors?.length) out.push('Asosiy qarzdorlar:\n' + lines(r.top_debtors, (d: any) => `• ${d.client} — ${$(d.debt)}${d.over_30_days > 0.5 ? ` (30 kundan eski: ${$(d.over_30_days)})` : ''}`, 7));
+    return out.join('\n') + warn(r);
+  },
+  agents_overview: r => [`👥 Agentlar ${per(r)}`, lines(r.agents, (a: any, i: number) => `${i + 1}. ${a.agent}\n   savdo ${$(a.sales)} (${a.orders} ta zakaz) · yig'di ${$(a.collected)} · ${r.debt_as_of} holatiga qarz ${$(a.clients_debt)}`, 20),
+    `Jami: savdo ${$(r.team_sales)}${n(r.team_returns) > 0.5 ? ` (qaytarilgan ${$(r.team_returns)})` : ''} · yig'ildi ${$(r.team_collected)} · ${r.debt_as_of} holatiga qarz ${$(r.team_debt)}`,
+    `ℹ️ Manba: ${r.source}`].filter(Boolean).join('\n') + warn(r),
+  debtors: r => !r.count ? "Bu shart bo'yicha qarzdor yo'q." : [`📋 Qarzdorlar${r.filter.agent !== 'все' ? ' · ' + r.filter.agent : ''}${r.filter.older_than_days ? ` · ${r.filter.older_than_days - 1} kundan eski` : ''}${r.filter.region ? ' · ' + r.filter.region : ''}`,
+    `${r.count} ta mijoz, ${$(r.total)}`, lines(r.rows, (d: any, i: number) => `${i + 1}. ${d.client} — ${$(d.amount)}${d.total_debt ? ` (jami ${$(d.total_debt)})` : ''}${d.agent ? ' · ' + d.agent.split(' ')[0] : ''}${d.phone ? ' · ' + d.phone : ''}`, r.shown),
+    r.count > r.shown ? `…yana ${r.count - r.shown} ta` : '', `LINKO ma'lumoti: ${r.updated}`].filter(Boolean).join('\n'),
+  collect_today: r => !r.count ? "✅ Bugun undiradigan hech kim yo'q: muddat va kechikish yo'q." : [`📞 Kimdan undirish kerak · ${dm(r.date)}`, `Bugun muddati: ${$(r.due_today_total)} · kechikkan: ${$(r.overdue_total)} (${r.count} ta mijoz)`,
+    lines(r.rows, (c: any, i: number) => `${i + 1}. ${c.client}${c.agent ? ' · ' + c.agent.split(' ')[0] : ''} — ${c.due_today > 0.5 ? 'bugun ' + $(c.due_today) + (c.overdue > 0.5 ? ', ' : '') : ''}${c.overdue > 0.5 ? 'kechikish ' + $(c.overdue) : ''}${c.promise ? `\n   🤝 va'da: ${c.promise}` : ''}${c.phone ? `\n   ${c.phone}` : ''}`)].join('\n'),
 };
 const TPL: Record<string, (r: any) => string> = {
   price_list: r => {
@@ -5891,6 +5919,8 @@ export function selfCheck(text: string, used: string[], qText: string, results?:
     return 'Ты пишешь, что сохранил / запомнил, но функция сохранения не вызывалась — это неправда. Вызови remember (или save_photo для фото), либо честно скажи, что не сохранил: файл сохраняется в блокнот, если прислать его без подписи или с подписью «сохрани».';
   // «⏰ Eslatib qo'yaman … (#25)» with no reminder made, «ko'chirdim» with nothing moved (real chats 28–30.11)
   const act = actionClaim(text, used, WRITES); if (act) return act;
+  // «напомни» / «каждый день в 13:00 …» asked, nothing scheduled — whatever the answer says (02.12)
+  const req = requestClaim(qText, text, used); if (req) return req;
   // «PDF yubora olmayman», «ovozli javob imkoniyatim yo'q» — both the bot can do
   const cant = cantClaim(text, used); if (cant) return cant;
   // a total the AI counted by itself (4 × $117,28 = «$470,04»)
@@ -6941,6 +6971,8 @@ export const TRANSCRIBE_PROMPT = `Запиши ДОСЛОВНО, что сказ
 Слова, которые часто звучат: Jumavoy (имя бота), MITAL, Golden Booster (GB), Liman (Leman), Mitanol, Delpin, ECO FILTER, Captiva, Spark, Matiz, Nexia, Cobalt, Damas;
 5W-30, 10W-40, 5W-40, 0W-20, ATF, SQ, SN, SP, qizil (red), binafsha (purple), karobka (коробка), dona (штука), litr;
 aksiya, prays-list, narx / narxi (цена), chegirma (скидка), bonus, qarz (долг), to'lov (оплата), qoldiq (остаток), ombor / sklad (склад), zakaz, mijoz (клиент), agent, reja (план), oylik, hisobla (посчитай), yubor (отправь), ayt (скажи).
+${BRAND_HINTS}
+Незнакомое похожее слово — пиши ближайшую марку из списков выше, а не чужую (не «Kumho», если звучит как наша марка или конкурент из списка).
 Если речи нет или ничего не разобрать — ответь одним словом: ПУСТО`;
 // Speech → text, best first (23.11: Uzbek speech came out half wrong on Flash-Lite):
 // 1) GEMINI_STT_MODEL (gemini-3.5-transcribe): Google's own speech-to-text model — Uzbek (uz-UZ) and Russian, switching
@@ -6954,14 +6986,15 @@ const STT_WORDS = ['Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'De
   'ombor', 'sklad', 'zakaz', 'mijoz', 'agent', 'reja', 'oylik', 'hisobla', 'yubor', 'ayt', "ko'rsat", 'eslat', 'Valvoline', 'Lukoil', 'LINKO', 'MitalCRM', 'Fargona', 'Namangan', 'Andijon', 'Qo\'qon', 'Marg\'ilon'];
 // the vocabulary: the fixed words + agents + clients with the most orders in the last 60 days (≈100 terms work best)
 export function sttVocabulary(db: any) {
-  const out = new Set<string>(STT_WORDS);
+  // brands first (own lines + the main Fergana competitors, 03.12), then the fixed words, agents, active clients
+  const out = new Set<string>([...STT_TERMS.slice(0, 55), ...STT_WORDS]);
   for (const a of (db?.agents || []) as string[]) if (a) out.add(String(a));
   if (db?.orders?.values) {
     const since = addDays(todayStr(), -60), cnt = new Map<string, number>();
     for (const o of db.orders.values()) if (o.client && String(o.date || '') >= since) cnt.set(o.client, (cnt.get(o.client) || 0) + 1);
-    for (const [c] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 110 - out.size)) out.add(c);
+    for (const [c] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, Math.max(30, 150 - out.size))) out.add(c);
   }
-  return [...out].slice(0, 120);
+  return [...out].slice(0, 150); // the agents' bot sends 150 too
 }
 // the transcript is in parts[].text or (word timestamps) in parts[].audioTranscription.words[]
 function sttText(d: any) {
@@ -6970,14 +7003,16 @@ function sttText(d: any) {
   return cleanHeard(t);
 }
 // «Tashkent ʻ ’ ` → '», spaces, quotes; «Jumavoy, …» at the start is the wake word, not the question
-export const cleanHeard = (t: string) => String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '').slice(0, 2000);
+// + the sure sound-alike fixes of the agents' bot («метанол» → Mitanol, «дельфин» → DELPIN, «5 в 30» → 5W-30)
+export const cleanHeard = (t: string) => fixTerms(String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '')).slice(0, 2000);
 export const LAST_STT = { model: '', ms: 0, at: 0, text: '' }; // for /stt — which ears heard the last voice message
-async function transcribe(media: any, db?: any): Promise<string | null> {
+// deep: «hear it again» — the speech model already got it wrong once, so the careful LLM listens (with the brand hints)
+async function transcribe(media: any, db?: any, deep = false): Promise<string | null> {
   const t0 = Date.now();
   const done = (model: string, t: string) => { Object.assign(LAST_STT, { model, ms: Date.now() - t0, at: Date.now(), text: t }); console.log('stt', model, Date.now() - t0, 'ms'); return t; };
   let limitErr: Error | null = null;
   const stt = sttModel();
-  if (stt && stt !== 'off' && !isDead(stt)) {
+  if (!deep && stt && stt !== 'off' && !isDead(stt)) {
     const cfg: any = { languageCodes: ['uz-UZ', 'ru-RU'], customVocabulary: sttVocabulary(db) };
     for (const c of [cfg, { customVocabulary: cfg.customVocabulary }]) { // a refused language list → automatic language detection
       try {
@@ -7243,6 +7278,19 @@ async function lastFileLoad(chatId: number) {
   if (!v && sbOn()) v = (await kvGet(`lastfile:${chatId}`).catch(() => null))?.v;
   return v && Date.now() - n(v.at) < 30 * 60e3 && (v.doc || v.photo) ? v : null;
 }
+// the last voice of a chat, for «qaytadan eshit / переслушай» (kept 3 hours; kv for a cold start)
+export const RELISTEN = /(qayta|qaytadan|boshqatdan|boshqadan|yana bir (bor|marta))\s+(\S+\s+){0,2}(eshit|tingla|rasshifrovka|arshifrovka|rashifrovka|rasshifrovka|расшифр)|noto'?g'?ri eshit|yaxshilab eshit|переслушай|заново (расшифр|послушай)|неправильно (расслышал|услышал|расшифровал)/i;
+const LAST_VOICE = new Map<number, any>();
+function lastVoiceSave(chatId: number, v: any) {
+  const o = { file_id: v.file_id, mime_type: v.mime_type, duration: v.duration, at: Date.now() };
+  LAST_VOICE.set(chatId, o);
+  if (sbOn()) { const k = `lastvoice:${chatId}`; kvGet(k).then(x => kvPut(k, o, x?.id || 0)).catch(e => console.warn('lastvoice', (e as Error).message)); }
+}
+async function lastVoiceLoad(chatId: number) {
+  let v: any = LAST_VOICE.get(chatId);
+  if (!v && sbOn()) v = (await kvGet(`lastvoice:${chatId}`).catch(() => null))?.v;
+  return v?.file_id && Date.now() - n(v.at) < 3 * 3600e3 ? v : null;
+}
 const seen = new Map<number, number>();
 async function handle(u: any) {
   if (u.callback_query) { if (seen.has(u.update_id)) return; seen.set(u.update_id, Date.now()); return void await onButton(u.callback_query).catch(e => console.error('button', e)); }
@@ -7268,7 +7316,11 @@ async function handle(u: any) {
   if (/^\/new\b/.test(text)) { await resetHistory(chatId); return say(chatId, 'Начали заново. Спрашивайте 🙂'); }
   const vc = text.match(/^\/voice(?:@\w+)?\s*(\S*)/i);
   if (vc) return say(chatId, await voiceCommand(chatId, vc[1]));
-  const voice = m.voice || m.audio;
+  let voice = m.voice || m.audio, deepStt = false;
+  // 03.12: «noto'g'ri eshitding, qaytadan eshitib chiq» — the bot used to answer «boshqatdan eshitdim» without hearing anything
+  // (01.12). Now the last voice (3 h) is written down again by the careful model, and THAT is answered
+  if (voice) lastVoiceSave(chatId, voice);
+  else if (text && RELISTEN.test(text)) { const lv = await lastVoiceLoad(chatId); if (lv) { voice = lv; deepStt = true; } }
   let doc = m.document, photo = m.photo?.at(-1), reused = false;
   // a photo / file first, the question in the next message («ushbu rasmdagi moylarni yozib ber») — the bot used to answer
   // «rasm ochilmadi» or send some PDF: the question had no picture. Now the last file of the chat (30 min) goes with it
@@ -7326,7 +7378,7 @@ async function handle(u: any) {
     const placed = tg('sendMessage', { chat_id: chatId, text: voice ? '🎧 Распознаю…' : stageText('', 'Думаю'), disable_web_page_preview: true })
       .then(r => { echo.id = n(r?.result?.message_id); live.stage = voice ? '' : 'Думаю'; }).catch(() => {});
     const mediaP = voice ? voicePart(voice) : doc || photo ? filePart(doc, photo) : Promise.resolve(null);
-    const heardP = voice ? mediaP.then(md => transcribe(md, DBC?.db)).then(async h => {
+    const heardP = voice ? mediaP.then(md => transcribe(md, DBC?.db, deepStt)).then(async h => {
       await placed;
       if (h) {
         echo.text = `🎤 «${h}»`; live.stage = 'Думаю'; live.at = Date.now();

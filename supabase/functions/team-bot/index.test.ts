@@ -483,7 +483,8 @@ Deno.test("report flow: asked once a morning, the answer is read, the card goes 
 Deno.test('report flow: an ordinary question in the morning is answered as usual; missing answers get one round of follow-ups', async () => {
   reset(); withOwner(); M._resetSpent(); M._resetDead();
   await M.askReport(100);
-  state.gemini.push(gem(JSON.stringify({ is_report: false })), gem('Qarzingiz: ...'));
+  // 03.12: a question to the bot is told by code — no extraction request at all, the assistant answers
+  state.gemini.push(gem('Qarzingiz: ...'));
   await M.handle({ update_id: 9002, message: { chat: { id: 100, type: 'private' }, from: { id: 100 }, text: 'Fozilxonning qarzi qancha?' } });
   eq(state.team_reports[0].transcript, '', 'the question left the report'); eq(state.team_reports[0].status, 'asked');
   ok(!calls.some(c => c.url.includes('bot999')), 'nothing to the supervisor yet');
@@ -900,4 +901,42 @@ Deno.test('dossier: one client under two names (visit name ≠ CRM name) — fou
   await M.updateDossier({ crm_client: 'Chortoq Umidjon', client: 'Umitjon chortoq', day: today, agent: 'A', user_id: A, chat_id: 100 }, PAST().data);
   eq(state.team_client_notes.map((r: any) => r.client), ['Chortoq Umidjon']);
   ok(state.team_client_notes[0].notes.includes('20 ta Liman') && state.team_client_notes[0].notes.includes('• eski'), state.team_client_notes[0].notes);
+});
+
+// ───────────── 03.12: what is NOT a report answer, from real chats 02–03.12 ─────────────
+Deno.test('03.12 off-report messages, other client, voice mode, a reminder asked but not made', async () => {
+  const H = await import('../_shared/human.ts');
+  // fuel / lunch, greetings, questions to the bot → never into a report
+  eq(VV.offVisit("bugun 200 000 ga benzin kuydim, yozib qo'y kassaga."), 'expense');
+  eq(VV.offVisit("Avtomobilga 200 ml seshanba kuni yoqilg'i quyildi."), 'expense');
+  eq(VV.offVisit("Seshanba, chorshanba kunga obedga, o'zimga 200 000 so'm pul rasxod qildim."), 'expense');
+  eq(VV.offVisit('Yaxshimisiz, Jumavoy?'), 'greet');
+  eq(VV.offVisit("X o'p, qaysi klientga borganim yaxshi endi?"), 'ask');
+  eq(VV.offVisit('endi men qaysi klientga kirishim mumkin, taklif ber?'), 'ask');
+  eq(VV.offVisit("Menga Bahodirjon Qush tepani lokatsiyasini ko'rsatib berolasanmi?"), 'ask');
+  // real report answers stay reports
+  eq(VV.offVisit('1 bochka'), '');
+  eq(VV.offVisit('PUSTO'), '');
+  eq(VV.offVisit("Ukasi bilan maslahat qilmoqchi, ertaga javobini aytadi."), '');
+  eq(VV.offVisit("Mijoz 200 dollar qarzini juma kuni to'laydi, benzin kolonkasi yonida."), '', 'a debt talk with a number is a report');
+  eq(VV.offVisit("Chortoq Rustam Moychi klientimizning oldiga kirdim, ula bilan pul haqida gaplashdim. Bugun savdo vobshe nol bo'lgani hisobiga bugun pul beromadilar, ertadan pulli berishni boshlashadi."), '');
+  // the client a message names (district + name, suffixes allowed)
+  const names = ['Chortoq Shokirjon Sentr', 'Muxammad Koroskon', 'Rishton Sanjarbek'];
+  eq(M.namedClients("Chortoq Shokirjon sentr to'rt klientimizga kirdik.", names), ['Chortoq Shokirjon Sentr']);
+  eq(M.namedClients('Rishton Sanjarbekga kirib chiqdim', names), ['Rishton Sanjarbek']);
+  eq(M.namedClients('Yangi yildan ishlaydigan bo\'ldik', names), []);
+  // «only by voice, I am driving» switches the setting; «write it» switches it back
+  eq(M.voiceModeAsk("menga yozma ravishda emas shu ovozli xabar holatida yuboraversang bo'ladimi"), 'on');
+  eq(M.voiceModeAsk("Faqat ovozli xabarda, yozma ravishda o'qolmayman."), 'on');
+  eq(M.voiceModeAsk('Lekin galasovoy bo\'lsa, menga ancha qulay bo\'ladi.'), 'on');
+  eq(M.voiceModeAsk('yozma javob ber'), 'auto');
+  eq(M.voiceModeAsk('Fozilxonning qarzi qancha?'), '');
+  // a reminder / a daily job asked, nothing scheduled → the AI is sent back; a question back is fine
+  ok(H.requestClaim('Эртага эслатвор linko ва gps да клиентлар исмини тогирлаб чикшим кере', "Xo'p, aka, hammasini o'z vaqtida bajaraman.", []), 'reminder asked, none made');
+  eq(H.requestClaim('ertaga 9 da eslat', '⏰ ...', ['reminder_add']), '');
+  eq(H.requestClaim('ertaga eslat', 'Soat nechada eslatay?', []), '');
+  ok(H.requestClaim('Хар куни соат 13:00 да манга хотиним учун тайёр текст берасан', 'Kelishdik, aka!', []).includes('routine_add'), 'a daily job asked, none scheduled');
+  eq(H.requestClaim('har kuni qancha sotyapmiz', 'Kuniga $2 000', ['agents_overview']), '', 'a question about daily numbers is no schedule');
+  ok(H.actionClaim("⏰ Esalatib qo'yaman 30.11, 15:28: aksiya (#25)", [], new Set(['reminder_add'])), 'the copied typo is a claim too');
+  ok(H.actionClaim('Har kuni 13:00 da yangi matn tayyorlab tashlab turaman.', [], new Set(['routine_add'])), 'a promise of a daily job');
 });

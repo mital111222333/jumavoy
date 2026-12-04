@@ -23,7 +23,7 @@ import * as V from './visit.ts';
 import * as VOC from './vocab.ts';
 import * as P from './price.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, cantClaim, mathClaim } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -670,7 +670,7 @@ export function cleanAnswer(t: string) { return t.replace(/\*\*|__|^#+\s*/gm, ''
 // functions that DO something: an answer that says «done» needs one of them in this answer
 const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'morning_plan']);
 export function teamCheck(text: string, used: string[], qText: string, results = '') {
-  return actionClaim(text, used, TEAM_WRITES) || cantClaim(text, used, false) || mathClaim(text, qText, results, used);
+  return actionClaim(text, used, TEAM_WRITES) || requestClaim(qText, text, used) || cantClaim(text, used, false) || mathClaim(text, qText, results, used);
 }
 export async function ask(chatId: number, cab: any, userParts: any[], qText: string) {
   const [hist, mem] = await Promise.all([history(chatId), memoryOf(chatId)]);
@@ -1061,17 +1061,26 @@ export async function handle(u: any): Promise<unknown> {
   let r: any;
   const shown = cut(heard, 1500);
   const gone = () => echo ? (v ? tg('editMessageText', { chat_id: chatId, message_id: echo, text: `🎤 «${shown}»` }) : tg('deleteMessage', { chat_id: chatId, message_id: echo })) : null;
-  if (tgt) {
+  // 03.12: fuel / lunch, a greeting, a question to the bot never go into a report (code, no AI request); a visit answer about
+  // another client goes to HIS open visit, or to no report at all
+  let tg2 = tgt;
+  if (tg2) {
+    const said0 = v ? heard : text;
+    if (V.offVisit(said0)) tg2 = null;
+    else if (tg2.kind === 'vr') { const o = await otherClientVisit(who.user_id, tg2.row, said0, cab); if (o !== undefined) tg2 = o; }
+  }
+  if (tg2) {
+    const rep2 = tg2.kind === 'rep' ? tg2.row : null, vis2 = tg2.kind === 'vr' ? tg2.row : null;
     let rr: { text: string; kb?: any } | null;
     // every piece is kept with its time and kind: «[08:41 🎤] …» / «[08:43 ✍️] …»
     const said = `[${localParts().time} ${v ? '🎤' : '✍️'}] ${v ? heard : text}`;
-    try { rr = rep ? await reportStep(chatId, cab, rep, said) : await visitStep(chatId, cab, vis, said); }
-    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis ? V.visitFollowKb(vis.id) : R.followKb() }; }
+    try { rr = rep2 ? await reportStep(chatId, cab, rep2, said) : await visitStep(chatId, cab, vis2, said); }
+    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis2 ? V.visitFollowKb(vis2.id) : R.followKb() }; }
     if (rr) {
       // 03.12: a written answer (often Telegram's own speech-to-text) loses the audio the brand check listens to —
       // ask for a voice once per report, only for a real answer, not «ha» / a number
       if (!v && text.trim().length >= 25) {
-        const hk = `${tgt.kind}:${(tgt.row as any)?.id}`;
+        const hk = `${tg2.kind}:${(tg2.row as any)?.id}`;
         if (await setting(chatId, 'vhint') !== hk) {
           await setSetting(chatId, 'vhint', hk);
           rr = { ...rr, text: `${rr.text}\n\n${VOICE_HINT}` };
@@ -1090,11 +1099,21 @@ export async function handle(u: any): Promise<unknown> {
   const out = v ? `🎤 «${heard}»\n\n${body}` : body, kb = followKeyboard(r.used, body);
   const edited = echo && out.length <= 4000 && (await tg('editMessageText', { chat_id: chatId, message_id: echo, text: out, disable_web_page_preview: true, ...(kb ? { reply_markup: kb } : {}) }))?.ok;
   if (!edited) { await gone(); await say(chatId, out, kb); }
-  const vm = await setting(chatId, 'voice') || 'auto';
+  // 03.12: «faqat ovozli xabarda javob ber, ruldaman» — the AI said «bundan buyon faqat ovoz bilan» and nothing changed;
+  // now the words switch the setting itself (= /voice on), «yozma javob ber» switches it back
+  let vm = await setting(chatId, 'voice') || 'auto';
+  const vmode = voiceModeAsk(qText);
+  if (vmode && vmode !== vm) { await setSetting(chatId, 'voice', vmode === 'auto' ? '' : vmode); vm = vmode; }
   if (vm === 'on' || (vm !== 'off' && v) || VOICE_ASK.test(text)) await sayVoice(chatId, body);
 }
 
-export const VOICE_HINT = "💡 Hisobotni ovozli xabar bilan yuboring — bot ovozni eshitib, brendlar va mijoz nomlarini aniqroq yozadi. Matn ham qabul qilindi ✅\n💡 Отчёт лучше голосовым — бот слушает запись и точнее пишет бренды и имена клиентов. Текст тоже принят ✅";
+const VOICE_ON = /(faqat|doim|har doim|hamma vaqt|bundan buyon|bundan keyin)\s+(\S+\s+){0,2}(ovoz|овоз|golos|galos|голос)|(ovozli|овозли)\s+(xabar|хабар)\S*\s+(holatida|holda|bilan|blan|orqali|ҳолатида|холатида|билан|орқали)|yozma\S*\s+(\S+\s+){0,3}(o'?qiy olmayman|o'?qolmayman|o'?qiyolmayman|o'?qishga vaqtim)|(golosovoy|galasovoy|golosavoy|голосовой)\s+(bo'lsa|bilan|javob)|только голосом|всегда голосом|голосом отвечай|отвечай голосом/i;
+const VOICE_OFF = /(yozma|matn|tekst)\S*\s+(\S+\s+){0,2}(javob ber|yoz|qaytar)|ovozli (javob|xabar)\S* (kerak emas|shart emas|o'chir)|только текстом|текстом отвечай|без голос/i;
+export function voiceModeAsk(text: string): '' | 'on' | 'auto' {
+  const t = String(text || '').replace(/[ʻʼ‘’`]/g, "'");
+  return VOICE_OFF.test(t) ? 'auto' : VOICE_ON.test(t) ? 'on' : '';
+}
+export const VOICE_HINT ="💡 Hisobotni ovozli xabar bilan yuboring — bot ovozni eshitib, brendlar va mijoz nomlarini aniqroq yozadi. Matn ham qabul qilindi ✅\n💡 Отчёт лучше голосовым — бот слушает запись и точнее пишет бренды и имена клиентов. Текст тоже принят ✅";
 
 // ───────────────────────────── the cabinet asks for a link code (agent signed in with his login) ─────────────────────────────
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, x-tg-init', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
@@ -1207,8 +1226,8 @@ async function polishReport(chatId: number, raw: string, names: string[], media:
   finally { await usage(chatId, 1); }
 }
 const clientMatcher = (cab: any) => (name: string) => { const h = findClient(cab, name); return h[0] && h[0].s >= 0.6 ? h[0].x : null; };
-async function extractReport(chatId: number, cab: any, rep: any, transcript: string) {
-  const prompt = R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups) });
+async function extractReport(chatId: number, cab: any, rep: any, transcript: string, latest?: string) {
+  const prompt = R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups), latest });
   try {
     const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
     return R.parseExtract(partsText(d), clientMatcher(cab));
@@ -1235,13 +1254,12 @@ export async function askReport(chatId: number) {
 // one answer of the agent (text, or voice already written down). null → it is not a report: the normal assistant answers it.
 export async function reportStep(chatId: number, cab: any, rep: any, said: string): Promise<{ text: string; kb?: any } | null> {
   const before = String(rep.transcript || '');
-  const full = String((await sb('rpc/team_report_append', { method: 'POST', body: { p_id: rep.id, p_text: said.slice(0, 6000) } })) || said);
-  const d = await extractReport(chatId, cab, rep, full);
-  if (d && !d.is_report) {
-    // «qarzim qancha?» in the middle of the morning: the words leave the report, the assistant answers as usual
-    if (!before) await sb(`team_reports?id=eq.${rep.id}&data_len=eq.0`, { method: 'PATCH', body: { transcript: '', status: rep.status } }).catch(() => {});
-    return null;
-  }
+  // 03.12: read first, written only if it IS the report — «qarzim qancha?» in the middle of the morning never enters the transcript
+  // (before, it was appended and then judged with the whole report around it, so it always «was» the report)
+  const draft = before ? `${before}\n${said}` : said;
+  const d = await extractReport(chatId, cab, rep, draft, before ? said : undefined);
+  if (d && !d.is_report) return null; // the assistant answers it as usual
+  const full = String((await sb('rpc/team_report_append', { method: 'POST', body: { p_id: rep.id, p_text: said.slice(0, 6000) } })) || draft);
   if (!d) return { text: "Qabul qildim ✅ Davom eting yoki «✅ Yuborish» ni bosing.", kb: R.followKb() };
   // several voices in a row: only the reading of the longest transcript is kept
   const saved = await sb(`team_reports?id=eq.${rep.id}&data_len=lt.${full.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data: d, data_len: full.length } }).catch(() => []);
@@ -1309,6 +1327,23 @@ const VSEL = 'id,visit_id,user_id,chat_id,supervisor_id,agent,day,client,crm_cli
 const visitOpenSince = () => new Date(Date.now() - V.VISIT.OPEN_HOURS * 3600e3).toISOString();
 // which open report the agent's next message is for: the visit message he replied to, the one he pressed «🎤» for (or the newest
 // question he got — a visit or the morning report), else the newest open visit, else the morning report; null — none open
+// 03.12: the CRM clients a message names («Chortoq Shokirjon sentr to'rt klientimizga kirdik» — a district word and the name,
+// suffixes allowed: «Shokirjonga»). The «Район Имя Ориентир» standard makes the first two words of a name enough.
+export function namedClients(text: string, names: string[]): string[] {
+  const words = norm(text).split(' ').filter(Boolean);
+  const has = (tok: string) => tok.length >= 4 && words.some(w => w.startsWith(tok));
+  return names.filter(nm => { const t = norm(nm).split(' ').filter(Boolean); return t.length >= 2 && has(t[0]) && has(t[1]); });
+}
+// a visit answer that is about ANOTHER client: his own open visit takes it, else no report does (it went to the newest open
+// visit: «Chortoq Shokirjon …» and «Kosonsoy Abdulahad …» were written under «Muxammad koroskon», 02–03.12)
+export async function otherClientVisit(uid: string, row: any, text: string, cab: any): Promise<{ kind: 'vr'; row: any } | null | undefined> {
+  const mine = [row.crm_client, row.client].filter(Boolean).map(String);
+  const named = namedClients(text, [...new Set([...clientsOf(cab).map(c => c.name), ...mine])]);
+  if (!named.length || named.some(nm => mine.includes(nm))) return undefined; // his own client, or nobody named — keep the target
+  const open = (await sb(`team_visit_reports?user_id=eq.${uid}&status=in.(asked,open)&asked_at=gte.${q(visitOpenSince())}&select=${VSEL}&order=asked_at.desc&limit=20`).catch(() => [])) || [];
+  const r = open.find((o: any) => named.includes(o.crm_client) || named.includes(o.client));
+  return r ? { kind: 'vr', row: r } : null;
+}
 export async function reportTarget(chatId: number, uid: string, m: any): Promise<{ kind: 'rep' | 'vr'; row: any } | null> {
   const vrow = async (filter: string) => ((await sb(`team_visit_reports?user_id=eq.${uid}&status=in.(asked,open)&asked_at=gte.${q(visitOpenSince())}&${filter}&select=${VSEL}&order=asked_at.desc&limit=1`).catch(() => [])) || [])[0] || null;
   const reply = n(m?.reply_to_message?.message_id);
@@ -1320,21 +1355,20 @@ export async function reportTarget(chatId: number, uid: string, m: any): Promise
   const r = await vrow('id=gt.0'); if (r) return { kind: 'vr', row: r };
   return rep ? { kind: 'rep', row: rep } : null;
 }
-async function extractVisit(chatId: number, row: any, transcript: string) {
+async function extractVisit(chatId: number, row: any, transcript: string, latest?: string) {
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups) }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
     return V.parseVisit(partsText(d));
   } finally { await usage(chatId, 1); }
 }
 // one answer about a visit; null → not about the visit, the usual assistant answers it
 export async function visitStep(chatId: number, cab: any, row: any, said: string): Promise<{ text: string; kb?: any } | null> {
   const before = String(row.transcript || '');
-  const full = String((await sb('rpc/team_visit_append', { method: 'POST', body: { p_id: row.id, p_text: said.slice(0, 6000) } })) || said);
-  const d = await extractVisit(chatId, row, full);
-  if (d && !d.is_report) {
-    if (!before) await sb(`team_visit_reports?id=eq.${row.id}&data_len=eq.0`, { method: 'PATCH', body: { transcript: '', status: row.status } }).catch(() => {});
-    return null;
-  }
+  // 03.12: judged on the newest message before it is written (see reportStep)
+  const draft = before ? `${before}\n${said}` : said;
+  const d = await extractVisit(chatId, row, draft, before ? said : undefined);
+  if (d && !d.is_report) return null;
+  const full = String((await sb('rpc/team_visit_append', { method: 'POST', body: { p_id: row.id, p_text: said.slice(0, 6000) } })) || draft);
   if (!d) return { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: V.visitFollowKb(row.id) };
   return visitNext(row, cab, V.mergeVisit(hasVisitData(row) ? row.data : null, d), full);
 }

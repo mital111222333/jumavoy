@@ -103,13 +103,31 @@ export const CALC_TOOL = {
 
 // ── checks of a ready answer ──
 // «done» in words while no function did it: the AI copies the look of earlier answers («⏰ Eslatib qo'yaman … (#25)»)
-const ACTION_RE = /^\s*⏰|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
+// 03.12 (real chats 30.11–03.12): «Esalatib qo'yaman» (a typo the AI copied), «har kuni … tayyorlab tashlab turaman», «o'zim eslatma
+// qo'yib qo'yaman», «ovozli xabarni boshqatdan eshitdim» (it cannot)
+const ACTION_RE = /^\s*⏰|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
 const normQ = (s: string) => String(s || '').replace(/[ʻ’‘`]/g, "'");
 /** an action is claimed («eslatib qo'yaman», «ko'chirdim», «⏰ … (#25)») but no function that does it was called */
 export function actionClaim(text: string, used: string[], writes: Set<string>) {
   if (used.some(u => writes.has(u))) return '';
   if (!ACTION_RE.test(normQ(text))) return '';
   return 'Ты пишешь, что СДЕЛАЛ действие (напоминание, перенос, задачу, отправку, удаление, запись), но в этом ответе ни одна функция его не выполнила — значит, ничего не сделано, и он будет ждать впустую. Сделай это СЕЙЧАС нужной функцией (reminder_add — каждое напоминание отдельным вызовом, «и ещё через 5 минут» — ещё один вызов; перенос дел → reminder_set / task_set; файл → send_saved_file; задача → task_add) и ответь по её результату. Номер (#…) и время бери только из ответа функции. Если ты лишь перечисляешь то, что уже стоит, — вызови reminder_list / task_list и ответь по ним. Если такой функции нет — честно скажи, что этого сделать не можешь.';
+}
+// 03.12: the REQUEST asked for a reminder / a regular job and the answer made none, whatever its words (02.12: «Эртага эслатвор
+// … тогирлаб чикшим кере» → «Xo'p, hammasini o'z vaqtida bajaraman»; «Хар куни соат 13:00 да … текст берасан» → «Kelishdik»
+// with nothing scheduled). A question back («Soat nechada?») is fine.
+const ASK_REMIND = /(eslat|эслат|напомн|напомина)/i;
+const ASK_EVERY = /(har kuni|хар куни|ҳар куни|har hafta|хар хафта|har oy|хар ой|каждый день|каждую|каждое|каждый вечер|каждое утро|ежедневно|har (dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba))/i;
+const DO_VERB = /(yubor|tashla|ber(a|i)s|berib tur|eslat|yoz|tayyorla|юбор|ташла|берас|бериб тур|эслат|ёз|тайёрла|присыл|отправля|напомина|пиши|скидыва|давай)/i;
+export function requestClaim(qText: string, text: string, used: string[]) {
+  const q = normQ(qText);
+  if (/\?\s*$/.test(String(text || '').trim())) return '';
+  const sched = used.some(u => /^(reminder_|routine_)/.test(u));
+  if (ASK_EVERY.test(q) && DO_VERB.test(q) && !sched)
+    return 'Он просит делать это РЕГУЛЯРНО (каждый день / неделю), а в этом ответе ничего не запланировано — обещание без расписания не исполнится. Создай расписание СЕЙЧАС: routine_add (what: "do" — если каждый раз нужен новый текст или свежие данные, например новый тёплый текст или отчёт; what: "say" — просто напомнить; type daily/weekly, time HH:MM), а если routine_add нет — reminder_add с repeat. Ответь по результату функции.';
+  if (ASK_REMIND.test(q) && !sched)
+    return 'Он просит НАПОМНИТЬ (или спрашивает про напоминания), а ни одна функция напоминаний не вызвана — ничего не создано. Вызови reminder_add (каждое напоминание отдельным вызовом; «завтра» без времени — 09:00) или reminder_list, если он спрашивает, что стоит, и ответь по результату. Не хватает даты — коротко спроси.';
+  return '';
 }
 // «I can't» about what the bot CAN do: files from the notebook, voice answers
 const CANT_FILE = /(fayl|pdf|hujjat|prays\S*|файл|пдф|документ|прайс\S*)[^.\n]{0,60}(yubora olmayman|jo'?nata olmayman|tashlay olmayman|yuborolmayman|imkoni(yatim)? yo'?q|не могу (отправ|присл|скин)|не умею (отправ|присл))|(yubora olmayman|jo'?nata olmayman|не могу (отправить|прислать)|не умею (отправлять|присылать))[^.\n]{0,60}(fayl|pdf|hujjat|prays|файл|пдф|документ|прайс)/i;

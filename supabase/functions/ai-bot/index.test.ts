@@ -2704,3 +2704,47 @@ D.test('field day: GPS visits + LINKO route + voice reports counted by code, car
   for (const q of ['разбор визитов за вчера', 'кто не прошёл маршрут', 'kecha agentlar qayerda tashrif qildi']) assert(names(q).includes('field_day'), 'routing: ' + q);
   assert((await M.TOOLS.skill_list.run(null, {}, { chatId: 111 })).rows.some((s: any) => s.name === 'day_review'), 'built-in skill day_review');
 });
+
+D.test('04.12 several Gemini keys: round robin, a spent or bad key hands the request to the next one', async () => {
+  const g = (globalThis as any).fetch, keys0 = D.env.get('GEMINI_KEY');
+  const seen: string[] = []; let answer: (k: string) => Response;
+  (globalThis as any).fetch = (input: any, init: any = {}) => {
+    const u = String(typeof input === 'string' ? input : input.url);
+    if (!u.includes('generativelanguage')) return g(input, init);
+    const k = init.headers?.['x-goog-api-key'] || ''; seen.push(k); return Promise.resolve(answer(k));
+  };
+  const daily = () => new Response(JSON.stringify({ error: { code: 429, message: 'quota', details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } }), { status: 429 });
+  const ok = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }));
+  try {
+    M._resetKeys();
+    // one per line, with spaces and a stray comma: still three keys
+    D.env.set('GEMINI_KEY', 'keyAAAAAAAA1,\n keyBBBBBBBB2 ,keyCCCCCCCC3,');
+    answer = () => ok();
+    for (let i = 0; i < 3; i++) eq((await M.geminiFetch('m1', 'generateContent', '{}', 5000)).status, 200, 'ok');
+    eq(seen, ['keyAAAAAAAA1', 'keyBBBBBBBB2', 'keyCCCCCCCC3'], 'every request starts on the next key');
+    // key A's daily limit is spent → the same request goes on to B at once; then A rests for this model
+    seen.length = 0; M._resetKeys();
+    answer = k => k === 'keyAAAAAAAA1' ? daily() : ok();
+    eq((await M.geminiFetch('m1', 'generateContent', '{}', 5000)).status, 200, 'the next key answered');
+    eq(seen, ['keyAAAAAAAA1', 'keyBBBBBBBB2'], 'A then B');
+    seen.length = 0;
+    for (let i = 0; i < 3; i++) await M.geminiFetch('m1', 'generateContent', '{}', 5000);
+    assert(!seen.includes('keyAAAAAAAA1'), 'the spent key is not asked again for this model: ' + seen);
+    seen.length = 0; await M.geminiFetch('m2', 'generateContent', '{}', 5000); await M.geminiFetch('m2', 'generateContent', '{}', 5000); await M.geminiFetch('m2', 'generateContent', '{}', 5000);
+    assert(seen.includes('keyAAAAAAAA1'), 'another model still uses it (own quota)');
+    // a bad key (typo) is skipped
+    seen.length = 0; M._resetKeys();
+    answer = k => k === 'keyAAAAAAAA1' ? new Response(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }), { status: 400 }) : ok();
+    eq((await M.geminiFetch('m1', 'generateContent', '{}', 5000)).status, 200, 'bad key → next key');
+    // a refusal about the request itself is not retried on other keys
+    seen.length = 0; M._resetKeys();
+    answer = () => new Response(JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload' } }), { status: 400 });
+    eq((await M.geminiFetch('m1', 'generateContent', '{}', 5000)).status, 400, 'the 400 is shown');
+    eq(seen.length, 1, 'asked once');
+    // all keys spent → the 429 reaches the caller (its ladder: fallback model, «daily limit» message)
+    seen.length = 0; M._resetKeys(); answer = () => daily();
+    const r = await M.geminiFetch('m1', 'generateContent', '{}', 5000);
+    eq([r.status, seen.length], [429, 3], 'every key tried once, then 429');
+    eq((await r.json()).error.code, 429, 'the body is still readable');
+  } finally { (globalThis as any).fetch = g; D.env.set('GEMINI_KEY', keys0); M._resetKeys(); }
+});

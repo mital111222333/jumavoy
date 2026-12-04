@@ -16,7 +16,8 @@
 //   TG_TOKEN       токен НОВОГО бота от @BotFather (не того, что для агентов — у одного бота может быть только один webhook)
 //   TG_SECRET      любая длинная строка — пароль между Telegram и функцией (и для вызова по расписанию)
 //   ALLOWED_USERS  ваш Telegram ID (несколько — через запятую). Пусто → бот только сообщает ID тому, кто ему пишет
-//   GEMINI_KEY     ключ Gemini (тот же, что в CRM → ИИ-ассистент, или новый на aistudio.google.com)
+//   GEMINI_KEY     ключ Gemini (aistudio.google.com). Можно несколько через запятую: каждый ключ из СВОЕГО Google-проекта
+//                  добавляет свой бесплатный дневной лимит; кончился у одного — бот сам берёт следующий
 //   GH_TOKEN       GitHub-токен с правом ЧТЕНИЯ репозитория mitalcrm-data
 //   необязательные: GEMINI_MODEL (по умолчанию gemini-3.1-flash-lite — самые большие бесплатные лимиты), GH_OWNER, GH_REPO,
 //   TZ_NAME (Asia/Tashkent), MORNING_HOUR (8), EVENING_HOUR (19), ALERT_HOUR (11), QUIET_DAYS (Sun — без рассылок),
@@ -52,7 +53,11 @@ const CFG = {
   tg: () => env('TG_TOKEN'),
   secret: () => env('TG_SECRET'),
   allowed: () => env('ALLOWED_USERS').split(/[,\s]+/).filter(Boolean),
-  gKey: () => env('GEMINI_KEY'),
+  // GEMINI_KEY: one key or several, separated by commas (or spaces / new lines). Each key from its OWN Google project
+  // brings its own free daily quota; keys of one project share one quota. The raw secret is split BEFORE cleaning:
+  // cleanSecret removes line breaks and would glue keys written one per line into one bad key.
+  gKeys: () => String((globalThis as any).Deno?.env.get('GEMINI_KEY') || '').split(/[,;\s]+/).map(cleanSecret).filter(Boolean),
+  gKey: () => CFG.gKeys()[0] || '',
   // 3.5 Flash-Lite: Google's fastest current model, newer than 3.1 (better Uzbek); 3.1 stays the fallback with its own quota
   model: () => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
   ghToken: () => env('GH_TOKEN'),
@@ -5520,10 +5525,7 @@ export async function embed(text: string, task: 'RETRIEVAL_DOCUMENT' | 'RETRIEVA
   const m = env('MEM_EMBED', 'gemini-embedding-001');
   if (m === 'off' || Date.now() < EMB_OFF || !CFG.gKey()) return null;
   try {
-    const r = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${m}:embedContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': headerSafe('GEMINI_KEY', CFG.gKey()) },
-      body: JSON.stringify({ model: `models/${m}`, content: { parts: [{ text: String(text).slice(0, 8000) }] }, taskType: task, outputDimensionality: 256 }),
-    }, 5000);
+    const r = await geminiFetch(m, 'embedContent', JSON.stringify({ model: `models/${m}`, content: { parts: [{ text: String(text).slice(0, 8000) }] }, taskType: task, outputDimensionality: 256 }), 5000);
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { EMB_OFF = Date.now() + (r.status === 429 ? 10 * 60e3 : quotaResetMs()); console.warn('embed', m, r.status, String(d?.error?.message || '').slice(0, 160)); return null; }
     const v: number[] = d?.embedding?.values;
@@ -5740,7 +5742,8 @@ export async function openThreadsBrief(chatId: number) {
 // so the expected daily limit is a secret: GEMINI_RPD (500 by default — the free figure for Flash-Lite).
 const PT = 'America/Los_Angeles';
 const quotaDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: PT, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const dailyLimit = () => { const v = parseInt(env('GEMINI_RPD'), 10); return Number.isFinite(v) && v > 0 ? v : 500; };
+// GEMINI_RPD is the limit of ONE key (one Google project): with several keys the day's limit is that × the number of keys
+const dailyLimit = () => { const v = parseInt(env('GEMINI_RPD'), 10); return (Number.isFinite(v) && v > 0 ? v : 500) * Math.max(1, CFG.gKeys().length); };
 // milliseconds until Google's free quota resets (midnight Pacific time)
 function quotaResetMs() {
   const p: Record<string, string> = {};
@@ -5780,6 +5783,44 @@ const USAGE_P: Promise<any>[] = [];
 export async function usageSettled() { while (USAGE_P.length) await Promise.allSettled(USAGE_P.splice(0)); }
 const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
 const perDayLimit = (d: any) => /per.?day|PerDay|daily/i.test(JSON.stringify(d?.error || {}));
+// ── several Gemini keys (GEMINI_KEY = key1,key2,…): every request starts on the next key, so the load is spread over all
+// of them. A key that answers 429 (its project's limit) or «key not valid» is not the end: the same request goes to the
+// next key at once. A key whose DAILY limit for a model is spent rests for that model until Google's reset (at most an
+// hour, then it is asked again); a bad key rests until Google's next day. Only when EVERY key refused does the caller
+// see the 429 — and then the usual ladder (wait, fallback model, «daily limit» message) does its work, as with one key.
+const KEY_REST = new Map<string, number>(); // '<key tail>|<model>' or '<key tail>|*' → rest until (ms)
+let KEY_I = 0;
+export const _resetKeys = () => { KEY_REST.clear(); KEY_I = 0; }; // tests only
+const keyTag = (k: string) => k.slice(-8);
+const badKeyAnswer = (status: number, d: any) => (status === 400 || status === 401 || status === 403) && /api.?key|API_KEY_INVALID|PERMISSION_DENIED|SERVICE_DISABLED/i.test(JSON.stringify(d?.error || {}));
+export async function geminiFetch(model: string, method: string, body: string, ms: number): Promise<Response> {
+  const all = CFG.gKeys();
+  if (!all.length) throw new Error('Нет ключа Gemini: добавьте секрет GEMINI_KEY в Supabase → Edge Functions → Secrets.');
+  const start = KEY_I++ % all.length, now = Date.now();
+  const order = all.map((_, i) => all[(start + i) % all.length]);
+  const resting = (k: string) => Math.max(KEY_REST.get(keyTag(k) + '|' + model) || 0, KEY_REST.get(keyTag(k) + '|*') || 0) > now;
+  // resting keys go last, not away: if all of them rest, the request is still made and Google's answer is shown
+  const keys = [...order.filter(k => !resting(k)), ...order.filter(resting)];
+  let last: Response | null = null;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const r = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': headerSafe('GEMINI_KEY', key) }, body,
+    }, ms);
+    if (i === keys.length - 1 || ![429, 400, 401, 403].includes(r.status)) return r;
+    const d = await r.clone().json().catch(() => ({}));
+    if (r.status === 429) {
+      if (perDayLimit(d)) KEY_REST.set(keyTag(key) + '|' + model, Date.now() + Math.min(3600e3, quotaResetMs()));
+      console.warn('gemini 429 on key …' + key.slice(-4), model, perDayLimit(d) ? 'daily' : 'per minute', '→ next key');
+    } else if (badKeyAnswer(r.status, d)) {
+      KEY_REST.set(keyTag(key) + '|*', Date.now() + quotaResetMs());
+      console.warn('gemini: key …' + key.slice(-4), 'refused', r.status, String(d?.error?.message || '').slice(0, 120), '→ next key');
+    } else return r; // a refusal about the request itself (a bad field, a model): another key would say the same
+    await r.body?.cancel().catch(() => {});
+    last = r;
+  }
+  return last!;
+}
 // «retryDelay: "17s"» from Google's RetryInfo — how long the per-minute limit wants us to wait
 export const retrySeconds = (d: any) => { const x = (d?.error?.details || []).find((v: any) => /RetryInfo/.test(v?.['@type'] || ''))?.retryDelay; const s = parseFloat(String(x || '')); return Number.isFinite(s) ? s : 0; };
 // GEMINI_FALLBACK_MODEL: a second free model with its own quota, used when the main one says 429 (per minute after one
@@ -5888,9 +5929,7 @@ async function gemini(body: any, model = CFG.model(), canFallback = true, think 
   const body0 = body;
   body = withThinking(body, model, think);
   // the key goes in a header, not in the URL: a network error prints the whole URL, and it reached the logs
-  const once1 = () => fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': headerSafe('GEMINI_KEY', CFG.gKey()) }, body: JSON.stringify(body),
-  }, 90000);
+  const once1 = () => geminiFetch(model, 'generateContent', JSON.stringify(body), 90000);
   // Flash-Lite usually answers in 1–3 s but now and then hangs for 20 s on the same request. A request still
   // without an answer after GEMINI_HEDGE_MS (7 s; 0 = off) gets a second identical one, and the first answer wins.
   const hedged = () => {
@@ -6988,15 +7027,12 @@ async function tts(text: string) {
   throw last || new Error('Нет модели озвучки');
 }
 async function tts1(text: string, model: string) {
-  const r = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': headerSafe('GEMINI_KEY', CFG.gKey()) },
-    body: JSON.stringify({
+  const r = await geminiFetch(model, 'generateContent', JSON.stringify({
       // ONLY the text: an instruction in front of it («Прочитай спокойно, дружелюбно…») was sometimes read aloud
       // before the answer — and before every part in the app, which voices a long answer in parts
       contents: [{ parts: [{ text }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: env('GEMINI_TTS_VOICE', 'Charon') } } } },
-    }),
-  }, 60000);
+    }), 60000);
   const d = await r.json().catch(() => ({}));
   await trackUsage(model, r.status === 429, d.usageMetadata);
   if (r.status === 429) throw Object.assign(new Error('дневной лимит озвучки Gemini исчерпан — до сброса отвечаю текстом'), { limit: true });

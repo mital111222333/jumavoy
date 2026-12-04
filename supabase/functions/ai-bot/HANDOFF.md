@@ -25,7 +25,7 @@ Telegram (новый отдельный бот) → Supabase Edge Function `ai-b
 - Отдельный бот нужен потому, что у бота для агентов уже есть webhook на Cloudflare Worker (`worker.js`), а webhook у бота может быть только один.
 - Почему Supabase, а не Cloudflare: на бесплатном Cloudflare лимит CPU 10 мс, а `crm-data.json` весит около 3,4 МБ. У Supabase на бесплатном тарифе 2 с CPU.
 
-**Секреты:** `TG_TOKEN`, `TG_SECRET`, `ALLOWED_USERS`, `GEMINI_KEY`, `GH_TOKEN` (fine-grained, Contents: Read-only на `mitalcrm-data`). Необязательные: `GEMINI_MODEL` (по умолчанию `gemini-3.1-flash-lite`), `GH_OWNER`, `GH_REPO`, `TZ_NAME` (Asia/Tashkent). У функции должен быть выключен Verify JWT.
+**Секреты:** `TG_TOKEN`, `TG_SECRET`, `ALLOWED_USERS`, `GEMINI_KEY` (один или несколько через запятую — каждый из своего Google-проекта, лимит складывается; `GEMINI_RPD` — лимит одного ключа), `GH_TOKEN` (fine-grained, Contents: Read-only на `mitalcrm-data`). Необязательные: `GEMINI_MODEL` (по умолчанию `gemini-3.1-flash-lite`), `GH_OWNER`, `GH_REPO`, `TZ_NAME` (Asia/Tashkent). У функции должен быть выключен Verify JWT.
 
 ### Экономия запросов к Gemini (бесплатный лимит считается по запросам в день)
 - Простой вопрос = 1 запрос. Gemini выбирает функцию, а ответ собирается по шаблону (`TPL`). У каждой функции есть служебные поля `explain` (true → второй запрос, ИИ пишет анализ сам) и `heard` (расшифровка голосового).

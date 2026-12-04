@@ -2713,6 +2713,28 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return { from, to, found: rows.length, shown: out.length, rows: out, after_visits: vout, after_visits_found: vis.length, crm_page: 'MitalCRM → Пульс → Отчёты агентов', note: rows.length || vis.length ? undefined : 'Таких отчётов нет за этот период' };
     },
   },
+  field_day: {
+    desc: 'ДЕНЬ В ПОЛЕ (GPS + маршрут LINKO + голосовые отчёты агентов): по каждому агенту — во сколько первый и последний клиент, сколько км, сколько визитов и минут у клиентов, короткие визиты (<5 мин) и долгие (≥60), маршрут сделано / план и КАКИЕ точки маршрута пропустил, заказы и оплаты LINKO за день по маршруту, отказы, на сколько визитов отчитался голосом; флажки проблем и итог команды. «разбор визитов за сегодня», «как отработали агенты вчера», «где был Адхамжон», «кто не прошёл маршрут», «визиты 02.12». day — YYYY-MM-DD (по умолчанию сегодня; «вчера» → вчерашняя дата); agent — имя, если про одного.',
+    params: { day: { type: 'string', description: 'YYYY-MM-DD' }, agent: { type: 'string' } },
+    async run(_db, a) {
+      if (!sbOn()) return { error: NO_DB };
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(a.day || '')) ? a.day : todayStr();
+      const [days, routes, visits, vreps] = await Promise.all([
+        sb(`field_days?day=eq.${day}&select=agent_id,agent_name,agent_user,km,work_km,linko&limit=200`).catch(() => null),
+        sb(`field_routes?day=eq.${day}&select=agent_id,agent_name,stops,stats&limit=200`).catch(() => []),
+        sb(`field_visits?day=eq.${day}&select=agent_id,agent_name,agent_user,place_name,planned,started_at,last_seen_at,ended_at&order=started_at&limit=1000`).catch(() => null),
+        sb(`team_visit_reports?day=eq.${day}&select=user_id,status,client,crm_client&limit=1000`).catch(() => []),
+      ]);
+      if (!days && !visits) return { error: 'Нет данных поля (таблицы field_* MitalCRM недоступны)' };
+      const r: any = fieldDay(day, days || [], routes || [], visits || [], vreps || []);
+      if (a.agent) { const k = r.agents.map((x: any) => ({ x, s: score(a.agent, x.agent) })), top = Math.max(0, ...k.map((y: any) => y.s)); r.agents = top >= 0.5 ? k.filter((y: any) => y.s >= top - 0.05).map((y: any) => y.x) : []; r.one = true; if (!r.agents.length) r.note = `Агента «${a.agent}» нет в поле за ${day}`; }
+      else r.agents.forEach((x: any) => delete x.list); // the whole team: no visit-by-visit list (only for one agent)
+      r.today = day === todayStr(); r.at = hmTz(new Date().toISOString());
+      if (!r.agents.length && !r.note) r.note = `За ${day} визитов по GPS нет`;
+      r.source = 'GPS + маршрут LINKO (суммы — за день по маршруту, не отчёт «Баланс клиентов»)';
+      return r;
+    },
+  },
   client_info_delete: {
     desc: 'БАЗА КЛИЕНТОВ — удалить ошибочную запись: «удали запись 12», «убери у X Mobil — это ошибка». id — номер записи; или client + query (слова из записи).',
     params: { id: { type: 'number' }, client: { type: 'string' }, query: { type: 'string' } },
@@ -3613,11 +3635,64 @@ export async function newsFeed() {
   NEWS = { at: Date.now(), rows }; return rows;
 }
 
+// ── 🚗 the field day of the team (GPS + LINKO route + the agents' voice reports), counted by code.
+// Tables of the MitalCRM field-watch: field_days (GPS day: km, LINKO route stats), field_routes (LINKO route of the day:
+// stops with done), field_visits (GPS saw the agent at a client: from–to). team_visit_reports — the agent's voice after a visit.
+// Only agents tied to a CRM profile (agent_user) — the other GPS devices belong to nobody.
+export const FD = { SHORT_MIN: 5, LONG_MIN: 60, LATE_START: '09:30', ROUTE_MIN: 0.5, DAY_FROM: '07:00', DAY_TO: '22:00' };
+// the agent's own points (home, base «007») — the same rule as field-watch: not a client, not a route point
+export const SELF_RE = /(^|[\s(])(007|уй|уйи|uy|uyi|дом|home)([\s).,]|$)/i;
+const hmTz = (iso: any) => iso ? new Intl.DateTimeFormat('en-GB', { timeZone: CFG.tz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '';
+export function fieldDay(day: string, days: any[], routes: any[], visits: any[], vreps: any[], nowMs = Date.now()) {
+  const minsOf = (v: any) => Math.max(0, Math.round(((v.ended_at ? Date.parse(v.ended_at) : Math.min(nowMs, Date.parse(v.last_seen_at || v.started_at) || nowMs)) - Date.parse(v.started_at)) / 60e3));
+  const users = new Map<string, any>();
+  const of = (u: string) => { if (!users.has(u)) users.set(u, { user: u, agent_id: '', names: [] as string[], day: null, visits: [] as any[], reps: [] as any[] }); return users.get(u); };
+  for (const d of days) if (d.agent_user) { const a = of(d.agent_user); a.day = d; a.agent_id = a.agent_id || String(d.agent_id || ''); }
+  // a stop that began before the working day (the car parked at night) or after it is not a visit
+  const inDay = (v: any) => { const h = hmTz(v.started_at); return h >= FD.DAY_FROM && h < FD.DAY_TO; };
+  for (const v of visits) if (v.agent_user && v.started_at && inDay(v) && !SELF_RE.test(String(v.place_name || ''))) { const a = of(v.agent_user); a.visits.push(v); a.agent_id = a.agent_id || String(v.agent_id || ''); if (v.agent_name) a.names.push(v.agent_name); }
+  for (const r of vreps) if (r.user_id && users.has(r.user_id)) users.get(r.user_id).reps.push(r);
+  const agents = [...users.values()].map(a => {
+    const route = routes.find(r => a.agent_id && String(r.agent_id) === a.agent_id) || null;
+    const st = route?.stats || a.day?.linko || {};
+    const stops = (Array.isArray(route?.stops) ? route.stops : []).filter((x: any) => !SELF_RE.test(String(x?.name || '')));
+    const vs = a.visits.slice().sort((x: any, y: any) => Date.parse(x.started_at) - Date.parse(y.started_at)).map((v: any) => ({ client: v.place_name || '?', planned: !!v.planned, from: hmTz(v.started_at), to: v.ended_at ? hmTz(v.ended_at) : '', open: !v.ended_at, min: minsOf(v) }));
+    const reps = a.reps, said = reps.filter((r: any) => r.status === 'done').length, silent = reps.filter((r: any) => ['asked', 'missed'].includes(r.status));
+    const rec: any = {
+      agent: a.names[0] || a.day?.agent_name || '?',
+      start: vs[0]?.from || '', end: vs.length ? (vs[vs.length - 1].to || vs[vs.length - 1].from) : '',
+      km: r2(n(a.day?.work_km ?? a.day?.km)),
+      visits: vs.length, at_clients_min: vs.reduce((t: number, v: any) => t + v.min, 0),
+      short: vs.filter((v: any) => !v.open && v.min < FD.SHORT_MIN).map((v: any) => v.client),
+      long: vs.filter((v: any) => v.min >= FD.LONG_MIN).map((v: any) => `${v.client} ${v.min} мин`),
+      route_plan: stops.length || n(st.plan), route_done: stops.length ? stops.filter((x: any) => x.done).length : n(st.done),
+      route_missed: stops.filter((x: any) => !x.done).map((x: any) => x.name).filter(Boolean),
+      orders: r2(n(st.orders)), orders_n: n(st.orders_n), paid: r2(n(st.paid)), paid_n: n(st.paid_n), rejections: n(st.rejections), returns: r2(n(st.returns)),
+      voice_asked: reps.length, voice_done: said, voice_silent: silent.map((r: any) => r.crm_client || r.client).filter(Boolean),
+      list: vs,
+    };
+    const flags: string[] = [];
+    if (!vs.length) flags.push('ни одного визита по GPS');
+    else if (rec.start > FD.LATE_START) flags.push(`первый клиент только в ${rec.start}`);
+    if (rec.route_plan && rec.route_done / rec.route_plan < FD.ROUTE_MIN) flags.push(`маршрут ${rec.route_done} из ${rec.route_plan}`);
+    if (vs.length && !rec.orders_n) flags.push('ни одного заказа');
+    if (rec.short.length >= 3) flags.push(`${rec.short.length} визитов короче ${FD.SHORT_MIN} мин`);
+    if (rec.voice_silent.length) flags.push(`без голосового отчёта: ${rec.voice_silent.length}`);
+    rec.flags = flags;
+    return rec;
+  }).sort((x, y) => y.orders - x.orders || y.visits - x.visits);
+  const sum = (k: string) => r2(agents.reduce((t, a) => t + n(a[k]), 0));
+  const team = { agents: agents.length, visits: sum('visits'), orders: sum('orders'), orders_n: sum('orders_n'), paid: sum('paid'), paid_n: sum('paid_n'), rejections: sum('rejections'),
+    route_plan: sum('route_plan'), route_done: sum('route_done'), km: sum('km'), voice_asked: sum('voice_asked'), voice_done: sum('voice_done') };
+  return { day, team, agents };
+}
+
 // ── skills (agentskills.io style, like OpenJarvis/Hermes): a named procedure the bot loads only when the task needs it.
 // Rules (remember kind=rule) are short and go into every answer; a skill is a longer «how to do X» read on demand.
 const BUILTIN_SKILLS = [
   { name: 'client_message_uz', description: 'Сообщение клиенту на узбекском: о долге, оплате, новом товаре, акции', instructions: `1. Если речь о долге или оплате — сначала client_card: долг, срок и последнюю оплату бери только оттуда.\n2. Пиши на узбекском латиницей, вежливо: «Assalomu alaykum, <имя> aka!», без угроз и давления.\n3. 3–5 коротких предложений: приветствие, суть с суммой и датой, просьба, благодарность. Подпись: «Hurmat bilan, Saidbonur, MITAL».\n4. Если нужно отправить — предложи message_client (ссылки Telegram и WhatsApp).\n5. Ниже одной строкой перевод на русский.` },
   { name: 'agent_review', description: 'Разбор работы агента: сильные и слабые стороны, что сделать на этой неделе', instructions: `1. Вызови вместе: agent_report (текущий период), plan_forecast (этот агент), crm_discipline (этот агент).\n2. Ответ: «👤 Имя — итог одной строкой», затем ✅ сильные стороны (2–3), ⚠️ слабые (2–3), 🎯 три конкретных действия на неделю — с именами клиентов и суммами из функций.\n3. Все цифры только из функций.` },
+  { name: 'day_review', description: 'Разбор визитов за день: кто как отработал в поле, маршрут, заказы, пропуски, что сказать каждому агенту', instructions: `1. Вызови вместе: field_day (день; если не сказан — сегодня, а до 12:00 — вчера) и agent_reports (from = to = этот день).\n2. Ответ: первая строка — итог команды из field_day.team. Дальше по агенту, от лучшего к худшему: ✅ что хорошо, ⚠️ что плохо (флажки field_day: пропущенные точки маршрута, поздний старт, короткие визиты, нет заказов, не отчитался голосом), и что агент сам сказал о визитах (agent_reports.after_visits: почему нет заказа, конкуренты).\n3. В конце 🎯 по одному конкретному действию на завтра для каждого агента — с именами клиентов.\n4. Все цифры и имена — только из field_day и agent_reports, ничего не пересчитывай сам. Суммы — за день по маршруту LINKO.` },
   { name: 'weekly_report', description: 'Недельный отчёт по команде: продажи, сбор, товары, риски, выводы', instructions: `1. Период — последние 7 дней (from = сегодня − 6 дней). Вызови вместе: agents_overview (этот период), top_products (этот период, limit 5), stopped_clients, promises.\n2. Структура: итог команды одной строкой → агенты по продажам → топ-5 товаров → риски (перестали брать, сорванные обещания) → 3 вывода на следующую неделю.\n3. Коротко, для телефона. Цифры только из функций.` },
 ];
 // plain Cyrillic → Latin (norm() also folds double letters and h → x for fuzzy matching — not wanted for names)
@@ -4487,7 +4562,7 @@ async function runOwnRoutines(res: any) {
 //    of the page (note_finding opens the page itself if it was only a search snippet). The report lists its sources with
 //    ✅ (quote found on the page) or ⚠️; a citation number that points at nothing becomes [?].
 // The task is a card on the board (📋 Doska: 🔬 …, «В процессе» → «Готово» with the progress), its state is in kv bg:<card id>.
-const BG_READ = ['web_research', 'open_page', 'find_client', 'client_card', 'crm_query', 'crm_explore', 'price_list', 'promo_calc', 'notebook_search', 'client_info', 'agent_reports',
+const BG_READ = ['web_research', 'open_page', 'find_client', 'client_card', 'crm_query', 'crm_explore', 'price_list', 'promo_calc', 'notebook_search', 'client_info', 'agent_reports', 'field_day',
   'orders', 'payments', 'agent_report', 'agents_overview', 'debtors', 'collect_today', 'sleeping_clients', 'stopped_clients', 'top_products', 'stock', 'stock_running_out',
   'plan_forecast', 'promises', 'news', 'currency_rates', 'weather', 'data_status', 'oilbook_summary', 'oilbook_shops', 'oilbook_payments'];
 const NOTE_FINDING = {
@@ -4817,6 +4892,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/цен|прайс|стоит|почём|почем|narx|prays|акци|aksiya|промо|скидк|бонус|chegirma|bonus/i, ['price_list', 'promo_calc']],
   [/интернет|найди|поищи|исслед|погод|курс|доллар|новост|ob-?havo|kurs|yangilik|sayt|сайт|https?:|конкурент|рынок|bozor/i, ['web_research', 'open_page', 'weather', 'currency_rates', 'news']],
   [/отч[её]т|отчит|созвон|hisobot|говорил|рассказ|сказал|конкурент|raqobat|aytdi|gapirdi/i, ['agent_reports', 'client_info']],
+  [/визит|маршрут|в поле|по полю|gps|джипиэс|где был|км\b|километр|отработал|объехал|tashrif|marshrut|qayerda|yurdi|aylan/i, ['field_day', 'agent_reports', 'skill_use']],
   [/календар|встреч|событ|письм|почт|gmail|контакт|телефон|день рожд|uchrashuv|xat|tug.?ilgan/i, ['calendar_events', 'calendar_add', 'gmail_search', 'gmail_read', 'contacts_search']],
   [/навык|научи|skill|отчёт|отчет|разбер|hisobot|o.?rgan/i, ['skill_use', 'skill_add', 'skill_list', 'skill_delete']],
 ];
@@ -4913,6 +4989,23 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
     lines(r.rows, (c: any, i: number) => `${i + 1}. ${c.client}${c.agent ? ' · ' + c.agent.split(' ')[0] : ''} — ${c.due_today > 0.5 ? 'bugun ' + $(c.due_today) + (c.overdue > 0.5 ? ', ' : '') : ''}${c.overdue > 0.5 ? 'kechikish ' + $(c.overdue) : ''}${c.promise ? `\n   🤝 va'da: ${c.promise}` : ''}${c.phone ? `\n   ${c.phone}` : ''}`)].join('\n'),
 };
 const TPL: Record<string, (r: any) => string> = {
+  field_day: r => {
+    if (r.error) return '⚠️ ' + r.error;
+    if (!r.agents.length) return '🚗 ' + r.note;
+    const d = r.day.split('-').reverse().slice(0, 2).join('.'), m = (v: number) => money2(v), t = r.team;
+    const out = [`🚗 День в поле ${d}${r.today ? ` (на ${r.at})` : ''}`];
+    if (!r.one) out.push(`Команда: ${t.visits} визитов · маршрут ${t.route_done}/${t.route_plan} · заказы ${t.orders_n} на ${m(t.orders)} · оплаты ${t.paid_n} на ${m(t.paid)} · отказов ${t.rejections}${t.voice_asked ? ` · голосом ${t.voice_done}/${t.voice_asked}` : ''}`);
+    for (const a of r.agents) {
+      out.push('', `👤 ${a.agent}${a.start ? ` · ${a.start}–${a.end}` : ''}${a.km ? ` · ${a.km} км` : ''}`,
+        `   визитов ${a.visits} (у клиентов ${a.at_clients_min} мин) · маршрут ${a.route_done}/${a.route_plan}`,
+        `   заказы ${a.orders_n} на ${m(a.orders)} · оплаты ${a.paid_n} на ${m(a.paid)} · отказов ${a.rejections}${a.voice_asked ? ` · голосом ${a.voice_done}/${a.voice_asked}` : ''}`);
+      if (a.route_missed.length) out.push(`   ❌ не был: ${a.route_missed.slice(0, 6).join(', ')}${a.route_missed.length > 6 ? ` и ещё ${a.route_missed.length - 6}` : ''}`);
+      if (a.flags.length) out.push(`   ⚠️ ${a.flags.join(' · ')}`);
+      if (a.list?.length) out.push(...a.list.map((v: any) => `   ${v.from}–${v.to || 'сейчас'} ${v.client}${v.planned ? '' : ' (вне маршрута)'} · ${v.min} мин`));
+    }
+    out.push('', `ℹ️ ${r.source}`);
+    return out.join('\n');
+  },
   price_list: r => {
     if (r.error) return '⚠️ ' + r.error;
     const head = `💲 Цены по прайсу${r.date ? ' от ' + r.date : ''} [${r.source}]`;

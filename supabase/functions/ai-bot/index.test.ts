@@ -2661,3 +2661,46 @@ D.test('01.12 audit by real chats: the language of each message, calc, «done» 
   assert(Date.parse(DB.ai_reminders[0].due_at) > Date.now() + 2.5 * 864e5 && DB.ai_reminders[0].sent_at === null, 'due_at changed in the table');
   assert(/ko'chirdim/.test(M.TPL_UZ.reminder_set(mv)), 'Uzbek answer about the move');
 });
+
+D.test('field day: GPS visits + LINKO route + voice reports counted by code, card by code, owner-less devices hidden', async () => {
+  const day = T, at = (h: number, m = 0) => new Date(Date.parse(`${day}T00:00:00Z`) + ((h - 5) * 60 + m) * 60e3).toISOString(); // Tashkent = UTC+5
+  const A = 'ua', B = 'ub';
+  DB.field_days = [
+    { day, agent_id: '1', agent_name: 'Adxamjon GPS', agent_user: A, km: 80, work_km: 72.5, linko: {} },
+    { day, agent_id: '2', agent_name: 'Hasan GPS', agent_user: B, km: 30, work_km: 30, linko: { plan: 4, done: 1, orders: 0, orders_n: 0, paid: 0, paid_n: 0, rejections: 2 } },
+    { day, agent_id: '9', agent_name: 'Nobody Tashkent', agent_user: null, km: 200, linko: { orders: 9999, orders_n: 9 } },
+  ];
+  DB.field_routes = [{ day, agent_id: '1', agent_name: 'Адхамжон', stops: [{ name: 'Adhamjon 007 Namangan', done: true }, { name: 'Fozilxon Fargona', done: true }, { name: 'Small Shop', done: true }, { name: 'Iqbol Quva', done: false }], stats: { orders: 810.5, orders_n: 2, paid: 250, paid_n: 1, rejections: 1 } }];
+  DB.field_visits = [
+    { day, agent_id: '1', agent_name: 'Адхамжон Фаргона', agent_user: A, place_name: 'Muxammad koroskon', planned: false, started_at: at(5, 58), ended_at: at(8, 38) },
+    { day, agent_id: '1', agent_name: 'Адхамжон Фаргона', agent_user: A, place_name: 'Adhamjon 007', planned: false, started_at: at(8, 40), ended_at: at(9) },
+    { day, agent_id: '1', agent_name: 'Адхамжон Фаргона', agent_user: A, place_name: 'Fozilxon Fargona', planned: true, started_at: at(9, 5), ended_at: at(9, 45) },
+    { day, agent_id: '1', agent_name: 'Адхамжон Фаргона', agent_user: A, place_name: 'Small Shop', planned: true, started_at: at(10, 30), ended_at: at(11, 40) },
+    { day, agent_id: '2', agent_name: 'Хасан Фаргона', agent_user: B, place_name: 'X1', planned: false, started_at: at(11), ended_at: at(11, 2) },
+    { day, agent_id: '2', agent_name: 'Хасан Фаргона', agent_user: B, place_name: 'X2', planned: false, started_at: at(11, 10), ended_at: at(11, 13) },
+    { day, agent_id: '2', agent_name: 'Хасан Фаргона', agent_user: B, place_name: 'X3', planned: false, started_at: at(11, 20), ended_at: at(11, 21) },
+    { day, agent_id: '9', agent_name: 'Nobody', agent_user: null, place_name: 'Z', started_at: at(9), ended_at: at(10) },
+  ];
+  DB.team_visit_reports = [{ day, user_id: A, status: 'done', client: 'Fozilxon Fargona' }, { day, user_id: A, status: 'missed', client: 'Small Shop', crm_client: 'Small Shop' }];
+  const r = await M.TOOLS.field_day.run(null, { day }, { chatId: 111 });
+  eq(r.agents.map((a: any) => a.agent), ['Адхамжон Фаргона', 'Хасан Фаргона'], 'only agents with a CRM profile, best orders first');
+  const a = r.agents[0], b = r.agents[1];
+  eq([a.start, a.end, a.visits, a.at_clients_min, a.km], ['09:05', '11:40', 2, 110, 72.5], 'times in Tashkent, minutes at clients, work km; night parking and «007» are not visits');
+  eq([a.route_done, a.route_plan, a.route_missed], [2, 3, ['Iqbol Quva']], 'route from field_routes stops without the own «007» point, the skipped point named');
+  eq([a.orders, a.orders_n, a.paid, a.voice_done, a.voice_asked, a.voice_silent], [810.5, 2, 250, 1, 2, ['Small Shop']], 'LINKO route stats and voice reports');
+  eq(a.long, ['Small Shop 70 мин'], 'long visit');
+  assert(a.flags.some((f: string) => /без голосового/.test(f)) && !a.flags.some((f: string) => /маршрут/.test(f)), 'flags A: ' + a.flags);
+  eq([b.route_done, b.route_plan, b.short.length], [1, 4, 3], 'no route row → stats of field_days.linko');
+  for (const f of ['первый клиент только в 11:00', 'маршрут 1 из 4', 'ни одного заказа', '3 визитов короче 5 мин']) assert(b.flags.includes(f), 'flag B: ' + f + ' in ' + b.flags);
+  eq([r.team.visits, r.team.orders, r.team.orders_n, r.team.route_done, r.team.route_plan], [5, 810.5, 2, 3, 7], 'team totals without the owner-less device');
+  assert(!a.list, 'the whole team: no visit-by-visit list');
+  const card = M.TPL.field_day(r);
+  assert(/Команда: 5 визитов · маршрут 3\/7 · заказы 2 на \$810,50/.test(card) && /❌ не был: Iqbol Quva/.test(card) && !/Nobody|9999/.test(card), card);
+  const one = await M.TOOLS.field_day.run(null, { day, agent: 'Хасан' }, { chatId: 111 });
+  eq(one.agents.map((x: any) => x.agent), ['Хасан Фаргона'], 'one agent by name');
+  assert(/11:00–11:02 X1 \(вне маршрута\) · 2 мин/.test(M.TPL.field_day(one)), 'one agent: visit list');
+  eq((await M.TOOLS.field_day.run(null, { day: '2020-01-01' }, { chatId: 111 })).note, 'За 2020-01-01 визитов по GPS нет', 'empty day');
+  const names = (q: string) => M.toolsFor(q).map((d: any) => d.name);
+  for (const q of ['разбор визитов за вчера', 'кто не прошёл маршрут', 'kecha agentlar qayerda tashrif qildi']) assert(names(q).includes('field_day'), 'routing: ' + q);
+  assert((await M.TOOLS.skill_list.run(null, {}, { chatId: 111 })).rows.some((s: any) => s.name === 'day_review'), 'built-in skill day_review');
+});

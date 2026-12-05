@@ -64,12 +64,7 @@ function reset() {
   const path = url.replace('https://sb.test/rest/v1/', '');
   if (path.startsWith('team_users?chat_id=eq.') && method === 'GET') { const id = +path.match(/chat_id=eq\.(\d+)/)![1]; return J(state.users.filter((u: any) => u.chat_id === id)); }
   if (path.startsWith('team_users?user_id=eq.')) return J([]);
-  if (path.startsWith('agent_cabinets?')) {
-    const m = path.match(/agent_id=eq\.([0-9a-f-]+)/);
-    if (!m) return J(Object.keys(state.cabinets).map(id => ({ agent_id: id, updated_by: state.owner || null }))); // 05.12: the whole team (plans, day reports)
-    return J(state.cabinets[m[1]] ? [{ data: state.cabinets[m[1]], updated_by: state.owner || null }] : []);
-  }
-  if (path.startsWith('profiles?id=in.')) { const ids = decodeURIComponent(path.match(/id=in\.\(([^)]*)\)/)![1]).split(','); return J(ids.filter(id => state.profiles[id]).map(id => ({ id, full_name: id === A ? 'Fozil' : 'X', linko_name: id === A ? 'Fozil Agentov' : '', supervisor_id: 'sup1', ...state.profiles[id] }))); }
+  if (path.startsWith('agent_cabinets?')) { const id = path.match(/agent_id=eq\.([0-9a-f-]+)/)![1]; return J(state.cabinets[id] ? [{ data: state.cabinets[id] }] : []); }
   if (path.startsWith('profiles?')) { const id = path.match(/id=eq\.([0-9a-f-]+)/)![1]; return J(state.profiles[id] ? [state.profiles[id]] : []); }
   if (path === 'team_links' && method === 'POST') { state.links.push(body); return J(null, 201); }
   if (path.startsWith('team_usage?')) return J([{ requests: state.usage || 0 }]);
@@ -98,7 +93,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -113,15 +108,6 @@ function reset() {
     if (method === 'POST' && tbl === 'team_reports') {
       if (st.some((r: any) => r.user_id === body.user_id && r.day === body.day)) return J([], 201); // unique (user_id, day) + ignore-duplicates
       const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, reminded_at: null, owner_sent_at: null, ...body }; st.push(row); return J([row], 201);
-    }
-    if (method === 'POST' && sp.get('on_conflict') === 'user_id,day') { // 05.12: unique (user_id, day) — ignore or merge
-      const out: any[] = [], merge = String(init.headers?.Prefer || '').includes('merge');
-      for (const b of [].concat(body) as any[]) {
-        const old = st.find((r: any) => r.user_id === b.user_id && r.day === b.day);
-        if (old) { if (merge) { Object.assign(old, b); out.push(old); } continue; }
-        const row = { id: (state.seq = (state.seq || 0) + 1), msg_id: null, sent_at: null, ...b }; st.push(row); out.push(row);
-      }
-      return J(out, 201);
     }
     if (method === 'POST' && sp.get('on_conflict') && !Array.isArray(body)) { // upsert (merge-duplicates) on one column
       const k = sp.get('on_conflict')!, old = st.find((r: any) => r[k] === body[k]);
@@ -353,18 +339,22 @@ Deno.test('23.11: settings are hidden from memory; /voice off; the morning plan 
   await M.handle({ update_id: 911, message: { chat: { id: 100, type: 'private' }, text: '/plan' } });
   ok(state.sent.at(-1).text.startsWith('📋 Bugungi ish rejasi, Fozil aka'), '/plan');
 
-  // 05.12: the old 8:00 «§plan» rows send nothing any more (planTick sends the plan at 8:50 — tested below); /morning only tells the time
+  // the schedule: one §plan row per linked agent, sent once when due
   state.rem = [{ id: 1, chat_id: 100, due_at: new Date(Date.now() - 60e3).toISOString(), text: '§plan', repeat: 'daily', sent_at: null }];
-  E.set('TEAM_PLAN', 'off'); E.set('TEAM_DAY_REPORT', 'off');
+  const wd = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', weekday: 'short' }).format(new Date());
   const s0 = state.sent.length;
-  await M.serve(new Request('https://x/team-bot?cron=1', { method: 'POST', headers: { 'x-team-cron': 'good' } }));
-  ok(!state.sent.slice(s0).some((x: any) => String(x.text).startsWith('📋')), 'no plan from the old row');
+  const tick = () => M.serve(new Request('https://x/team-bot?cron=1', { method: 'POST', headers: { 'x-team-cron': 'good' } }));
+  E.set('TEAM_REPORT', 'off'); // 04.12: with the 8:30 report on, the checklist comes with the report instead
+  await tick();
+  if (wd !== 'Sun') ok(state.sent.slice(s0).some((x: any) => x.text.startsWith('📋 Bugungi ish rejasi')), 'plan sent');
+  ok(Date.parse(state.rem[0].due_at) > Date.now(), 'moved to tomorrow');
+  const s1 = state.sent.length; await tick(); eq(state.sent.length, s1, 'not twice');
+  // switched off by the agent → no plan
   await M.handle({ update_id: 912, message: { chat: { id: 100, type: 'private' }, text: '/morning off' } });
-  ok(state.sent.at(-1).text.includes('08:50'), 'the plan always comes at 8:50: ' + state.sent.at(-1).text);
-  await M.handle({ update_id: 913, message: { chat: { id: 100, type: 'private' }, text: '/hisobot' } });
-  ok(state.sent.at(-1).text.includes('endi kerak emas'), 'no morning report any more');
+  state.rem[0].due_at = new Date(Date.now() - 60e3).toISOString();
+  const s2 = state.sent.length; await tick(); eq(state.sent.length, s2, 'off → nothing');
   ok(!(await M.TOOLS.reminder_list.run(CAB_A, {}, { chatId: 100 })).rows.some((r: any) => r.text === '§plan'), 'the plan row is not in «my reminders»');
-  E.delete('TEAM_PLAN'); E.delete('TEAM_DAY_REPORT');
+  E.delete('TEAM_REPORT');
 });
 
 Deno.test('23.11: history is 10 pairs, models are the current ones with thinking «low» for Flash', () => {
@@ -607,8 +597,7 @@ Deno.test("six months of storage: old reports, the agents' chat and sent reminde
   await M.cleanup(true); await M.cleanup();
   eq(state.team_reports.map((r: any) => r.id), [3, 2]);
   const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
-  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports', 'team_day_reports', 'team_day_plans', 'kb_pending'], 'once a day; what still waits for a check is kept');
-  ok(calls.some(c => c.method === 'DELETE' && c.url.includes('kb_pending?') && c.url.includes('status=neq.new')), 'only checked ones');
+  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports'], 'once a day, four tables');
 });
 
 // ───────────── 01.12 evening: the report after each visit (GPS says he left a client) — read in the CRM, nothing in Telegram ─────────────
@@ -1046,84 +1035,3 @@ Deno.test('04.12 the voice stays in Telegram: the report keeps its file_id, CRM 
 });
 
 // ───────────── 05.12 (owner): «На проверке», the ready report about yesterday (9:00), the plan of the day (8:50) ─────────────
-const DY = await import('./day.ts');
-Deno.test('05.12 day report (pure): every client in order — report, LINKO, CRM money, debt; skipped route clients; totals', () => {
-  const day = '2026-12-04';
-  const cab = {
-    clients: [{ name: 'Fozilxon Fargona', debt: 1200 }, { name: 'Iqbol Fargona', debt: 0 }, { name: 'Nasibilloh Quva', debt: 300 }, { name: 'Ofis Tolov', debt: 50 }],
-    cards: { 'Fozilxon Fargona': { ord: [{ d: day, s: 410.5 }], pay: [{ d: day, s: 100 }, { d: '2026-12-01', s: 999 }] }, 'Ofis Tolov': { pay: [{ d: day, s: 70 }] } },
-    disc: { days: [{ day, first: '08:41' }] },
-  };
-  const visits = [
-    { client: 'Fozilxon Fargona', crm_client: 'Fozilxon Fargona', status: 'done', started_at: `${day}T05:10:00Z`, minutes: 25, flags: [],
-      data: { is_report: true, contact: 'egasi', talk: 'Mitanol 5W-30 haqida', summary: 'Взял 10 шт', order: { made: true, what: 'Mitanol 5W-30 x10', sum: 410, currency: 'USD' }, payment: { paid: 100, promise_amount: 500, promise_date: '2026-12-10', currency: 'USD' }, stock: 'Delpin 2 ta', next: 'Delpin olib boraman', next_date: '2026-12-06', competitors: [{ competitor: 'Mannol', product: '5W-30', price: 9.5 }], requests: ['скидка 3%'], score: 7 } },
-    { client: 'Iqbol F.', crm_client: 'Iqbol Fargona', status: 'missed', started_at: `${day}T07:00:00Z`, minutes: 9, flags: [] },
-    { client: 'Uyim', status: 'done', started_at: `${day}T12:00:00Z`, data: { is_report: true } }, // his home — never a client
-  ];
-  const linko = [{ client: 'Fozilxon Fargona', acts: ['order', 'payment'], why: '' }, { client: 'Nasibilloh Quva', acts: ['rejection'], why: 'tovar bor' }];
-  const planned = ['Fozilxon Fargona', 'Iqbol Fargona', 'Nasibilloh Quva', 'Zafar Quva', 'Test 007'];
-  const r = DY.dayReport({ day, agent: 'Fozil Agentov', cab, visits, linko, planned, hm: (iso: string) => iso.slice(11, 16) });
-  eq(r.clients.map((c: any) => [c.client, c.status]), [['Fozilxon Fargona', 'done'], ['Iqbol Fargona', 'missed'], ['Nasibilloh Quva', 'linko'], ['Ofis Tolov', 'crm']], 'order: by time, then the rest');
-  const f = r.clients[0];
-  eq([f.ord, f.paid, f.debt, f.linko, f.report.stock, f.report.next, f.score], [410.5, 100, 1200, ['заказ', 'оплата'], 'Delpin 2 ta', 'Delpin olib boraman', 7]);
-  eq(r.clients[2].why, 'tovar bor', 'LINKO refusal reason');
-  eq(r.skipped, ['Zafar Quva'], 'planned, not visited (007 is his own point)');
-  eq([r.totals.visited, r.totals.planned, r.totals.reports, r.totals.no_report, r.totals.orders, r.totals.paid, r.totals.score, r.totals.first], [3, 4, 1, 2, 410.5, 170, 100, '08:41']);
-  eq(r.promises, [{ client: 'Fozilxon Fargona', amount: 500, currency: 'USD', date: '2026-12-10' }]);
-  eq(r.requests, ['Fozilxon Fargona: скидка 3%']);
-  const line = DY.digestLine([r], day, 'https://crm/#/daily');
-  ok(line.startsWith('📋 Отчёт за 04.12 готов: агентов 1, визитов 3, заказы $411, оплаты $170, без отчёта 2.') && line.includes('#/daily'), line);
-  // the plan details: what was agreed for today, the last visit, the stock, the dossier
-  const info = DY.infoOf([{ day: '2026-12-04', client: 'Fozilxon Fargona', crm_client: 'Fozilxon Fargona', data: visits[0].data }], [{ client: 'Fozilxon Fargona', notes: 'Egasi Fozil aka, naqd to\'laydi' }], ['Fozilxon Fargona', 'Iqbol Fargona'], '2026-12-06');
-  const bl = DY.detailsBlocks(['Fozilxon Fargona', 'Iqbol Fargona'], info);
-  eq(bl.length, 1, 'nothing known about Iqbol → no block');
-  ok(bl[0].includes('🤝 Kelishilgan: Delpin olib boraman') && bl[0].includes('📦 Qoldiq: Delpin 2 ta (04.12)') && bl[0].includes('📝 Egasi Fozil aka'), bl[0]);
-  const ch = DY.chunks('head', Array.from({ length: 30 }, (_, i) => `${i}. ` + 'x'.repeat(300)));
-  ok(ch.length >= 3 && ch.every(t => t.length <= 3900) && ch[0].startsWith('head'), 'split into Telegram messages');
-});
-
-Deno.test('05.12 plan at 8:50: built for every agent, kept for the CRM, sent once to the linked one (pinned + details)', async () => {
-  reset(); state.owner = 'own1'; M._resetDay();
-  E.set('TEAM_PLAN_AT', '00:00'); E.set('TEAM_PLAN_UNTIL', '23:59'); E.set('TEAM_DAY_REPORT_AT', '00:00');
-  state.profiles[A] = { role: 'agent', is_active: true };
-  const sunday = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', weekday: 'short' }).format(new Date()) === 'Sun';
-  try {
-    const sent = await M.planTick();
-    if (sunday) { eq(sent, 0, 'not on Sunday'); return; }
-    eq(state.team_day_plans.length, 1, 'one plan (B is a supervisor, not an agent)');
-    const p = state.team_day_plans[0];
-    eq([p.user_id, p.chat_id, p.owner_id, p.supervisor_id, !!p.sent_at], [A, 100, 'own1', 'sup1', true]);
-    ok(p.text.startsWith('📋 Bugungi ish rejasi, Fozil aka') && state.sent.some((x: any) => x.text === p.text), 'the CRM keeps exactly what the agent got');
-    ok(Array.isArray(p.data.lines) && p.data.lines.every((l: any) => 'debt' in l && 'ask' in l), 'lines for the CRM');
-    ok(calls.some(c => c.url.endsWith('/pinChatMessage')), 'pinned');
-    const s1 = state.sent.length;
-    eq(await M.planTick(), 0, 'not twice'); eq(state.sent.length, s1);
-    // the day report about the last working day — once, for the CRM, with a few lines to the owner's JUMAVOY
-    withOwner();
-    const n1 = await M.dayReportTick();
-    eq(n1, 1); eq(state.team_day_reports.length, 1);
-    const rep = state.team_day_reports[0];
-    eq([rep.user_id, rep.owner_id, rep.agent, rep.day], [A, 'own1', 'Fozil Agentov', R.aboutDay(today)]);
-    ok(rep.data && rep.data.totals && Array.isArray(rep.data.clients), 'built');
-    eq(await M.dayReportTick(), 0, 'once a day');
-  } finally { E.delete('TEAM_PLAN_AT'); E.delete('TEAM_PLAN_UNTIL'); E.delete('TEAM_DAY_REPORT_AT'); delete state.owner; }
-});
-
-Deno.test('05.12 «На проверке»: agents\' facts wait for the owner — no repeats, a newer value sets the older waiting one aside', async () => {
-  reset(); state.owner = 'own1'; M._resetReview(); M._resetDay();
-  try {
-    const ctx = { user_id: A, agent: 'Fozil', day: today, client: 'Iqbol Fargona' };
-    eq(await M.saveRivals([{ competitor: 'Mannol', product: '5W-30 4л', price: 9.5, currency: 'USD' }], ctx), 1);
-    eq((state.competitor_info || []).length, 0, 'nothing in the base yet');
-    eq(state.kb_pending.length, 1); eq([state.kb_pending[0].kind, state.kb_pending[0].owner_id, state.kb_pending[0].status ?? 'new'], ['rival', 'own1', 'new']);
-    eq(await M.saveRivals([{ competitor: 'MANNOL', product: '5w30 4Л', price: 9.5, currency: 'USD' }], ctx), 0, 'the same again → not queued twice');
-    eq(await M.saveRivals([{ competitor: 'Mannol', product: '5W-30 4л', price: 10, currency: 'USD' }], ctx), 1);
-    eq(state.kb_pending.map((r: any) => r.status ?? 'new'), ['auto', 'new'], 'the older waiting price is set aside');
-    // already in the base → skipped; a new value → waits with the id it will replace and the old value to show
-    state.competitor_info = [{ id: 50, owner_id: 'own1', brand: 'ZIC', product: 'X7 5W-30', kind: 'price', side: 'buy', region: '', price: 12, currency: 'USD', detail: '', replaced_by: null }];
-    eq(await M.saveRivals([{ competitor: 'ZIC', product: 'X7 5W-30', price: 12, currency: 'USD' }], ctx), 0, 'identical to the base');
-    await M.saveRivals([{ competitor: 'ZIC', product: 'X7 5W-30', price: 13, currency: 'USD' }], ctx);
-    const z = state.kb_pending.at(-1);
-    eq([z.old_ids, z.prev], [[50], 'ZIC · X7 5W-30 · $12']);
-  } finally { delete state.owner; }
-});

@@ -1131,3 +1131,21 @@ Deno.test('05.12 «На проверке»: agents\' facts wait for the owner �
     eq([z.old_ids, z.prev], [[50], 'ZIC · X7 5W-30 · $12']);
   } finally { delete state.owner; }
 });
+
+// 05.12 (owner): «заявки клиентов» — the client's concrete wish, our price by code, the 3-a-day line, the day report totals
+Deno.test('client wants: parsed, our price by code, rows, day line, decision text, day totals', async () => {
+  const d = V.parseVisit(JSON.stringify({ talk: 'x', wants: [{ product: 'Golden Booster Purple 5W-30 4L', qty: '2 karobka', price: 20, currency: 'USD', note: 'ZIC arzon' }, { product: '' }] }))!;
+  eq(d.wants.length, 1);
+  eq(V.ourPrice('Golden Booster Purple 5W-30 4L'), { price: 29.32, item: 'Golden Booster Purple 5W-30 4L' });
+  eq(V.ourPrice('5W-30'), null); // many products — no single price
+  const rows = V.wantRows(d, { id: 7, user_id: 'u', agent: 'Ali', chat_id: 5, day: '2026-12-05', client: 'Gps nom', crm_client: 'Fargona Ali' }, { supervisor_id: 's', owner_id: 'o' });
+  eq([rows[0].client, rows[0].want_price, rows[0].our_price, rows[0].report_id, rows[0].owner_id], ['Fargona Ali', 20, 29.32, 7, 'o']);
+  eq(V.wantsDayLine(2).includes('2/3'), true);
+  eq(V.wantsDayLine(3).includes('bajarildi'), true);
+  eq(V.wantToldText({ status: 'ok', client: 'A', product: 'GB 5W-30', want_price: 20, ok_price: 22, currency: 'USD', answer: '' }).includes('$22'), true);
+  eq(V.visitQuestions({ agent: 'Ali', client: 'A', started_at: '2026-12-05T05:00:00Z', ended_at: null, minutes: 6 }, { debt: null, due: 0, late: false, last_buy: null, linko: '' } as any).includes('⭐'), true);
+  const DY = await import('./day.ts');
+  const rep = DY.dayReport({ day: '2026-12-05', agent: 'Ali', cab: { clients: [] }, linko: null, planned: null,
+    visits: [{ client: 'A', status: 'done', started_at: '2026-12-05T05:00:00Z', data: { ...d, is_report: true } }, { client: 'B', status: 'done', started_at: '2026-12-05T06:00:00Z', data: { ...d, is_report: true, wants: [] } }] });
+  eq([rep.totals.wants, rep.wants.length, rep.wants[0].client], [1, 1, 'A']);
+});

@@ -88,6 +88,7 @@ export function checklistText(cab: any, x: Extra, today: string) {
   });
   const rest = lines.slice(MAX_DETAILED).map(l => l.client);
   out.push(`🗺 Marshrut: ${route.length} ta mijoz${debtSum > 0.5 ? `, qarz jami ${usd(debtSum)}` : ''}\n\n` + body.join('\n') + (rest.length ? `\n… yana: ${rest.join(', ')}` : ''));
+  out.push("⭐ Kunlik vazifa: kamida 3 ta mijozdan aynan nima olmoqchi ekanini bilib keling — qaysi moy, nechta, qaysi narxda. Rahbariyat ko'rib chiqib javob beradi.");
   out.push("Har bir mijozdan keyin qisqa ovozli hisobot yuboring 🎤. Savol bo'lsa — yozing.");
   let t = out.join('\n\n');
   if (t.length > 4000) t = t.slice(0, 3990).replace(/\n[^\n]*$/, '') + '\n…';

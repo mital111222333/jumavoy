@@ -75,6 +75,7 @@ export function dayReport(o: DayIn) {
         competitors: (Array.isArray(d.competitors) ? d.competitors : []).slice(0, 8).map((c: any) => ({ brand: clip(c.competitor || c.brand, 120), product: clip(c.product, 160), price: c.price ?? null, currency: c.currency || null, kind: c.kind || '', note: clip(c.note, 200) })),
         problems: (Array.isArray(d.problems) ? d.problems : []).slice(0, 6).map((x: any) => clip(x, 300)),
         requests: (Array.isArray(d.requests) ? d.requests : []).slice(0, 6).map((x: any) => clip(x, 300)),
+        wants: (Array.isArray(d.wants) ? d.wants : []).slice(0, 6).map((w: any) => ({ product: clip(w.product, 160), qty: clip(w.qty, 60), price: w.price ?? null, currency: w.currency || 'USD', note: clip(w.note, 300) })),
       };
       if (!e.report) e.report = r;
       else { // a second visit the same day: words are added, the newer order / payment / next step win when given
@@ -84,6 +85,7 @@ export function dayReport(o: DayIn) {
         if (r.order && r.order.made != null) e.report.order = r.order;
         if (r.payment && (r.payment.paid != null || r.payment.promise_amount != null || r.payment.promise_date)) e.report.payment = r.payment;
         e.report.competitors = [...e.report.competitors, ...r.competitors].slice(0, 10);
+        e.report.wants = [...e.report.wants, ...r.wants.filter((w: any) => !e.report.wants.some((x: any) => x.product.toLowerCase() === w.product.toLowerCase()))].slice(0, 8);
         e.report.problems = [...new Set([...e.report.problems, ...r.problems])]; e.report.requests = [...new Set([...e.report.requests, ...r.requests])];
       }
       if (Number.isFinite(+d.score) && d.score !== null) e.score = e.score == null ? +d.score : Math.max(e.score, +d.score);
@@ -107,13 +109,14 @@ export function dayReport(o: DayIn) {
   const clients = [...by.values()].filter(e => e.status).sort((a, b) => (a.time || '99').localeCompare(b.time || '99') || a.client.localeCompare(b.client));
   const touched = new Set(clients.filter(e => e.status !== 'crm').map(e => nkey(e.client)));
   const skipped = [...new Set((o.planned || []).filter(p => !SELF.test(p) && !touched.has(nkey(p))))];
-  const promises: any[] = [], steps: any[] = [], problems: string[] = [], requests: string[] = [];
+  const promises: any[] = [], steps: any[] = [], problems: string[] = [], requests: string[] = [], wants: any[] = [];
   for (const e of clients) {
     const r = e.report; if (!r) continue;
     if (r.payment && (r.payment.promise_amount || r.payment.promise_date)) promises.push({ client: e.client, amount: r.payment.promise_amount, currency: r.payment.currency, date: r.payment.promise_date });
     if (r.next) steps.push({ client: e.client, next: r.next, date: r.next_date });
     for (const p of r.problems) problems.push(`${e.client}: ${p}`);
     for (const p of r.requests) requests.push(`${e.client}: ${p}`);
+    for (const w of r.wants || []) wants.push({ client: e.client, ...w });
   }
   const scored = clients.filter(e => e.score != null);
   const disc = (Array.isArray(o.cab?.disc?.days) ? o.cab.disc.days : []).find((x: any) => x?.day === o.day) || null;
@@ -129,8 +132,9 @@ export function dayReport(o: DayIn) {
     promised: r2(promises.filter(p => p.currency !== 'UZS').reduce((s, p) => s + n(p.amount), 0)),
     score: scored.length ? Math.round(scored.reduce((s, e) => s + n(e.score), 0) / (scored.length * 7) * 100) : null,
     first: disc?.first || null,
+    wants: new Set(wants.map(w => w.client)).size, wants_n: wants.length, // 05.12: clients whose concrete wish he brought (target WANTS_DAY a day)
   };
-  return { day: o.day, agent: o.agent, totals, clients, skipped, promises, steps, problems: problems.slice(0, 20), requests: requests.slice(0, 20), linko: o.linko != null };
+  return { day: o.day, agent: o.agent, totals, clients, skipped, promises, steps, problems: problems.slice(0, 20), requests: requests.slice(0, 20), wants, linko: o.linko != null };
 }
 export type DayReport = ReturnType<typeof dayReport>;
 
@@ -140,7 +144,7 @@ const dm = (d: string) => `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}`;
 export function digestLine(reps: DayReport[], day: string, link = '') {
   const t = reps.reduce((s, r) => ({ v: s.v + r.totals.visited, o: s.o + r.totals.orders, p: s.p + r.totals.paid, nr: s.nr + r.totals.no_report }), { v: 0, o: 0, p: 0, nr: 0 });
   const lines = [`📋 Отчёт за ${dm(day)} готов: агентов ${reps.length}, визитов ${t.v}, заказы ${usd(t.o)}, оплаты ${usd(t.p)}${t.nr ? `, без отчёта ${t.nr}` : ''}.`];
-  for (const r of [...reps].sort((a, b) => b.totals.orders - a.totals.orders)) lines.push(`• ${String(r.agent).split(/\s+/)[0]}: ${r.totals.visited}${r.totals.planned != null ? '/' + r.totals.planned : ''} виз., ${usd(r.totals.orders)} / ${usd(r.totals.paid)}${r.totals.score != null ? `, полнота ${r.totals.score}%` : ''}${r.totals.no_report ? `, без отчёта ${r.totals.no_report}` : ''}`);
+  for (const r of [...reps].sort((a, b) => b.totals.orders - a.totals.orders)) lines.push(`• ${String(r.agent).split(/\s+/)[0]}: ${r.totals.visited}${r.totals.planned != null ? '/' + r.totals.planned : ''} виз., ${usd(r.totals.orders)} / ${usd(r.totals.paid)}${r.totals.score != null ? `, полнота ${r.totals.score}%` : ''}, заявки ${r.totals.wants || 0}/3${r.totals.no_report ? `, без отчёта ${r.totals.no_report}` : ''}`);
   if (link) lines.push(`Подробно — в CRM: ${link}`);
   return lines.join('\n');
 }

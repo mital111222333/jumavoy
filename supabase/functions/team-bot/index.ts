@@ -1609,13 +1609,44 @@ async function visitNext(row: any, cab: any, d: any, full: string): Promise<{ te
   if (!saved?.length) return { text: 'Qabul qildim ✅', kb: V.visitFollowKb(row.id) };
   if (k) return { text: V.visitAskText(d, k), kb: V.visitAskKb(row.id, d, k) };
   const ok = await finishVisit(saved[0], cab);
-  return { text: ok ? V.visitDoneText(row.crm_client || row.client, d) : 'Qabul qildim ✅' };
+  return { text: ok ? V.visitDoneText(row.crm_client || row.client, d, ok.wants) : 'Qabul qildim ✅' };
 }
-export async function finishVisit(row: any, cab: any | null) {
+// 05.12 (owner): the client's wishes of this report → client_wants (the leaders decide in the CRM); how many he has today.
+// The report's own rows are replaced (a report finished again does not double them); null — the table is not there yet.
+export async function saveWants(row: any, d: any): Promise<number | null> {
+  if (!Array.isArray(d?.wants)) return null;
+  const who = row.chat_id ? await whoIs(row.chat_id).catch(() => null) : null;
+  const b = await baseOf(row.user_id).catch(() => null);
+  const rows = V.wantRows(d, row, { supervisor_id: who?.supervisor_id || null, owner_id: b?.owner || null });
+  const del = await sb(`client_wants?report_id=eq.${row.id}&status=eq.new`, { method: 'DELETE' }).then(() => true, e => { console.warn('wants: clear', redact(e.message)); return false; });
+  if (!del) return null;
+  if (rows.length) {
+    const have = ((await sb(`client_wants?report_id=eq.${row.id}&select=product`).catch(() => [])) || []).map((x: any) => String(x.product).toLowerCase());
+    const fresh = rows.filter((r: any) => !have.includes(String(r.product).toLowerCase())); // a decided one stays as it is
+    if (fresh.length) await sb('client_wants', { method: 'POST', body: fresh }).catch(e => console.warn('wants: save', redact(e.message)));
+  }
+  const all = (await sb(`client_wants?user_id=eq.${row.user_id}&day=eq.${row.day}&select=client`).catch(() => null));
+  return Array.isArray(all) ? new Set(all.map((x: any) => x.client)).size : null; // clients with a wish today
+}
+// the leaders' decision (CRM «⭐ Заявки» → want_decide) goes to the agent's JUMAVOY once
+export async function wantsTick() {
+  const rows = (await sb(`client_wants?status=in.(ok,no)&told_at=is.null&decided_at=gte.${q(new Date(Date.now() - 3 * 864e5).toISOString())}&select=*&order=decided_at&limit=30`).catch(() => null)) || [];
+  let sent = 0;
+  for (const w of rows) {
+    const c = await sb(`client_wants?id=eq.${w.id}&told_at=is.null&decided_at=eq.${q(w.decided_at)}`, { method: 'PATCH', prefer: 'return=representation', body: { told_at: nowIso() } }).catch(() => []);
+    if (!c?.length) continue;
+    const chat = w.chat_id || (await sb(`team_users?user_id=eq.${w.user_id}&select=chat_id`).catch(() => []))?.[0]?.chat_id;
+    if (chat && await whoIs(chat)) { await say(chat, V.wantToldText(w)).catch(e => console.warn('wants: tell', redact((e as Error).message))); sent++; }
+  }
+  return sent;
+}
+export async function finishVisit(row: any, cab: any | null): Promise<false | { wants: number | null }> {
   const d = hasVisitData(row) ? V.score({ ...row.data }) : null; // the final score of the seven points (CRM: «полнота отчётов»)
   const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), flags: V.visitFlags(row.facts, d, n(row.minutes)), ...(d ? { data: d } : {}) } }).catch(() => []);
   if (!done?.length) return false;
+  let wants: number | null = null;
   if (d) {
+    wants = await saveWants({ ...row, ...done[0] }, d).catch(e => { console.warn('wants', redact((e as Error).message)); return null; });
     const client = row.crm_client || row.client;
     const facts = V.visitClientFacts(client, d, row.agent, row.day);
     if (facts.length) await saveClientFacts({ ...row, about: row.day }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
@@ -1629,7 +1660,7 @@ export async function finishVisit(row: any, cab: any | null) {
     const at = d.next && d.next_date && d.next_date >= todayStr() ? localToUtc(`${d.next_date}T09:00`) : null;
     if (at && at.getTime() > Date.now()) await sb('team_reminders', { method: 'POST', body: [{ chat_id: row.chat_id, due_at: at.toISOString(), text: `➡️ ${client}: ${d.next} (o'tgan tashrifda o'zingiz aytgan edingiz)`, repeat: 'none' }] }).catch(() => {});
   }
-  return true;
+  return { wants };
 }
 async function visitButton(cq: any, chatId: number, who: any, data: string) {
   const answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: cq.id, text: text.slice(0, 190) });
@@ -1665,7 +1696,8 @@ async function visitButton(cq: any, chatId: number, who: any, data: string) {
     }
     await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } });
     await answer('Yuborilyapti…');
-    return say(chatId, (await finishVisit(row, await cabinetOf(who.user_id))) ? V.visitDoneText(client, hasVisitData(row) ? row.data : null) : 'Hisobot allaqachon yuborilgan ✅');
+    const fin = await finishVisit(row, await cabinetOf(who.user_id));
+    return say(chatId, fin ? V.visitDoneText(client, hasVisitData(row) ? row.data : null, fin.wants) : 'Hisobot allaqachon yuborilgan ✅');
   }
   return answer();
 }
@@ -2009,6 +2041,7 @@ async function tick() {
   await dayReportTick().catch(e => console.warn('day report', redact((e as Error).message)));
   await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
   await visitTick().catch(e => console.warn('visit', redact((e as Error).message)));
+  await wantsTick().catch(e => console.warn('wants tick', redact((e as Error).message)));
   const due = (await sb(`team_reminders?sent_at=is.null&due_at=lte.${q(new Date().toISOString())}&order=due_at&limit=50`)) || [];
   let sent = 0;
   for (const r of due) {

@@ -2931,3 +2931,25 @@ D.test('05.12 🎯 collection autopilot: a goal, what came in, the rest split by
   assert(/oʻchirildi/.test((await M.TOOLS.collect_goal.run(db, { action: 'stop' }, ctx)).text), 'stop');
   eq(await M.collectBrief(db, 111), '', 'closed → not in the brief');
 });
+
+D.test('05.12 📊 the week reviewed: this week vs the same days before, agents, own tasks, 3 decisions with buttons; Saturday routine', async () => {
+  DB.ai_outbox.length = 0; DB.ai_tasks = [];
+  const db = await M.loadDB(true), ctx = { chatId: 111 };
+  const w = M.weekNumbers(db);
+  assert(w.from <= w.to && w.agents.some((a: any) => a.agent === AG1), 'numbers: ' + JSON.stringify(w.agents));
+  GEM = () => say(JSON.stringify([{ title: "Fozilxondan $200 muddati o'tgan qarzni olish", why: 'muddati oʻtgan $200', agent: 'Adhamjon', client: 'Fozilxon Fargona' }, { title: 'Narxlarni yangilash', why: 'raqobat' }]));
+  const r = await M.TOOLS.week_review.run(db, {}, ctx);
+  assert(/📊 HAFTA YAKUNI/.test(r.text) && /🎯 KEYINGI HAFTAGA 3 QAROR/.test(r.text) && /\(Adxamjon Umarov\)/.test(r.text) && /🙋 Siz:/.test(r.text), r.text);
+  const id = DB.ai_messages.filter((x: any) => String(x.tools || '').startsWith('wk:111:')).at(-1).id;
+  const press = (data: string) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 77700 + Math.floor(Math.random() * 1e5), callback_query: { id: 'q', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 9, text: 'x' } } }) }));
+  await press(`wk:ag:${id}`);
+  assert(DB.ai_outbox.some((o: any) => o.kind === 'crm_task' && o.target === AG1), 'agent task draft');
+  await press(`wk:tk:${id}`);
+  eq(DB.ai_tasks.map((t: any) => t.title), ['Narxlarni yangilash'], 'only the decision without an agent goes to the board');
+  await press(`wk:tk:${id}`); eq(DB.ai_tasks.length, 1, 'once');
+  // the routine: on Saturday at 18:00 by default, other days not
+  const cfg = { builtin: {}, quiet: null, custom: [], seq: 0 };
+  assert(M.builtinDue(cfg, { date: '2026-12-05', time: '18:10' }).some((x: any) => x.key === 'week:2026-12-05'), 'Saturday');
+  assert(!M.builtinDue(cfg, { date: '2026-12-04', time: '18:10' }).some((x: any) => x.name === 'week'), 'not Friday');
+  GEM = () => say('ok');
+});

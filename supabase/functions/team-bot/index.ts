@@ -24,6 +24,7 @@ import * as VOC from './vocab.ts';
 import * as P from './price.ts';
 import * as KB from './kb.ts';
 import * as PL from './plan.ts';
+import * as DY from './day.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
@@ -56,6 +57,16 @@ const CFG = {
   sbKey: () => env('SUPABASE_SERVICE_ROLE_KEY'),
   tz: () => env('TZ_NAME', 'Asia/Tashkent'),
   dayLimit: () => { const v = parseInt(env('TEAM_DAILY_LIMIT'), 10); return Number.isFinite(v) && v > 0 ? v : 500; },
+};
+
+// 05.12: the plan of the day (8:50) and the report about yesterday (9:00) — see dayReportTick / planTick
+const DCFG = {
+  report: () => env('TEAM_DAY_REPORT', 'on') !== 'off',
+  reportAt: () => R.hhmm(env('TEAM_DAY_REPORT_AT'), '09:00'),
+  plan: () => env('TEAM_PLAN', 'on') !== 'off',
+  planAt: () => R.hhmm(env('TEAM_PLAN_AT'), '08:50'),
+  planUntil: () => R.hhmm(env('TEAM_PLAN_UNTIL'), '14:00'), // a plan not delivered by then (Telegram down) is not sent any more
+  crm: () => `${env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, '')}#/daily`,
 };
 
 // ───────────────────────────── helpers ─────────────────────────────
@@ -525,7 +536,8 @@ export const TOOLS: Record<string, Tool> = {
     description: 'Утренний план агента на сегодня: цифры периода, маршрут дня с долгами, кого дожимать, оплаты на сегодня и просрочка. Также «включи / выключи утренний план» (on=true/false)',
     parameters: { type: 'object', properties: { on: { type: 'boolean', description: 'только если агент просит включить (true) или выключить (false) утреннюю рассылку' } } },
     run: async (cab, a, { chatId }) => {
-      if (a.on === false || a.on === true) { await setSetting(chatId, 'morning', a.on ? '' : 'off'); return { ok: true, morning_plan: a.on ? `включён, каждый день в ${CFG.morningHour()}:00 (кроме воскресенья)` : 'выключен' }; }
+      // 05.12 (owner): the plan comes to every agent at 8:50 and the supervisor sees the same — it is not switched off
+      if (a.on === false || a.on === true) return { ok: false, morning_plan: `план приходит каждый день в ${DCFG.planAt()} (кроме воскресенья), его видит и руководитель — отключить нельзя` };
       return { plan_text: await checklistOf(chatId, cab), note: 'покажи plan_text как есть' };
     },
   },
@@ -946,21 +958,43 @@ export async function planExtra(userId: string, cab: any): Promise<PL.Extra> {
     const base = await sb(`competitor_info?owner_id=eq.${b.owner}&replaced_by=is.null&seen_day=gte.${R.addDays(day, -120)}&${orEq('client', route)}&order=seen_day.desc&select=client,brand,product,price,currency,seen_day`).catch(() => []);
     for (const c of base || []) rivals.unshift({ client: c.client, brand: c.brand, product: c.product, price: c.price, currency: c.currency, day: c.seen_day });
   }
-  return { planned, steps, rivals };
+  // 05.12: what to know about each route client — what was agreed for today, the last visit, the stock left there, the dossier
+  // (only the owner-approved dossier; his own past reports as they are)
+  const dos = route.length ? ((await dossierRows(route).catch(() => [])) || []) : [];
+  const info = DY.infoOf((vprev || []).filter((r: any) => r.day >= R.addDays(day, -60)), dos, route, day);
+  return { planned, steps, rivals, info } as PL.Extra & { info: Record<string, DY.Info> };
+}
+// the plan of one agent: the pinned checklist, the details per client (more messages), the data for the CRM copy
+export async function planFor(userId: string, cab: any) {
+  const day = todayStr();
+  const x: any = await planExtra(userId, cab).catch(e => { console.warn('plan: extra', redact((e as Error).message)); return {}; });
+  const text = PL.checklistText(cab, x, day);
+  const L = PL.planLines(cab, x, day), info = x.info || {};
+  const details = DY.chunks('📇 Mijozlar haqida — nimani bilish kerak:', DY.detailsBlocks(L.route, info));
+  const data = { day, src: L.src, kpi: cab?.kpi || null, target: cab?.day || null, days_left: cab?.period?.days_left ?? null, top: L.top.map(l => ({ client: l.client, why: l.first })),
+    lines: L.lines.map(l => ({ ...l, info: info[l.client] || null })) };
+  return { text, details, data };
 }
 export async function checklistOf(chatId: number, cab: any) {
   const who = await whoIs(chatId);
-  const x = who ? await planExtra(who.user_id, cab).catch(e => { console.warn('plan: extra', redact((e as Error).message)); return {}; }) : {};
-  return PL.checklistText(cab, x, todayStr());
+  if (!who) return PL.checklistText(cab, {}, todayStr());
+  return (await planFor(who.user_id, cab)).text;
 }
-export async function sendPlan(chatId: number, cab: any, quiet = false) {
-  const r = await tg('sendMessage', { chat_id: chatId, text: await checklistOf(chatId, cab), reply_markup: planKb(), disable_web_page_preview: true, disable_notification: quiet });
+async function sendPinned(chatId: number, text: string, details: string[], quiet = false) {
+  const r = await tg('sendMessage', { chat_id: chatId, text, reply_markup: planKb(), disable_web_page_preview: true, disable_notification: quiet });
   const id = n(r?.result?.message_id); if (!id) return 0;
   const old = n((await setting(chatId, 'pin')).split(':')[1]);
   if (old && old !== id) await tg('unpinChatMessage', { chat_id: chatId, message_id: old });
   await tg('pinChatMessage', { chat_id: chatId, message_id: id, disable_notification: true });
   await setSetting(chatId, 'pin', `${todayStr()}:${id}`);
+  for (const t of details) await tg('sendMessage', { chat_id: chatId, text: t, disable_web_page_preview: true, disable_notification: true });
   return id;
+}
+export async function sendPlan(chatId: number, cab: any, quiet = false) {
+  const who = await whoIs(chatId);
+  if (!who) return sendPinned(chatId, PL.checklistText(cab, {}, todayStr()), [], quiet);
+  const p = await planFor(who.user_id, cab);
+  return sendPinned(chatId, p.text, p.details, quiet);
 }
 export async function refreshPlan(chatId: number, cab: any, messageId = 0) {
   const [d, id] = (await setting(chatId, 'pin')).split(':');
@@ -1005,8 +1039,8 @@ const HELP = `Men sizning kabinetingiz boʻyicha javob beraman (matn yoki ovozli
 • Eslab qol: …
 
 📋 Chapdagi «Doska» — oʻz vazifalaringiz · 👛 /hamyon — xarajat va kirimlaringiz
-/plan — bugungi reja (ertalab ${CFG.morningHour()}:00 da oʻzi keladi; /morning off — oʻchirish)
-/hisobot — ertalabki hisobot rahbarga (savollar har kuni ertalab oʻzi keladi, ovozli xabar bilan javob bering)
+/plan — bugungi ish rejasi (har kuni ${DCFG.planAt()} da oʻzi keladi)
+Har bir mijozdan keyin — qisqa ovozli hisobot 🎤 (ertalabki hisobot endi kerak emas)
 /voice on|off|auto — ovozli javoblar, /new — yangi suhbat, /limit — bugungi limit, /unlink — botni kabinetdan uzish.
 Я отвечаю и по-русски.`;
 
@@ -1041,8 +1075,7 @@ export async function handle(u: any): Promise<unknown> {
   if (vc) { const m0 = (vc[1] || '').toLowerCase(); if (m0) await setSetting(chatId, 'voice', m0 === 'auto' ? '' : m0); const cur = m0 || await setting(chatId, 'voice') || 'auto';
     return say(chatId, `🔊 Ovozli javob: ${cur === 'on' ? 'har doim' : cur === 'off' ? "o'chirilgan" : 'ovozli savolga — ovoz bilan'}.\nГолосовые ответы: ${cur === 'on' ? 'всегда' : cur === 'off' ? 'выключены' : 'на голосовое — голосом'}.\n/voice on · /voice off · /voice auto`); }
   const mo = text.match(/^\/morning\s*(on|off)?/i);
-  if (mo) { if (mo[1]) await setSetting(chatId, 'morning', mo[1].toLowerCase() === 'off' ? 'off' : ''); const off = (await setting(chatId, 'morning')) === 'off';
-    return say(chatId, off ? "☀️ Ertalabki reja o'chirildi. Yoqish: /morning on\nУтренний план выключен." : `☀️ Ertalabki reja har kuni ${CFG.morningHour()}:00 da keladi (yakshanbadan tashqari). O'chirish: /morning off\nУтренний план приходит в ${CFG.morningHour()}:00.`); }
+  if (mo) return say(chatId, `☀️ Bugungi ish rejasi har kuni ${DCFG.planAt()} da keladi (yakshanbadan tashqari) — rahbar ham ko'radi. Hozir olish: /plan\nПлан на день приходит каждый день в ${DCFG.planAt()}; сейчас — /plan.`);
   if (/^\/limit/.test(text)) { const k = await usage(chatId); return say(chatId, `Bugun: ${k} / ${CFG.dayLimit()} soʻrov.\nСегодня: ${k} из ${CFG.dayLimit()} вопросов к ИИ. Лимит обновляется в полночь.`); }
   if (/^\/unlink/.test(text)) { await sb(`team_users?chat_id=eq.${chatId}`, { method: 'DELETE' }); WHO.delete(chatId); return say(chatId, 'Bot kabinetdan uzildi. / Бот отключён от кабинета.'); }
   if (await usage(chatId) >= CFG.dayLimit()) return say(chatId, `Bugungi limit tugadi (${CFG.dayLimit()} soʻrov). Ertaga davom etamiz.\nЛимит вопросов на сегодня исчерпан — до завтра.`);
@@ -1050,6 +1083,7 @@ export async function handle(u: any): Promise<unknown> {
   if (!cab) return say(chatId, 'Kabinetingiz hali tayyor emas — rahbaringiz CRMni yangilashi kerak.\nКабинет ещё не опубликован — его обновляет CRM руководителя.');
   if (/^\/(plan|reja)\b/i.test(text)) { await sendPlan(chatId, cab); return; }
   if (/^\/(hisobot|otchet)\b/i.test(text)) {
+    if (!RCFG.on()) return say(chatId, "Ertalabki hisobot endi kerak emas ✅ Kechagi ish tashrif hisobotlaringizdan o'zi yig'iladi — har bir mijozdan keyin qisqa ovozli hisobot yuboring.\nУтренний отчёт больше не нужен: вчерашний день собирается сам из отчётов после визитов.");
     if (await askReport(chatId)) return;
     const open = await openReport(who.user_id);
     return say(chatId, open ? "Hisobot ochiq — ovozli xabar bilan javob bering, keyin «✅ Yuborish».\nОтчёт открыт — ответьте голосовым." : "Bugungi hisobot allaqachon yuborilgan ✅\nСегодняшний отчёт уже отправлен.", open ? R.questionsKb() : undefined);
@@ -1107,6 +1141,8 @@ export async function handle(u: any): Promise<unknown> {
     try { rr = rep2 ? await reportStep(chatId, cab, rep2, said) : await visitStep(chatId, cab, vis2, said); }
     catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis2 ? V.visitFollowKb(vis2.id) : R.followKb() }; }
     if (rr) {
+      // 04.12: the voice itself stays in Telegram — the report keeps its file_id, MitalCRM plays it (🎧) next to the text
+      if (v) await addVoice(tg2.kind, (tg2.row as any)?.id, v);
       // 03.12: a written answer (often Telegram's own speech-to-text) loses the audio the brand check listens to —
       // ask for a voice once per report, only for a real answer, not «ha» / a number
       if (!v && text.trim().length >= 25) {
@@ -1146,8 +1182,37 @@ export function voiceModeAsk(text: string): '' | 'on' | 'auto' {
 export const VOICE_HINT ="💡 Hisobotni ovozli xabar bilan yuboring — bot ovozni eshitib, brendlar va mijoz nomlarini aniqroq yozadi. Matn ham qabul qilindi ✅\n💡 Отчёт лучше голосовым — бот слушает запись и точнее пишет бренды и имена клиентов. Текст тоже принят ✅";
 
 // ───────────────────────────── the cabinet asks for a link code (agent signed in with his login) ─────────────────────────────
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, x-tg-init', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, x-tg-init', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
 const json = (v: any, status = 200) => new Response(JSON.stringify(v), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+// ───────────── 04.12: the agent's voice in MitalCRM — only the Telegram file_id is kept (migration 20261204000002_team_voices.sql) ─────────────
+// one voice of a report answer → reports.voices [{ t: "08:41", fid, sec }]; no table/RPC yet → the report goes on without it
+export function voiceEntry(v: any, time = localParts().time) { return v?.file_id ? { t: time, fid: String(v.file_id), sec: Math.round(n(v.duration)) } : null; }
+async function addVoice(kind: string, id: any, v: any) {
+  const e = voiceEntry(v); if (!e || !id || (kind !== 'rep' && kind !== 'vr')) return;
+  await sb('rpc/team_voice_add', { method: 'POST', body: { p_kind: kind, p_id: id, p_voice: e } }).catch(err => console.warn('voice: keep', redact((err as Error).message)));
+}
+// GET ?act=voice&k=vr|rep&id=<report id>&i=<n> with the viewer's own login: the row is read WITH that login, so RLS decides who
+// may listen (owner / his supervisors — never another agent); a file_id from outside is never taken, only the one stored in the row
+export async function voiceApi(req: Request, url: URL) {
+  const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!tok) return json({ error: 'Войдите в CRM' }, 401);
+  const k = url.searchParams.get('k'), id = Number(url.searchParams.get('id')), i = Number(url.searchParams.get('i') || 0);
+  const table = k === 'rep' ? 'team_reports' : k === 'vr' ? 'team_visit_reports' : '';
+  if (!table || !Number.isInteger(id) || id <= 0 || !Number.isInteger(i) || i < 0 || i > 200) return json({ error: 'bad request' }, 400);
+  const anon = env('SUPABASE_ANON_KEY');
+  if (!anon) return json({ error: 'no anon key' }, 503);
+  const r = await fetchT(`${CFG.sbUrl()}/rest/v1/${table}?id=eq.${id}&select=voices`, { headers: { apikey: anon, Authorization: 'Bearer ' + tok } });
+  if (r.status === 401) return json({ error: 'Сессия устарела — войдите снова' }, 401);
+  const row = r.ok ? ((await r.json().catch(() => [])) || [])[0] : null;
+  const fid = row?.voices?.[i]?.fid;
+  if (!fid) return json({ error: 'Голосового нет или нет доступа' }, 404);
+  const f = await tg('getFile', { file_id: fid });
+  if (!f.ok) return json({ error: 'Telegram больше не отдаёт это голосовое' }, 410);
+  const a = await fetchT(`https://api.telegram.org/file/bot${CFG.tg()}/${f.result.file_path}`, {}, 30000);
+  if (!a.ok) return json({ error: 'Telegram не ответил — попробуйте ещё раз' }, 502);
+  return new Response(a.body, { headers: { ...CORS, 'Content-Type': 'audio/ogg', 'Cache-Control': 'private, max-age=86400' } });
+}
 export async function linkApi(req: Request) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!tok) return json({ error: 'Войдите в кабинет по логину' }, 401);
@@ -1179,7 +1244,9 @@ export async function linkApi(req: Request) {
 // corrected by a Flash model (polishPrompt); every piece is kept with its time in team_reports.transcript; reports and the
 // agents' chat older than KEEP_DAYS (186, six months) are deleted once a day — the database does not grow.
 const RCFG = {
-  on: () => env('TEAM_REPORT', 'on') !== 'off',
+  // 05.12 (owner): agents no longer give the morning report — the report about yesterday is built by itself (dayReportTick).
+  // TEAM_MORNING_REPORT=on brings the 8:30 questions back.
+  on: () => env('TEAM_MORNING_REPORT', 'off') === 'on',
   at: () => R.hhmm(env('TEAM_REPORT_AT'), R.REPORT_AT),
   remind: () => R.hhmm(env('TEAM_REPORT_REMIND'), R.REPORT_REMIND),
   deadline: () => R.hhmm(env('TEAM_REPORT_DEADLINE'), R.REPORT_DEADLINE),
@@ -1329,11 +1396,51 @@ async function saveClientFacts(row: any, cab: any, d: R.Extract, given?: any[]) 
   const crm = new Set(clientsOf(cab).map(c => c.name)), scope = owner ? `owner_id=eq.${owner}` : `chat_id=eq.${chat}`;
   const names = [...new Set(facts.map(f => f.client).filter(Boolean))];
   const cur = names.length ? (await sb(`ai_client_info?${scope}&replaced_by=is.null&${orEq('client', names)}&select=id,client,category,subject,party,side,price,detail`)) || [] : [];
+  // 05.12: the owner checks first — the facts wait in «На проверке» (kb_pending); identical to the base or to what already waits
+  // → skipped; a newer value of the same thing → the older waiting one is set aside («auto»)
+  if (owner && REVIEW()) {
+    const waiting = await pendingOf(owner, 'fact');
+    if (waiting) {
+      const plan = KB.factPlan(facts, [...cur, ...waiting]);
+      await pend(plan.map(p => ({ kind: 'fact', client: p.row.client, row: { ...p.row, chat_id: chat, crm_client: crm.has(p.row.client) ? p.row.client : null }, old: p.old, prev: prevText(cur, p.old, factText) })),
+        { owner, agent: row.agent || '', user_id: row.user_id, day: row.day, src: row.visit_id ? 'visit' : 'report' });
+      return;
+    }
+  }
   for (const p of KB.factPlan(facts, cur)) {
     const ins = await sb('ai_client_info', { method: 'POST', prefer: 'return=representation', body: { ...p.row, chat_id: chat, owner_id: owner, crm_client: crm.has(p.row.client) ? p.row.client : null, source: 'bot' } });
     const id = ins?.[0]?.id;
     if (id && p.old.length) await sb(`ai_client_info?id=in.(${p.old.join(',')})`, { method: 'PATCH', body: { replaced_by: id } });
   }
+}
+// ── «На проверке» (05.12, owner): what agents bring waits for the owner's OK in kb_pending (MitalCRM migration
+// 20261205000001_review_day_plan.sql, CRM page «На проверке»). Rows of the base carry positive ids; rows still waiting take part in
+// the no-repeat rules as negative ids — so a fact already waiting is not queued twice, and a newer value sets the older waiting
+// one aside. TEAM_KB_REVIEW=off — straight into the base as before. No table yet → straight into the base too.
+const REVIEW = () => env('TEAM_KB_REVIEW', 'on') !== 'off';
+export async function pendingOf(owner: string, kind: string): Promise<any[] | null> {
+  const r = await sb(`kb_pending?owner_id=eq.${owner}&kind=eq.${kind}&status=eq.new&select=id,row&order=id&limit=3000`).catch(e => { console.warn('review: read', redact(e.message)); return null; });
+  return r === null ? null : r.map((x: any) => ({ ...x.row, id: -x.id }));
+}
+let REVIEW_T = { at: 0, v: false };
+export async function reviewTable() {
+  if (Date.now() - REVIEW_T.at < 10 * 60e3) return REVIEW_T.v;
+  const v = await sb('kb_pending?select=id&limit=1').then(() => true, () => false);
+  REVIEW_T = { at: Date.now(), v }; return v;
+}
+export const _resetReview = () => { REVIEW_T = { at: 0, v: false }; }; // tests only
+const whoLess = (s: any) => String(s || '').replace(/(^|\s*·\s*)(со слов агента|с фото агента)[^·]*$/i, '').trim();
+const priceOf = (r: any) => (r.price != null && r.price !== '' ? R.money(+r.price, r.currency === 'UZS' ? 'UZS' : 'USD') : '');
+const factText = (r: any) => [r.subject, r.party, priceOf(r), whoLess(r.detail)].filter(Boolean).join(' · ');
+const rivalText = (r: any) => [r.brand, r.product, priceOf(r), whoLess(r.detail)].filter(Boolean).join(' · ');
+const prevText = (cur: any[], old: number[], f: (r: any) => string) => cur.filter(c => old.includes(c.id)).map(f).join('\n').slice(0, 1000) || null;
+export async function pend(items: { kind: string; client: string; row: any; old: number[]; prev?: string | null }[], ctx: { owner: string; agent: string; user_id: string | null; day: string; src: string }) {
+  if (!items.length) return 0;
+  const aside = [...new Set(items.flatMap(i => i.old.filter(x => x < 0).map(x => -x)))];
+  const rows = items.map(i => ({ status: 'new', owner_id: ctx.owner, kind: i.kind, client: String(i.client || '').slice(0, 200), agent: ctx.agent, user_id: ctx.user_id, day: ctx.day, src: ctx.src, row: i.row, old_ids: i.old.filter(x => x > 0), prev: i.prev || null }));
+  const ok = await sb('kb_pending', { method: 'POST', body: rows }).then(() => true, e => { console.warn('review: save', redact(e.message)); return false; });
+  if (ok && aside.length) await sb(`kb_pending?id=in.(${aside.join(',')})&status=eq.new`, { method: 'PATCH', body: { status: 'auto' } }).catch(e => console.warn('review: aside', redact(e.message)));
+  return ok ? rows.length : 0;
 }
 // ── the competitor base (04.12, owner): prices, promos, discounts, contract terms of the competitors, from the agents' words and
 // photos → competitor_info of the owner's CRM (MitalCRM migration 20261204000001_rivals_photos.sql; page «Конкуренты»).
@@ -1356,6 +1463,12 @@ export async function saveRivals(list: any[], ctx: { user_id: string; agent: str
   if (!rows.length) return 0;
   const cur = await sb(`competitor_info?owner_id=eq.${b.owner}&replaced_by=is.null&select=id,brand,product,kind,side,region,price,currency,detail&limit=5000`).catch(e => { console.warn('rivals: read', redact(e.message)); return null; });
   if (cur === null) return 0; // the table is not there yet (the migration is not applied)
+  // 05.12: into «На проверке» first (see saveClientFacts); the owner's OK writes competitor_info
+  if (REVIEW()) {
+    const waiting = await pendingOf(b.owner, 'rival');
+    if (waiting) return pend(KB.rivalPlan(rows, [...cur, ...waiting]).map(p => ({ kind: 'rival', client: p.row.client || '', row: p.row, old: p.old, prev: prevText(cur, p.old, rivalText) })),
+      { owner: b.owner, agent: ctx.agent || '', user_id: ctx.user_id, day: ctx.day, src: ctx.photo ? 'photo' : 'visit' });
+  }
   let saved = 0;
   for (const p of KB.rivalPlan(rows, cur)) {
     const ins = await sb('competitor_info', { method: 'POST', prefer: 'return=representation', body: p.row }).catch(e => { console.warn('rivals: save', redact(e.message)); return null; });
@@ -1395,12 +1508,17 @@ export async function photoToBase(chatId: number, who: any, cab: any, m: any): P
   const upText = await up.text().catch(() => '');
   if (!up.ok) { console.warn('photo: upload', up.status, redact(upText)); return null; } // no bucket yet → the assistant answers as before
   const agent = cab.agent || who.name || '', brand = p.brands[0] || String(p.facts[0]?.competitor || '');
-  const okRow = await sb('kb_photos', { method: 'POST', body: { owner_id: b.owner, kind: p.about === 'client' ? 'client' : 'rival', client, crm_client: names.includes(client) ? client : null, brand: brand.slice(0, 120), path, caption: (p.caption || caption).slice(0, 300), agent, user_id: who.user_id, source: 'bot', day } }).then(() => true, e => { console.warn('photo: row', redact(e.message)); return false; });
+  const photoRow = { kind: p.about === 'client' ? 'client' : 'rival', client, crm_client: names.includes(client) ? client : null, brand: brand.slice(0, 120), path, caption: (p.caption || caption).slice(0, 300), agent, day };
+  // 05.12: the photo waits for the owner's OK too («На проверке»); without the table — straight into the base as before
+  const review = REVIEW() && await reviewTable();
+  const okRow = review
+    ? (await pend([{ kind: 'photo', client, row: photoRow, old: [] }], { owner: b.owner, agent, user_id: who.user_id, day, src: 'photo' })) > 0
+    : await sb('kb_photos', { method: 'POST', body: { owner_id: b.owner, ...photoRow, user_id: who.user_id, source: 'bot' } }).then(() => true, e => { console.warn('photo: row', redact(e.message)); return false; });
   if (!okRow) return null;
   const saved = p.facts.length ? await saveRivals(p.facts.map((f: any) => ({ ...f, client })), { user_id: who.user_id, agent, day, client, photo: path }, 'с фото агента') : 0;
-  const out = [`📸 Saqladim${client ? ` — ${client}` : ''}${p.caption ? `: ${p.caption}` : ''}`];
+  const out = [`📸 ${review ? 'Qabul qildim' : 'Saqladim'}${client ? ` — ${client}` : ''}${p.caption ? `: ${p.caption}` : ''}`];
   if (p.facts.length) out.push(`🥊 Raqobatchi (${saved ? `${saved} ta yangi yozuv` : "bazada bor, o'zgarish yo'q"}):\n` + p.facts.slice(0, 6).map((f: any) => `• ${[f.competitor, f.product].filter(Boolean).join(' ')}${f.price !== null && f.price !== '' && Number.isFinite(+f.price) ? ` — ${R.money(+f.price, f.currency === 'UZS' ? 'UZS' : 'USD')}` : ''}${f.terms ? ` (${String(f.terms).slice(0, 80)})` : ''}`).join('\n'));
-  out.push('CRM → Клиенты: База клиентов / Конкуренты');
+  out.push(review ? "Rahbar tekshirib tasdiqlagach, bazaga qo'shiladi ✅" : 'CRM → Клиенты: База клиентов / Конкуренты');
   return out.join('\n\n');
 }
 async function promiseReminders(row: any, d: R.Extract) {
@@ -1602,7 +1720,13 @@ export async function updateDossier(row: any, d: any) {
   const client = row.crm_client || names[0];
   const olds = await dossierRows(names);
   if (olds === null) return; // the table is not there yet (migration not applied) — nothing to do
-  const prev = olds.map((r: any) => String(r.notes || '')).filter(Boolean).join('\n');
+  const owner0 = row.user_id ? (await baseOf(row.user_id)).owner : null;
+  // 05.12: the rewritten dossier waits for the owner's OK («На проверке»). A dossier of this client already waiting is the newest
+  // knowledge: the next visit is written on top of it, and that same waiting row is updated (one row per client to check).
+  const review = !!owner0 && REVIEW() && await reviewTable();
+  const waitRow = review ? ((await sb(`kb_pending?owner_id=eq.${owner0}&kind=eq.dossier&status=eq.new&${orEq('client', [...new Set([client, ...names])])}&select=id,row,prev&order=id.desc&limit=1`).catch(() => [])) || [])[0] : null;
+  const approved = olds.map((r: any) => String(r.notes || '')).filter(Boolean).join('\n');
+  const prev = waitRow?.row?.notes ? String(waitRow.row.notes) : approved;
   let text = '';
   try {
     const g = await gemini({ contents: [{ role: 'user', parts: [{ text: V.dossierPrompt(client, prev, d, row.day, row.agent || '') }] }], generationConfig: { temperature: 0.2 } }, { think: 'minimal', ms: 30000 });
@@ -1611,9 +1735,17 @@ export async function updateDossier(row: any, d: any) {
   finally { if (row.chat_id) await usage(row.chat_id, 1); }
   const notes = V.dossierClean(text, prev);
   if (!notes) return;
-  const visits = olds.reduce((s: number, r: any) => s + n(r.visits), 0) + 1;
+  const visits = (waitRow ? n(waitRow.row?.visits) : olds.reduce((s: number, r: any) => s + n(r.visits), 0)) + 1;
   const body: any = { client, notes, visits, last_day: row.day, last_user: row.user_id, updated_at: nowIso() };
-  const owner = row.user_id ? (await baseOf(row.user_id)).owner : null;
+  const owner = owner0;
+  if (review) {
+    const dups = [...new Set([...olds.map((r: any) => r.client), ...(waitRow?.row?.dups || [])].filter((c: string) => c && c !== client))];
+    const r0 = { client, notes, visits, last_day: row.day, last_user: row.user_id, dups };
+    // (approved meanwhile → the PATCH finds nothing, and the new dossier waits as its own row)
+    const upd = waitRow ? await sb(`kb_pending?id=eq.${waitRow.id}&status=eq.new`, { method: 'PATCH', prefer: 'return=representation', body: { row: r0, client, day: row.day, agent: row.agent || '' } }).catch(e => { console.warn('dossier: review', redact(e.message)); return []; }) : [];
+    if (!upd?.length) await pend([{ kind: 'dossier', client, row: r0, old: [], prev: approved || null }], { owner: owner0!, agent: row.agent || '', user_id: row.user_id, day: row.day, src: 'visit' });
+    return;
+  }
   const put = (b: any) => sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates', body: b });
   // owner_id comes with the 04.12 migration; before it the dossier is saved without it
   const saved = await (owner ? put({ ...body, owner_id: owner }).catch(e => /owner_id/.test(String(e.message)) ? put(body) : Promise.reject(e)) : put(body))
@@ -1707,6 +1839,9 @@ export async function cleanup(force = false) {
   await sb(`team_messages?created_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup messages', redact(e.message)));
   await sb(`team_reminders?sent_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reminders', redact(e.message)));
   await sb(`team_visit_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup visits', redact(e.message)));
+  // 05.12: the built reports / plans and what was checked long ago (what still waits for a check is kept)
+  for (const t of ['team_day_reports', 'team_day_plans']) await sb(`${t}?day=lt.${day}`, { method: 'DELETE' }).catch(() => {});
+  await sb(`kb_pending?day=lt.${day}&status=neq.new`, { method: 'DELETE' }).catch(() => {});
 }
 // every minute from TEAM_REPORT_AT to 14:00, not on Sunday
 async function reportTick() {
@@ -1747,13 +1882,119 @@ async function reportTick() {
   await sb(`team_reports?id=in.(${all.map((r: any) => r.id).join(',')})`, { method: 'PATCH', body: { owner_sent_at: nowIso() } });
 }
 
+// ───────────── 05.12 (owner): the report about yesterday (9:00) and the plan of the day (8:50) ─────────────
+// No morning questions any more: the report about the last working day is BUILT from what is already there — the reports after
+// visits, LINKO and the agent's cabinet (day.ts) — for every agent whose supervisor's CRM publishes a cabinet, and kept in
+// team_day_reports for the CRM page «Отчёт за вчера / План на сегодня» (#/daily). At 8:50 every agent gets his plan in this bot
+// (the pinned checklist + what to know about each route client); the very same plan is kept in team_day_plans for the CRM —
+// also for an agent who has not linked the assistant yet (the CRM then shows «не доставлен»).
+// every active agent with a published cabinet: his supervisor, the owner of his CRM and his team-bot chat (if linked)
+export type TeamAgent = { user_id: string; name: string; supervisor_id: string | null; owner: string | null; chat_id: number | null };
+export async function teamAgents(): Promise<TeamAgent[]> {
+  const cabs = (await sb('agent_cabinets?select=agent_id,updated_by')) || [];
+  const ids = cabs.map((c: any) => c.agent_id).filter(uuidOk);
+  if (!ids.length) return [];
+  const [pr, users] = await Promise.all([sb(`profiles?id=in.(${ids.join(',')})&select=id,full_name,linko_name,role,is_active,supervisor_id`), sb('team_users?select=chat_id,user_id')]);
+  const chat = new Map((users || []).map((u: any) => [u.user_id, u.chat_id]));
+  return (pr || []).filter((p: any) => p.role === 'agent' && p.is_active !== false).map((p: any) => ({
+    user_id: p.id as string, name: String(p.linko_name || p.full_name || ''), supervisor_id: (p.supervisor_id || null) as string | null,
+    owner: (cabs.find((c: any) => c.agent_id === p.id)?.updated_by || null) as string | null, chat_id: (chat.get(p.id) || null) as number | null }));
+}
+// the reports of one day; replace — written over the old ones (the CRM's «Пересобрать»), else only the missing ones are added
+export async function buildDayReports(day: string, opt: { users?: string[]; replace?: boolean } = {}) {
+  let agents = await teamAgents();
+  if (opt.users) agents = agents.filter(a => opt.users!.includes(a.user_id));
+  if (!agents.length) return { rows: [] as any[], inserted: 0, visits: [] as any[] };
+  const [file, visits] = await Promise.all([linkoVisits(day),
+    sb(`team_visit_reports?day=eq.${day}&user_id=in.(${agents.map(a => a.user_id).join(',')})&select=user_id,agent,client,crm_client,status,started_at,ended_at,minutes,data,flags`).catch(() => [])]);
+  const rows: any[] = [];
+  for (const a of agents) {
+    const cab = await cabinetOf(a.user_id); if (!cab) continue;
+    const agent = cab.agent || a.name;
+    const data = DY.dayReport({ day, agent, cab, visits: (visits || []).filter((v: any) => v.user_id === a.user_id), linko: R.visitedOf(file, agent), planned: R.plannedOf(file, agent), hm: (iso: string) => localParts(new Date(iso)).time });
+    rows.push({ user_id: a.user_id, supervisor_id: a.supervisor_id, owner_id: a.owner, agent, day, data, built_at: nowIso() });
+  }
+  if (!rows.length) return { rows, inserted: 0, visits: visits || [] };
+  const res = await sb('team_day_reports?on_conflict=user_id,day', { method: 'POST', prefer: `resolution=${opt.replace ? 'merge' : 'ignore'}-duplicates,return=representation`, body: rows });
+  return { rows, inserted: (res || []).length, visits: visits || [] };
+}
+// from 9:00: the report about the last working day (Monday — about Saturday), once; the owner gets a few lines in his JUMAVOY
+let DAYREP = '';
+export async function dayReportTick() {
+  if (!DCFG.report()) return 0;
+  const p = localParts(); if (R.isSunday(p.date) || p.time < DCFG.reportAt()) return 0;
+  const day = R.aboutDay(p.date);
+  if (DAYREP === day) return 0;
+  const have = new Set(((await sb(`team_day_reports?day=eq.${day}&select=user_id`)) || []).map((r: any) => r.user_id));
+  const agents = await teamAgents(), missing = agents.filter(a => !have.has(a.user_id)).map(a => a.user_id);
+  DAYREP = day; // one try a day per function start (an agent without a cabinet would be retried every minute otherwise)
+  if (!missing.length) return 0;
+  const r = await buildDayReports(day, { users: missing });
+  if (!have.size && r.inserted && RCFG.tgDigest()) {
+    const cl = V.completenessText(r.visits.filter((v: any) => ['done', 'missed'].includes(v.status)), day);
+    await ownerSay(DY.digestLine(r.rows.map(x => x.data), day, DCFG.crm()) + (cl ? `\n${cl}` : '')).catch(e => console.warn('day: digest', redact((e as Error).message)));
+  }
+  return r.inserted;
+}
+// from 8:50: every agent's plan is built and kept; a linked agent gets it in the bot (pinned) — a failed send is tried again
+let PLAN_CHECK = { day: '', at: 0, done: false };
+export async function planTick() {
+  if (!DCFG.plan()) return 0;
+  const p = localParts();
+  if (R.isSunday(p.date) || p.time < DCFG.planAt() || p.time >= DCFG.planUntil()) return 0;
+  if (PLAN_CHECK.day === p.date && (PLAN_CHECK.done || Date.now() - PLAN_CHECK.at < 60e3)) return 0;
+  PLAN_CHECK = { day: p.date, at: Date.now(), done: false };
+  const agents = await teamAgents();
+  const rows: any[] = (await sb(`team_day_plans?day=eq.${p.date}&select=id,user_id,chat_id,msg_id,sent_at,text,data`)) || [];
+  for (const a of agents.filter(a => !rows.some(r => r.user_id === a.user_id))) {
+    const cab = await cabinetOf(a.user_id); if (!cab) continue;
+    const pl = await planFor(a.user_id, cab);
+    const ins = await sb('team_day_plans?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
+      body: { user_id: a.user_id, supervisor_id: a.supervisor_id, owner_id: a.owner, agent: cab.agent || a.name, day: p.date, chat_id: a.chat_id, text: pl.text, details: pl.details.join('\n\n'), data: { ...pl.data, msgs: pl.details } } }).catch(e => { console.warn('plan: save', redact(e.message)); return []; });
+    if (ins?.[0]) rows.push(ins[0]);
+  }
+  let sent = 0, waiting = 0;
+  for (const r of rows.filter(r => !r.sent_at)) {
+    const chat = r.chat_id || agents.find(a => a.user_id === r.user_id)?.chat_id; // linked after the plan was built → sent now
+    if (!chat) continue;
+    waiting++;
+    // claimed first: two overlapping ticks never send one plan twice; a failed send gives it back for the next minute
+    const c = await sb(`team_day_plans?id=eq.${r.id}&msg_id=is.null&sent_at=is.null`, { method: 'PATCH', prefer: 'return=representation', body: { msg_id: 0, chat_id: chat } }).catch(() => []);
+    if (!c?.length) continue;
+    const id = (await whoIs(chat)) ? await sendPinned(chat, r.text, Array.isArray(r.data?.msgs) ? r.data.msgs : []).catch(e => { console.warn('plan: send', redact((e as Error).message)); return 0; }) : 0;
+    await sb(`team_day_plans?id=eq.${r.id}`, { method: 'PATCH', body: id ? { msg_id: id, sent_at: nowIso() } : { msg_id: null } }).catch(() => {});
+    if (id) { sent++; waiting--; }
+  }
+  PLAN_CHECK.done = !waiting && agents.every(a => rows.some(r => r.user_id === a.user_id));
+  return sent;
+}
+export const _resetDay = () => { PLAN_CHECK = { day: '', at: 0, done: false }; DAYREP = ''; BASE.clear(); CAB.clear(); }; // tests only
+// the CRM's «Пересобрать отчёт» (#/daily): a manager — every agent, a supervisor — his own agents; checked by his login
+export async function dayApi(req: Request) {
+  const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!tok) return json({ error: 'Войдите в CRM' }, 401);
+  const r = await fetchT(`${CFG.sbUrl()}/auth/v1/user`, { headers: { apikey: CFG.sbKey(), Authorization: 'Bearer ' + tok } });
+  const user = r.ok ? await r.json().catch(() => null) : null;
+  if (!user?.id) return json({ error: 'Сессия устарела — войдите снова' }, 401);
+  const pr = (await sb(`profiles?id=eq.${user.id}&select=role,is_active`))?.[0];
+  if (!pr || pr.is_active === false || !['admin', 'rop', 'supervisor'].includes(pr.role)) return json({ error: 'Нет доступа' }, 403);
+  const b = await req.json().catch(() => ({}));
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(b?.day || '')) && b.day <= todayStr() && b.day >= R.addDays(todayStr(), -R.KEEP_DAYS) ? b.day : R.aboutDay(todayStr());
+  const all = await teamAgents();
+  const mine = pr.role === 'supervisor' ? all.filter(a => a.supervisor_id === user.id || a.owner === user.id) : all;
+  if (!mine.length) return json({ ok: true, built: 0 });
+  for (const a of mine) CAB.delete(a.user_id); // fresh cabinets
+  const res = await buildDayReports(day, { users: mine.map(a => a.user_id), replace: true });
+  return json({ ok: true, day, built: res.rows.length });
+}
+
 // ───────────────────────────── schedule: reminders (pg_cron every minute) ─────────────────────────────
 let HOOKED = false;
 async function ensureWebhook() {
   if (HOOKED) return; HOOKED = true;
   const url = `${CFG.sbUrl()}/functions/v1/team-bot`;
   // the command menu is refreshed once per start of the function (new commands reach bots that were set up earlier)
-  await tg('setMyCommands', { commands: [{ command: 'plan', description: 'Bugungi reja / План на сегодня' }, { command: 'hisobot', description: 'Ertalabki hisobot / Утренний отчёт' }, { command: 'hamyon', description: 'Hamyon / Кошелёк' }, { command: 'help', description: 'Nimalarni bilaman / Что я умею' }, { command: 'voice', description: 'Ovozli javob / Голосовые ответы' }, { command: 'morning', description: 'Ertalabki reja / Утренний план' }, { command: 'new', description: 'Yangi suhbat / Новый разговор' }, { command: 'limit', description: 'Bugungi limit / Лимит на сегодня' }] });
+  await tg('setMyCommands', { commands: [{ command: 'plan', description: 'Bugungi reja / План на сегодня' }, { command: 'hamyon', description: 'Hamyon / Кошелёк' }, { command: 'help', description: 'Nimalarni bilaman / Что я умею' }, { command: 'voice', description: 'Ovozli javob / Голосовые ответы' }, { command: 'new', description: 'Yangi suhbat / Новый разговор' }, { command: 'limit', description: 'Bugungi limit / Лимит на сегодня' }] });
   const info = await tg('getWebhookInfo', {});
   // button presses (callback_query) came in 24.11: a webhook set earlier without them is set again
   if (info?.result?.url === url && (info.result.allowed_updates || []).includes('callback_query')) return;
@@ -1764,6 +2005,8 @@ async function tick() {
   if (!CFG.tg()) return 'no token';
   await ensureWebhook();
   await ensurePlans().catch(e => console.warn('plans', redact((e as Error).message)));
+  await planTick().catch(e => console.warn('plan', redact((e as Error).message)));
+  await dayReportTick().catch(e => console.warn('day report', redact((e as Error).message)));
   await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
   await visitTick().catch(e => console.warn('visit', redact((e as Error).message)));
   const due = (await sb(`team_reminders?sent_at=is.null&due_at=lte.${q(new Date().toISOString())}&order=due_at&limit=50`)) || [];
@@ -1776,13 +2019,7 @@ async function tick() {
     const claimed = await sb(`team_reminders?id=eq.${r.id}&sent_at=is.null&due_at=eq.${q(r.due_at)}`, { method: 'PATCH', prefer: 'return=representation',
       body: step && live ? { due_at: new Date(next).toISOString() } : { sent_at: new Date().toISOString() } }).catch(() => null);
     if (!live || (Array.isArray(claimed) && !claimed.length)) continue;
-    if (r.text === PLAN_MARK) {
-      // the morning plan: not on Sunday, not when the agent or the whole team switched it off, not more than 3 hours late
-      if (!CFG.morning() || RCFG.on() || localParts().wd === 'Sun' || Date.now() - Date.parse(r.due_at) > 3 * 3600e3 || (await setting(r.chat_id, 'morning')) === 'off') continue;
-      const cab = await cabinetOf(live.user_id);
-      if (cab) { await sendPlan(r.chat_id, cab); sent++; } // 📌 pinned at the top of the chat
-      continue;
-    }
+    if (r.text === PLAN_MARK) continue; // 05.12: the plan goes at 8:50 by planTick (old daily rows are removed by ensurePlans)
     await say(r.chat_id, `⏰ Eslatma / Напоминание:\n${r.text}`); sent++;
   }
   await sb(`team_links?expires_at=lt.${q(new Date().toISOString())}`, { method: 'DELETE' }).catch(() => {});
@@ -1801,18 +2038,11 @@ async function refreshPins() {
     if (cab) await refreshPlan(r.chat_id, cab);
   }
 }
-// every linked agent has one daily «§plan» row at the morning hour (created here once, without a new table)
-let PLANS_AT = 0;
+// 05.12: the old daily «§plan» reminder rows (the 8:00 plan) are removed once per function start — planTick sends the plan now
+let PLANS_GONE = false;
 async function ensurePlans() {
-  if (!CFG.morning() || Date.now() - PLANS_AT < 30 * 60e3) return;
-  PLANS_AT = Date.now();
-  const [users, have] = await Promise.all([sb('team_users?select=chat_id'), sb(`team_reminders?text=eq.${q(PLAN_MARK)}&select=chat_id`)]);
-  const got = new Set((have || []).map((r: any) => r.chat_id));
-  const p = localParts(), h = CFG.morningHour();
-  let at = localToUtc(`${p.date}T${pad(h)}:00`)!;
-  if (at.getTime() <= Date.now()) at = localToUtc(`${addDays(p.date, 1)}T${pad(h)}:00`)!;
-  const rows = (users || []).filter((u: any) => !got.has(u.chat_id)).map((u: any) => ({ chat_id: u.chat_id, due_at: at.toISOString(), text: PLAN_MARK, repeat: 'daily' }));
-  if (rows.length) await sb('team_reminders', { method: 'POST', body: rows });
+  if (PLANS_GONE) return; PLANS_GONE = true;
+  await sb(`team_reminders?text=eq.${q(PLAN_MARK)}`, { method: 'DELETE' });
 }
 
 // ───────────────────────────── entry ─────────────────────────────
@@ -1822,6 +2052,8 @@ export async function serve(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
   try {
     if (url.searchParams.get('act') === 'link' && req.method === 'POST') return await linkApi(req);
+    if (url.searchParams.get('act') === 'voice' && req.method === 'GET') return await voiceApi(req, url);
+    if (url.searchParams.get('act') === 'day' && req.method === 'POST') return await dayApi(req);
     if (url.pathname.endsWith('/tasks')) return await miniApi(req, 'tasks');   // the agent's own board (tasks.html)
     if (url.pathname.endsWith('/wallet')) return await miniApi(req, 'wallet'); // the agent's own wallet (wallet.html)
     if (url.searchParams.get('cron')) {

@@ -29,7 +29,7 @@ const MOCK = `(() => { window.__ops = []; window.__errors = []; addEventListener
   ];
   const week = new Date(Date.now() - 7 * 864e5).toISOString();
   window.fetch = async (url, o = {}) => { const b = JSON.parse(o.body || '{}'); __ops.push(b);
-    if (b.op === 'move' || b.op === 'edit') { const t = tasks.find(x => x.id === b.id); const { op, ...p } = b; Object.assign(t, p); if (b.status === 'done') { t.progress = 100; t.done_at = new Date().toISOString(); } if (b.status === 'todo') t.done_at = null; }
+    if (b.op === 'move' || b.op === 'edit') { const t = tasks.find(x => x.id === b.id); const { op, ...p } = b; Object.assign(t, p); if (Array.isArray(b.steps) && b.steps.length && b.progress == null) { const k = Math.round(b.steps.filter(x => x.d).length / b.steps.length * 100); t.progress = k; if (!b.status) { if (k >= 100) { t.status = 'done'; t.done_at = new Date().toISOString(); } else if (k > 0) t.status = 'doing'; } } if (b.status === 'done') { t.progress = 100; t.done_at = new Date().toISOString(); } if (b.status === 'todo') t.done_at = null; }
     if (b.op === 'add') tasks.push({ id: ++id, title: b.title, status: b.status || 'todo', priority: 0, sphere: b.sphere || 'work', progress: 0, due: b.due });
     if (b.op === 'del') tasks = tasks.filter(x => x.id !== b.id);
     await new Promise(r => setTimeout(r, 30));
@@ -139,6 +139,30 @@ await p.type('#aq', 'agent'); await wait(80);
 check('archive search', /Найдено: 1/.test(await p.$eval('#arcMain h2', e => e.textContent)), await p.$eval('#arcMain h2', e => e.textContent));
 await p.tap('[data-view="board"]'); await wait(80);
 check('the returned task is on the board, today', (await colOf(p, 7)) === 'today');
+// the parts of a task (подзадачи): split into 4, tick one → 25 % done, 75 % left; all four → the task is done
+await p.evaluate(() => { document.querySelector('.board').scrollLeft = document.querySelector('.col[data-col="doing"]').offsetLeft - 16; }); await wait(250);
+await p.tap('.card[data-id="6"] .t'); await wait(200);
+check('parts: «Разделить на» shown for a task without parts', await p.$eval('#split', e => !e.hidden));
+await p.click('#split [data-n="4"]'); await wait(150);
+check('split into 4 parts', (await p.$$eval('#steps .step', s => s.length)) === 4 && (await ops(p)).some(o => o.op === 'edit' && o.id === 6 && o.steps?.length === 4));
+await p.click('#steps [data-tick="0"]'); await wait(150);
+const sum = await p.$eval('#stSum', e => e.textContent.replace(/\s+/g, ' '));
+check('one part of 4 → «Выполнено 25% · осталось 75%»', /Выполнено 25%/.test(sum) && /осталось 75%/.test(sum) && /1 из 4/.test(sum), sum);
+check('the slider hides when the parts count the progress', await p.$eval('#pgRow', e => e.hidden));
+await p.$eval('#steps [data-name="1"]', e => { e.value = 'Narxlarni kelishish'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await wait(150);
+check('a part is renamed', (await ops(p)).some(o => o.id === 6 && o.steps?.[1]?.t === 'Narxlarni kelishish'));
+await p.type('#stNew', 'Yakuniy tekshiruv'); await p.keyboard.press('Enter'); await wait(150);
+check('a fifth part is added', (await p.$$eval('#steps .step', s => s.length)) === 5);
+await shot(p, 'steps');
+await p.click('#steps [data-rm="4"]'); await wait(150);
+await p.click('#cancel'); await wait(100);
+const c6 = await p.$eval('.card[data-id="6"]', e => e.textContent.replace(/\s+/g, ' '));
+check('the card shows 1/4 · 25% and the next part', /1\/4 · 25%/.test(c6) && /Дальше: Narxlarni kelishish/.test(c6), c6);
+await shot(p, 'steps-card');
+await p.tap('.card[data-id="6"] .t'); await wait(200);
+for (const i of [1, 2, 3]) { await p.click(`#steps [data-tick="${i}"]`); await wait(120); }
+check('all parts ticked → 100%, the task goes to «Готово»', /Выполнено 100%/.test(await p.$eval('#stSum', e => e.textContent)) && (await colOf(p, 6)) === 'done');
+await p.click('#cancel'); await wait(80);
 check('no page errors', !(await p.evaluate(() => __errors.length)));
 
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button

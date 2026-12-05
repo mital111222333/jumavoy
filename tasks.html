@@ -113,6 +113,30 @@ body[data-view="archive"] .strip{display:none}
 .pill.now,.pill.imp{background:var(--amber-soft);color:var(--amber)}
 .m.rem{color:var(--acc);font-weight:600}
 .pg{width:56px;height:4px;border-radius:99px;background:var(--line2);overflow:hidden}.pg i{display:block;height:100%;background:var(--amber);border-radius:99px}
+.nx{margin-top:5px;font-size:12px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nx b{font-weight:600;color:var(--mut)}
+/* the parts of a task (подзадачи) in the card sheet */
+.sum{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.sum-t{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums}
+.sum-t b{font-size:22px;font-weight:700;color:var(--tx);letter-spacing:-.02em}
+.sum-t .ok{color:var(--green)}
+.bar{height:8px;border-radius:99px;background:var(--line2);overflow:hidden}.bar i{display:block;height:100%;background:var(--amber);border-radius:99px;transition:width .35s var(--ease)}
+.bar.full i{background:var(--green)}
+.steps{display:flex;flex-direction:column;gap:6px}
+.steps:empty{display:none}
+.step{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 10px}
+.step .chk{flex-basis:24px;height:24px}.step .chk .i{width:14px;height:14px}
+.step.on .chk{background:var(--green);border-color:var(--green);color:#fff}
+.step input{flex:1;min-width:0;border:0;background:none;outline:none;padding:6px 0;color:var(--tx)}
+.step.on input{color:var(--mut);text-decoration:line-through}
+.step .num{flex:none;font-size:12px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums;min-width:14px}
+.sx{flex:none;width:30px;height:30px;border:0;background:none;border-radius:8px;color:var(--mut);display:grid;place-items:center}
+.sx:hover{background:var(--red-soft);color:var(--red)}
+.st-add input{width:100%;border:1px dashed var(--line2);background:none;border-radius:12px;padding:10px 12px;outline:none;color:var(--tx)}
+.st-add input:focus{border-style:solid;border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
+.split{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--mut)}
+.split button{border:1px solid var(--line2);background:var(--card);border-radius:9px;min-width:38px;padding:6px 10px;font-weight:600;color:var(--tx2)}
+.split button:hover{border-color:var(--acc);color:var(--acc)}
 .later{display:flex;align-items:center;gap:8px;margin:8px 4px 0;font-size:12px;font-weight:600;color:var(--mut)}
 .later::before,.later::after{content:"";flex:1;height:1px;background:var(--line2)}
 .empty{margin:2px 0;padding:18px 14px;text-align:center;color:var(--mut);font-size:13px;line-height:1.45;border:1.5px dashed var(--line2);border-radius:13px}
@@ -274,6 +298,12 @@ body.drag,body.drag *{cursor:grabbing!important}
   <div class="sh-top"><input name="title" class="ttl-in" maxlength="300" required placeholder="Название задачи"><button type="button" class="icon-btn sm" id="cancel" aria-label="Закрыть"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="fld"><span class="lbl">Когда</span><div class="seg" id="segSt"></div></div>
   <label class="fld"><span class="lbl">Срок</span><input name="due" type="date"></label>
+  <div class="fld" id="stRow"><span class="lbl">Части задачи</span>
+    <div class="sum" id="stSum" hidden></div>
+    <div class="steps" id="steps"></div>
+    <div class="st-add"><input id="stNew" maxlength="200" placeholder="+ Добавить часть" enterkeyhint="done"></div>
+    <div class="split" id="split">Разделить на <button type="button" data-n="2">2</button><button type="button" data-n="3">3</button><button type="button" data-n="4">4</button><button type="button" data-n="5">5</button><button type="button" data-n="6">6</button> частей</div>
+  </div>
   <div class="fld" id="pgRow"><span class="lbl">Прогресс <b id="pv">0%</b></span><input name="progress" type="range" min="0" max="100" step="10" aria-label="Прогресс"></div>
   <div class="fld"><span class="lbl">Сфера</span><div class="seg" id="segSph"></div></div>
   <div class="fld"><span class="lbl">Важность</span><div class="seg" id="segPr"></div></div>
@@ -400,7 +430,9 @@ body.drag,body.drag *{cursor:grabbing!important}
   try { const h = ME && JSON.parse(ls.get(HK) || 'null'); if (Array.isArray(h)) { hist = new Map(h.map(t => [t.id, t])); histReady = true; } } catch { /* no cache */ }
   syncHist();
   const run = (body, ok) => api(body).then(() => toast(ok)).catch(e => toast('⚠️ ' + e.message));
-  const findTask = id => tasks.find(x => x.id === id) || (hist.has(id) ? { ...hist.get(id), status: 'done', progress: 100 } : null);
+  // the parts of a task: [{ t, d }]; the share of ticked ones is the task's progress (the server counts the same)
+  const pctOf = S => S.length ? Math.round(S.filter(s => s.d).length / S.length * 100) : 0;
+  const findTask = id =>tasks.find(x => x.id === id) || (hist.has(id) ? { ...hist.get(id), status: 'done', progress: 100 } : null);
 
   // optimistic: the card moves at once, the server confirms (or the board is redrawn from its answer).
   // Between horizons the date changes: Сегодня → today, Неделя → until Sunday, Месяц → no date (or the later one it had)
@@ -412,7 +444,10 @@ body.drag,body.drag *{cursor:grabbing!important}
     let body;
     if (col === 'doing' || col === 'done') {
       body = { op: 'move', id, status: col }; t.status = col;
-      if (col === 'done') { t.progress = 100; t.done_at = new Date().toISOString(); hist.set(id, slim(t)); } else { t.done_at = null; hist.delete(id); }
+      if (col === 'done') {
+        t.progress = 100; t.done_at = new Date().toISOString(); hist.set(id, slim(t));
+        if (Array.isArray(t.steps) && t.steps.length) { t.steps = t.steps.map(s => ({ ...s, d: true })); body = { op: 'edit', id, status: 'done', steps: t.steps }; } // all its parts done too
+      } else { t.done_at = null; hist.delete(id); }
     } else {
       const we = wkEnd(), open = t.status === 'todo';
       const due = col === 'today' ? today : col === 'week' ? (open && t.due > today && t.due <= we ? t.due : we) : (t.due && t.due > we ? t.due : null);
@@ -442,10 +477,13 @@ body.drag,body.drag *{cursor:grabbing!important}
     if (done) m.push(`<span class="m">${ico('check')}${tashDay(t.done_at) === today ? 'сегодня' : dShort(tashDay(t.done_at))}, ${hm(t.done_at)}</span>`);
     else if (t.remind) m.push(`<span class="m rem">${ico('bell')}${t.remind.sent && !t.remind.repeat ? 'было ' : ''}${remAt(t.remind.at)}${t.remind.repeat ? ico('repeat') : ''}</span>`);
     else if (t.due) m.push(`<span class="m${late ? ' pill late' : now ? ' pill now' : ''}">${ico('clock')}${late ? 'просрочено · ' + dShort(t.due) : now ? 'сегодня' : dueText(t.due)}</span>`);
-    if (col === 'doing' && t.progress > 0) m.push(`<span class="m"><span class="pg"><i style="width:${t.progress}%"></i></span>${t.progress}%</span>`);
+    const S = !done && Array.isArray(t.steps) && t.steps.length ? t.steps : null, sd = S ? S.filter(s => s.d).length : 0;
+    if (S) m.push(`<span class="m" title="Выполнено частей: ${sd} из ${S.length}"><span class="pg"><i style="width:${pctOf(S)}%"></i></span>${sd}/${S.length} · ${pctOf(S)}%</span>`);
+    else if (col === 'doing' && t.progress > 0) m.push(`<span class="m"><span class="pg"><i style="width:${t.progress}%"></i></span>${t.progress}%</span>`);
+    const next = S && S.find(s => !s.d), nx = next ? `<div class="nx"><b>Дальше:</b> ${esc(next.t)}</div>` : '';
     if (t.note) m.push(`<span class="m" title="Есть описание">${ico('note')}</span>`);
     if (!SPH[filter]) m.push(`<span class="m"><span class="dot" style="--sc:${sphOf(t)[1]}"></span>${sphOf(t)[0]}</span>`);
-    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb"><div class="t">${esc(t.title)}</div><div class="meta">${m.join('')}</div></div></article>`;
+    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb"><div class="t">${esc(t.title)}</div>${nx}<div class="meta">${m.join('')}</div></div></article>`;
   }
   function colSub(k, L) {
     if (k === 'today') { const late = L.today.filter(t => t.due && t.due < today).length; return cap(fd(today, { weekday: 'long', day: 'numeric', month: 'long' })) + (late ? ` · <b class="late">просрочено: ${late}</b>` : ''); }
@@ -661,7 +699,7 @@ body.drag,body.drag *{cursor:grabbing!important}
     if (v === 'today') ef.due.value = today;
     else if (v === 'week') ef.due.value = d > today && d <= we ? d : we;
     else if (v === 'month') ef.due.value = d > we ? d : '';
-    $('#pgRow').hidden = v !== 'doing';
+    $('#pgRow').hidden = v !== 'doing' || steps.length > 0;
   }
   [$('#segSt'), $('#segPr'), $('#segSph')].forEach(box => { box.onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; segSet(box, b.dataset.v); if (box.id === 'segSt') onWhen(b.dataset.v); haptic('sel'); }; });
   ef.due.oninput = () => { const v = $('#segSt').dataset.v; if (['today', 'week', 'month'].includes(v)) segSet($('#segSt'), bucket({ status: 'todo', due: ef.due.value })); };
@@ -671,10 +709,55 @@ body.drag,body.drag *{cursor:grabbing!important}
     ef.progress.value = t.progress || 0; $('#pv').textContent = (t.progress || 0) + '%';
     seg($('#segSt'), COLS.map(c => [c.k, c.name]), bucket(t)); seg($('#segPr'), PR, String(t.priority || 0));
     seg($('#segSph'), Object.entries(SPH).map(([k, v]) => [k, `<span class="dot" style="--sc:${v[1]}"></span>${v[0]}`]), SPH[t.sphere] ? t.sphere : 'work');
-    $('#pgRow').hidden = bucket(t) !== 'doing';
+    steps = Array.isArray(t.steps) ? t.steps.map(s => ({ t: s.t, d: !!s.d })) : []; $('#stNew').value = '';
+    drawSteps();
     sheet.classList.add('on'); haptic('light');
     if (matchMedia('(pointer:fine)').matches) setTimeout(() => ef.title.focus(), 50);
   }
+  // ── the parts (подзадачи): a tick is saved at once, the summary on top says how much is done and how much is left.
+  // With parts the progress comes from them (the slider hides); all parts ticked → the task is done
+  let steps = [];
+  function drawSteps() {
+    const n = steps.length, d = steps.filter(s => s.d).length, pct = pctOf(steps);
+    $('#stSum').hidden = !n;
+    $('#stSum').innerHTML = n ? `<div class="sum-t"><span>Выполнено <b class="${pct === 100 ? 'ok' : ''}">${pct}%</b></span><span>${pct === 100 ? 'всё сделано 🎉' : `осталось <b>${100 - pct}%</b>`}</span></div><div class="bar${pct === 100 ? ' full' : ''}"><i style="width:${pct}%"></i></div><div class="sum-t"><span>${d} из ${n} ${plural(n, 'части', 'частей', 'частей')} готово</span></div>` : '';
+    $('#steps').innerHTML = steps.map((s, i) => `<div class="step${s.d ? ' on' : ''}"><button type="button" class="chk" data-tick="${i}" aria-label="${s.d ? 'Снять отметку' : 'Отметить часть выполненной'}" aria-pressed="${s.d}">${ico('check')}</button><span class="num">${i + 1}</span><input data-name="${i}" maxlength="200" value="${esc(s.t)}" aria-label="Название части ${i + 1}"><button type="button" class="sx" data-rm="${i}" aria-label="Удалить часть">${ico('x')}</button></div>`).join('');
+    $('#split').hidden = n > 0;
+    $('#pgRow').hidden = n > 0 || $('#segSt').dataset.v !== 'doing';
+  }
+  // saved right away (not only by «Сохранить»): the card on the board and the bot's plan follow each tick
+  function saveSteps(msg) {
+    if (!editing) return;
+    const t = tasks.find(x => x.id === editing.id) || editing, pct = pctOf(steps), was = t.status;
+    t.steps = steps.map(s => ({ ...s }));
+    if (steps.length) {
+      t.progress = pct;
+      if (pct >= 100) { t.status = 'done'; t.done_at = new Date().toISOString(); hist.set(t.id, slim(t)); }
+      else if (pct > 0 && was !== 'doing') { t.status = 'doing'; t.done_at = null; hist.delete(t.id); }
+      editing.status = t.status; editing.progress = t.progress;
+      segSet($('#segSt'), bucket(t));
+    }
+    drawSteps(); render();
+    const done = t.status === 'done' && was !== 'done';
+    if (done) haptic('ok');
+    run({ op: 'edit', id: t.id, steps: t.steps }, done ? 'Все части выполнены — задача готова!' : msg);
+  }
+  $('#stRow').addEventListener('click', e => {
+    const tk = e.target.closest('[data-tick]'), rm = e.target.closest('[data-rm]'), sp = e.target.closest('[data-n]');
+    if (tk) { const s = steps[+tk.dataset.tick]; s.d = !s.d; haptic(s.d ? 'medium' : 'sel'); saveSteps(s.d ? `Часть выполнена · ${pctOf(steps)}%` : `Отметка снята · ${pctOf(steps)}%`); }
+    else if (rm) { steps.splice(+rm.dataset.rm, 1); haptic('light'); saveSteps('Часть удалена'); }
+    else if (sp) { const n = +sp.dataset.n; steps = [...Array(n)].map((_, i) => ({ t: `Часть ${i + 1}`, d: false })); haptic('medium'); saveSteps(`Разделено на ${n} ${plural(n, 'часть', 'части', 'частей')}`); }
+  });
+  $('#steps').addEventListener('change', e => { const i = e.target.dataset && e.target.dataset.name; if (i == null) return; const v = e.target.value.trim(); if (!v || v === steps[+i].t) { e.target.value = steps[+i].t; return; } steps[+i].t = v; saveSteps('Название части сохранено'); });
+  $('#steps').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.name != null) { e.preventDefault(); e.target.blur(); } });
+  $('#stNew').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return; e.preventDefault();
+    const v = e.target.value.trim(); if (!v) return;
+    if (steps.length >= 30) return toast('Не больше 30 частей');
+    steps.push({ t: v, d: false }); e.target.value = ''; haptic('light'); saveSteps('Часть добавлена');
+    setTimeout(() => $('#stNew').focus(), 0);
+  });
+  $('#stNew').addEventListener('blur', e => { const v = e.target.value.trim(); if (v && steps.length < 30) { steps.push({ t: v, d: false }); e.target.value = ''; saveSteps('Часть добавлена'); } });
   const close = () => { sheet.classList.remove('on'); editing = null; };
   sheet.onclick = e => { if (e.target === sheet) close(); };
   $('#cancel').onclick = close;
@@ -683,7 +766,8 @@ body.drag,body.drag *{cursor:grabbing!important}
     e.preventDefault(); if (!editing) return;
     const v = $('#segSt').dataset.v, st = v === 'doing' || v === 'done' ? v : 'todo', was = editing.status || 'done', id = editing.id;
     const body = { op: 'edit', id, title: ef.title.value, note: ef.note.value, due: ef.due.value || null, priority: +$('#segPr').dataset.v, sphere: $('#segSph').dataset.v };
-    if (st !== was) body.status = st; else if (st === 'doing' && +ef.progress.value !== (editing.progress || 0)) body.progress = +ef.progress.value;
+    if (steps.length) body.steps = steps; // with parts the progress is theirs; «Готово» ticks them all
+    if (st !== was) body.status = st; else if (st === 'doing' && !steps.length && +ef.progress.value !== (editing.progress || 0)) body.progress = +ef.progress.value;
     if (st !== 'done') hist.delete(id); else if (hist.has(id)) hist.set(id, { ...hist.get(id), title: body.title.trim() || hist.get(id).title, note: body.note, sphere: body.sphere, priority: body.priority, due: body.due });
     close(); run(body, st === 'done' && was !== 'done' ? 'Готово!' : 'Сохранено');
   };

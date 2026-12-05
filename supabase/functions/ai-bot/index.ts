@@ -1020,7 +1020,8 @@ async function withRemind(chatId: number, rows: any[], pre?: any[]) {
 }
 const dueTag = (t: any, today = todayStr()) => !t.due || t.status === 'done' ? '' : t.due < today ? ` · ⚠️ просрочено (${dm(t.due)})` : t.due === today ? ' · 📌 сегодня' : ` · до ${dm(t.due)}`;
 const remTag = (t: any) => t.remind && t.status !== 'done' ? ` · ⏰ ${nowTime(t.remind.at)}${t.remind.repeat ? ' 🔁' : ''}` : '';
-const taskLine = (t: any) => `#${t.id} ${PRIO[t.priority || 0]}${t.title}${t.remind ? remTag(t) : dueTag(t)}${t.status === 'doing' && t.progress > 0 ? ` · ${t.progress}%` : ''}${sphTag(t.sphere)}`;
+const stepsTag = (t: any) => Array.isArray(t.steps) && t.steps.length ? ` · ☑ ${t.steps.filter((s: any) => s.d).length}/${t.steps.length}` : '';
+const taskLine = (t: any) => `#${t.id} ${PRIO[t.priority || 0]}${t.title}${t.remind ? remTag(t) : dueTag(t)}${t.status === 'doing' && t.progress > 0 ? ` · ${t.progress}%` : ''}${t.status !== 'done' ? stepsTag(t) : ''}${sphTag(t.sphere)}`;
 export const progressBar = (pct: number, w = 10) => '▓'.repeat(Math.round(pct / 100 * w)) + '░'.repeat(w - Math.round(pct / 100 * w));
 export function boardText(rows: any[], sphere?: string) {
   const by = (s: string) => rows.filter(r => r.status === s), done = by('done').length, total = rows.length;
@@ -1050,6 +1051,9 @@ async function taskAdd(chatId: number, a: any) {
   pinSoon(chatId);
   return row;
 }
+// a task's parts from the board: [{ t: name, d: done }], at most 30, empty names dropped (migration 20261205000003)
+export const taskSteps = (list: any[]) => list.map((s: any) => ({ t: String(s?.t ?? s ?? '').trim().slice(0, 200), d: !!s?.d })).filter(s => s.t).slice(0, 30);
+export const stepsPct = (steps: { d: boolean }[]) => steps.length ? Math.round(steps.filter(s => s.d).length / steps.length * 100) : 0;
 // one change of a task; the status follows the progress (100 % → done, >0 → in progress) and the other way round
 async function taskPatch(chatId: number, id: number, a: any, pin = true) {
   const now = new Date().toISOString(), p: any = { updated_at: now };
@@ -1059,12 +1063,16 @@ async function taskPatch(chatId: number, id: number, a: any, pin = true) {
   if (a.priority != null) p.priority = Math.max(0, Math.min(2, Math.round(n(a.priority))));
   if (a.sphere) p.sphere = sphereOf(a.sphere);
   let st = TASK_ST.includes(a.status) ? a.status : undefined;
+  // the parts of a task (подзадачи): the progress is the share of ticked parts, the status follows it below
+  const steps = Array.isArray(a.steps) ? taskSteps(a.steps) : null;
+  if (steps) { p.steps = steps; if (steps.length && a.progress == null) a = { ...a, progress: stepsPct(steps) }; }
   if (a.progress != null) { p.progress = Math.max(0, Math.min(100, Math.round(n(a.progress)))); if (!st) st = p.progress >= 100 ? 'done' : p.progress > 0 ? 'doing' : undefined; }
   if (st) {
     p.status = st;
     if (st === 'doing') { p.started_at = now; p.done_at = null; }
     if (st === 'done') { p.done_at = now; p.progress = 100; }
     if (st === 'todo') { p.done_at = null; p.started_at = null; if (a.progress == null) p.progress = 0; }
+    if (st === 'done' && steps?.length) p.steps = steps.map(s => ({ ...s, d: true })); // «готово» ticks every part
   }
   const rows = await sb(`ai_tasks?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'PATCH', body: p, prefer: 'return=representation' });
   if (pin && rows?.[0]) pinSoon(chatId);

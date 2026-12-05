@@ -2789,3 +2789,55 @@ D.test('05.12: every photo / voice of the chat is remembered and sent back as a 
   assert(none.error, 'no voice → honest «not found», no random file: ' + JSON.stringify(none));
   eq(M.shownText('qisqa' + M.HID + 'toliq hisobot'), 'qisqa', 'the hidden full report never reaches the chat');
 });
+
+D.test('05.12 board + wallet awareness: parts by words, the snapshot in every answer, deadline and money warnings', async () => {
+  DB.ai_tasks = []; DB.ai_wallet = []; DB.ai_events.length = 0; DB.ai_memory.length = 0; M.lifeForget(111);
+  DB.ai_messages = DB.ai_messages.filter((r: any) => !String(r.tools || '').startsWith('trips:'));
+  const ctx = { chatId: 111 }, T = M.TOOLS, today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date());
+  const tomorrow = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10);
+  // a task with parts from the chat
+  const a = await T.task_add.run(null, { title: 'Командировка Наманган', due: tomorrow, steps: ['Билеты', 'Гостиница', 'Аванс', 'Встреча с агентами', 'Отчёт'] }, ctx);
+  eq(a.steps.length, 5, 'five parts'); assert(/⬜ 2\. Гостиница/.test(M.TPL.task_add(a)), M.TPL.task_add(a));
+  const s = await T.task_set.run(null, { query: 'командировка', step_done: ['гостиница', '1'] }, ctx);
+  eq([s.status, s.progress, s.steps_done, s.steps_left.join('|')], ['doing', 40, 2, 'Аванс|Встреча с агентами|Отчёт'], 'ticked by name and number: ' + JSON.stringify(s));
+  assert(/Части: 2 из 5 · осталось: Аванс/.test(M.TPL.task_set(s)), M.TPL.task_set(s));
+  const bad = await T.task_set.run(null, { id: a.id, step_done: ['самолёт'] }, ctx);
+  assert(/Не нашёл часть «самолёт»/.test(bad.error) && bad.steps.length === 5, "unknown part → asks back with the list: " + JSON.stringify(bad));
+  const s2 = await T.task_set.run(null, { id: a.id, step_add: ['Бензин'], step_undo: ['билеты'] }, ctx);
+  eq([s2.steps_total, s2.steps_done, s2.progress], [6, 1, 17], 'added and unticked');
+  // the wallet: usual spending ~100 000 a day, little left
+  for (let i = 1; i <= 10; i++) DB.ai_wallet.push({ id: 9000 + i, chat_id: 111, kind: 'expense', amount: 100000, currency: 'UZS', category: 'Еда', sphere: 'personal', trip: null, note: '', day: new Date(Date.parse(today) - i * 864e5).toISOString().slice(0, 10) });
+  DB.ai_wallet.push({ id: 9100, chat_id: 111, kind: 'income', amount: 1150000, currency: 'UZS', category: 'Зарплата', sphere: 'personal', trip: null, note: '', day: new Date(Date.parse(today) - 10 * 864e5).toISOString().slice(0, 10) });
+  M.lifeForget(111);
+  const d = await M.lifeData(111);
+  eq([d.tasks.length, d.all.UZS.balance, d.pace.UZS], [1, 150000, 100000], 'snapshot: ' + JSON.stringify({ all: d.all, pace: d.pace }));
+  const block = M.lifeBlock(d);
+  assert(/ДОСКА И КОШЕЛЁК СЕЙЧАС/.test(block) && /Командировка Наманган · срок завтра · в процессе · 17% · части 1\/6/.test(block) && /осталось: Билеты; Аванс/.test(block), block);
+  assert(/обычно тратит 100\s000 сум в день/.test(block.replace(/ | /g, ' ')), block);
+  const ev = M.lifeEvents(d);
+  assert(ev.some((e: any) => e.type === 'tk' && /срок завтра, готово 1 из 6/.test(e.text) && /Не сделано: Билеты; Аванс/.test(e.text)), JSON.stringify(ev));
+  assert(ev.some((e: any) => e.type === 'mn' && /примерно на 1 дн/.test(e.text)), 'money: ' + JSON.stringify(ev.map((e: any) => e.text)));
+  // the AI sees the block; the proactive message carries the board / wallet events
+  let sys = '';
+  GEM = (b: any) => { sys = JSON.stringify(b.systemInstruction || b.system_instruction || ''); return say('Ок'); };
+  await tgPost({ text: 'командировка qaysi bosqichda?' });
+  assert(/ДОСКА И КОШЕЛЁК СЕЙЧАС/.test(sys) && /части 1\/6/.test(sys), 'block in the instruction');
+  GEM = () => say('ok');
+  const db = await M.loadDB(true); db.promises = {}; db.recom = [];
+  const r = await M.proactiveRun(db, 111, 10);
+  const msg = SENT.filter(x => x.method === 'sendMessage').at(-1)!;
+  assert(r && /tk/.test(r.types) && /mn/.test(r.types) && /Командировка Наманган/.test(msg.body.text), 'proactive: ' + JSON.stringify(r) + msg.body.text);
+  eq(await M.proactiveRun(db, 111, 12), null, 'told once');
+  // the morning brief shows the task due tomorrow
+  assert(/Командировка Наманган/.test(await M.tasksBrief(111)), 'brief');
+});
+
+D.test('05.12 trip money: less than a day on hand → warning; spending more than came in → a missing income', () => {
+  const d = { today: '2026-12-05', tasks: [], all: {}, pace: {}, rows: 0,
+    trip: { id: 3, title: 'Наманган → Андижан · 03.12', from: '2026-12-03', days: 3, pace: { UZS: 400000, USD: 20 },
+      totals: { UZS: { income: 2000000, expense: 1200000, balance: 300000 }, USD: { income: 0, expense: 60, balance: -60 } } } };
+  const ev = M.lifeEvents(d);
+  assert(ev[0].type === 'mn' && /на исходе: на руках 300\s000 сум/.test(ev[0].text.replace(/ | /g, ' ')) && /полдня/.test(ev[0].text), ev[0].text);
+  assert(ev.some((e: any) => /расходы в USD больше приходов на \$60/.test(e.text)), JSON.stringify(ev.map((e: any) => e.text)));
+  assert(/Идёт командировка «Наманган → Андижан · 03\.12», 3-й день/.test(M.lifeBlock(d)) && /хватит: 300/.test(M.lifeBlock(d).replace(/ | /g, ' ')), M.lifeBlock(d));
+});

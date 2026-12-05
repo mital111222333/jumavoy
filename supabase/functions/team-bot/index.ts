@@ -1927,9 +1927,9 @@ export async function dayReportTick() {
   if (DAYREP === day) return 0;
   const have = new Set(((await sb(`team_day_reports?day=eq.${day}&select=user_id`)) || []).map((r: any) => r.user_id));
   const agents = await teamAgents(), missing = agents.filter(a => !have.has(a.user_id)).map(a => a.user_id);
-  DAYREP = day; // one try a day per function start (an agent without a cabinet would be retried every minute otherwise)
-  if (!missing.length) return 0;
-  const r = await buildDayReports(day, { users: missing });
+  if (!missing.length) { DAYREP = day; return 0; }
+  const r = await buildDayReports(day, { users: missing }); // throws on a failed save → DAYREP stays unset, tried again next minute
+  DAYREP = day; // built: one try a day per function start (an agent without a cabinet would be retried every minute otherwise)
   if (!have.size && r.inserted && RCFG.tgDigest()) {
     const cl = V.completenessText(r.visits.filter((v: any) => ['done', 'missed'].includes(v.status)), day);
     await ownerSay(DY.digestLine(r.rows.map(x => x.data), day, DCFG.crm()) + (cl ? `\n${cl}` : '')).catch(e => console.warn('day: digest', redact((e as Error).message)));

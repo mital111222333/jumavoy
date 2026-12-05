@@ -114,6 +114,7 @@ function reset() {
       if (st.some((r: any) => r.user_id === body.user_id && r.day === body.day)) return J([], 201); // unique (user_id, day) + ignore-duplicates
       const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, reminded_at: null, owner_sent_at: null, ...body }; st.push(row); return J([row], 201);
     }
+    if (method === 'POST' && state.failSave === tbl) { state.failSave = null; return J({ message: 'temporary failure' }, 503); } // one failed save
     if (method === 'POST' && sp.get('on_conflict') === 'user_id,day') { // 05.12: unique (user_id, day) — ignore or merge
       const out: any[] = [], merge = String(init.headers?.Prefer || '').includes('merge');
       for (const b of [].concat(body) as any[]) {
@@ -1100,6 +1101,9 @@ Deno.test('05.12 plan at 8:50: built for every agent, kept for the CRM, sent onc
     eq(await M.planTick(), 0, 'not twice'); eq(state.sent.length, s1);
     // the day report about the last working day — once, for the CRM, with a few lines to the owner's JUMAVOY
     withOwner();
+    state.failSave = 'team_day_reports'; // a failed save is tried again the next minute, not the next day
+    await M.dayReportTick().catch(() => 0);
+    eq(state.team_day_reports.length, 0);
     const n1 = await M.dayReportTick();
     eq(n1, 1); eq(state.team_day_reports.length, 1);
     const rep = state.team_day_reports[0];

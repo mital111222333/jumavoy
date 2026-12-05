@@ -98,7 +98,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -115,10 +115,10 @@ function reset() {
       const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, reminded_at: null, owner_sent_at: null, ...body }; st.push(row); return J([row], 201);
     }
     if (method === 'POST' && state.failSave === tbl) { state.failSave = null; return J({ message: 'temporary failure' }, 503); } // one failed save
-    if (method === 'POST' && sp.get('on_conflict') === 'user_id,day') { // 05.12: unique (user_id, day) — ignore or merge
-      const out: any[] = [], merge = String(init.headers?.Prefer || '').includes('merge');
+    if (method === 'POST' && /^user_id,(day|week)$/.test(sp.get('on_conflict') || '')) { // 05.12: unique (user_id, day | week) — ignore or merge
+      const out: any[] = [], merge = String(init.headers?.Prefer || '').includes('merge'), k2 = sp.get('on_conflict')!.split(',')[1];
       for (const b of [].concat(body) as any[]) {
-        const old = st.find((r: any) => r.user_id === b.user_id && r.day === b.day);
+        const old = st.find((r: any) => r.user_id === b.user_id && r[k2] === b[k2]);
         if (old) { if (merge) { Object.assign(old, b); out.push(old); } continue; }
         const row = { id: (state.seq = (state.seq || 0) + 1), msg_id: null, sent_at: null, ...b }; st.push(row); out.push(row);
       }
@@ -1189,4 +1189,28 @@ Deno.test('05.12 the agent knows his board and hamyon: parts by words, the snaps
   eq(await M.lifeTick(true), 1, 'one message to the agent');
   ok(/eʼtibor bering/.test(state.sent[0].text) && /Qolgan: Qoʻngʻiroq qilish/.test(state.sent[0].text), state.sent[0]?.text);
   eq(await M.lifeTick(true), 0, 'told once');
+});
+
+Deno.test('05.12 🎓 weekly coach: numbers, one skill, plan + lesson + quiz by buttons, once a week, score saved', async () => {
+  reset();
+  state.team_visit_reports = [1, 2, 3, 4, 5, 6].map(i => ({ id: 700 + i, user_id: A, day: addD(-i), minutes: 20, status: 'done', data: { order: { made: i === 1 }, score: 5 } }));
+  const m = M.coachMetrics(CAB_A, state.team_visit_reports);
+  eq([m.visits, m.with_order, m.conversion, m.report_score, m.plan_pct], [6, 1, 17, 5, 3], 'metrics: ' + JSON.stringify(m));
+  eq(M.coachFocus(m), 'close', 'low conversion → closing');
+  eq(M.coachFocus({ ...m, visits: 6, conversion: 70, report_score: 3 }), 'report', 'weak reports');
+  state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ plan: ['Har tashrifda buyurtma soʻrang', 'Kuniga 2 ta yangi mahsulot taklif', 'Fozilxondan qarzni oling'], lesson: 'Yopish — bu ...', quiz: [
+    { q: 'Mijoz «oʻylab koʻraman» desa?', options: ['Ketaman', 'Kichik buyurtma taklif qilaman', 'Narxni tushiraman'], right: 1, why: 'Kichik qadam oson' },
+    { q: 'Qachon buyurtma soʻraladi?', options: ['Oxirida', 'Hech qachon'], right: 0, why: 'Har doim' }] }) }] } }] }];
+  const r = await M.coachTick(true);
+  eq(r, 1, 'one agent coached');
+  const row = state.team_coach[0];
+  eq([row.focus, row.quiz.length, !!row.sent_at], ['close', 2, true], 'saved');
+  ok(state.sent.some((x: any) => /HAFTALIK MURABBIY/.test(x.text) && /yopish/i.test(x.text)), 'the lesson');
+  const q1 = state.sent.at(-1); ok(/Savol 1\/2/.test(q1.text) && q1.reply_markup.inline_keyboard.length === 3, 'question 1 with buttons');
+  const press = (data: string, text: string) => M.handle({ update_id: 5000 + Math.floor(Math.random() * 1e5), callback_query: { id: 'c', from: { id: 100 }, data, message: { chat: { id: 100 }, message_id: 3, text } } });
+  await press(`cq:${row.id}:0:1`, q1.text);
+  ok(/Savol 2\/2/.test(state.sent.at(-1).text), 'next question');
+  await press(`cq:${row.id}:1:1`, state.sent.at(-1).text);
+  eq(state.team_coach[0].score, 1, 'score'); ok(/Natija: 1\/2/.test(state.sent.at(-1).text), 'result');
+  eq(await M.coachTick(true), 0, 'once a week');
 });

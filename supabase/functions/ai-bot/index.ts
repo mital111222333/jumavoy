@@ -2028,6 +2028,11 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
   },
+  coach_report: {
+    desc: '🎓 МУРАББИЙ АГЕНТОВ: «murabbiy qalay», «агенты учатся?», «кто как сдал тест», «тренер агентов». Каждый понедельник агенты получают в своём боте навык недели, урок и тест; здесь — у кого какой навык, сколько ответил, как изменились цифры (конверсия визитов в заказ, полнота отчётов).',
+    params: {},
+    async run() { return { text: coachReportText(await coachRows()) }; },
+  },
   week_review: {
     desc: '📊 РАЗБОР НЕДЕЛИ: «hafta yakuni», «разбор недели», «как прошла неделя», «haftani tahlil qil». Неделя с понедельника против тех же дней прошлой: команда и агенты (продажи, сбор, план), кто перестал брать, сорванные обещания, его задачи и деньги, и 3 решения на следующую неделю с кнопками. Отвечай его текстом как есть.',
     params: {},
@@ -4364,6 +4369,27 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 🎓 6. the agents' weekly coach, seen by the owner (05.12.2026) ─────────────
+// The coaching itself runs in team-bot (Monday 9:30: numbers → one skill → plan, lesson, quiz in the agent's bot; table
+// team_coach). Here the owner sees it: coach_report («murabbiy qalay», «кто как учится») and a block in the Monday brief —
+// each agent's skill of the week, his quiz score, his numbers and how they moved against the week before.
+const COACH_RU: Record<string, string> = { close: 'yopish (buyurtma bilan yakunlash)', report: 'toʻliq hisobot', collect: 'qarz undirish', check: 'chek va yangi mahsulot', visits: 'marshrutdagi barcha tashriflar' };
+export async function coachRows(weeks = 2) {
+  if (!sbOn()) return [];
+  const from = addDays(todayStr(), -7 * weeks - 6);
+  return (await sb(`team_coach?week=gte.${from}&select=agent,week,focus,metrics,score,quiz,answers,sent_at&order=week.desc&limit=200`).catch(() => [])) || [];
+}
+export function coachReportText(rows: any[]) {
+  if (!rows.length) return '🎓 Murabbiy hali ishlamagan: har dushanba 9:30 da agentlarga dars va test keladi.';
+  const last = rows[0].week, cur = rows.filter(r => r.week === last), prev = new Map(rows.filter(r => r.week < last).map(r => [r.agent, r]));
+  const mv = (a: any, b: any, k: string, suf = '') => a?.[k] == null ? '—' : `${a[k]}${suf}${b?.[k] != null && b[k] !== a[k] ? ` (${a[k] > b[k] ? '▲' : '▼'} ${b[k]}${suf})` : ''}`;
+  return `🎓 MURABBIY · hafta ${dm(last)}\n\n` + cur.map(r => {
+    const p: any = prev.get(r.agent), m = r.metrics || {}, pm = p?.metrics;
+    const quiz = r.score != null ? `test ${r.score}/${(r.quiz || []).length}` : r.sent_at ? `test: ${Object.keys(r.answers || {}).length}/${(r.quiz || []).length} javob` : 'yuborilmagan';
+    return `👤 ${r.agent} — ${COACH_RU[r.focus] || r.focus} · ${quiz}\n   tashrif ${m.visits ?? '—'} · buyurtma bilan ${mv(m, pm, 'conversion', '%')} · hisobot ${mv(m, pm, 'report_score', '/7')} · reja ${m.plan_pct ?? '—'}%`;
+  }).join('\n\n');
+}
+
 // ───────────── 📊 5. the week reviewed and 3 decisions (05.12.2026) ─────────────
 // Saturday 18:00 (a built-in routine «week», changeable in words like the others) or «hafta yakuni / разбор недели»:
 // the CODE counts the week Monday → today against the same days of the week before — team and each agent: sales, cash
@@ -5472,6 +5498,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
+  [/murabbiy|тренер|учат|dars|test|o.?qiyapti|o.?rganyapti|coach|обучен/i, ['coach_report']],
   [/maqsad|цель|yig.?ish kerak|йиғиш|собрать|сбор|yig.?amiz|yig.?ildi|qancha qoldi|сколько осталось/i, ['collect_goal']],
   [/dosye|досье|досъе|подготов|встреч|uchrashuv|ketyapman|boryapman|кетяпман|бориб|нимани бил|nimani bil|qo.?ng.?iroq qil|позвон|звоню|haqida qisqa|kirib chiq/i, ['client_brief']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
@@ -5813,6 +5840,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   client_brief: r => r.text,
   collect_goal: r => r.text,
   week_review: r => r.text,
+  coach_report: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -7167,6 +7195,7 @@ async function morningBrief(db: any, chatId: number, world?: World) {
   const oil = await oilbookBrief().catch(() => '');
   if (oil) out.push(oil);
   const cg = await collectBrief(db, chatId).catch(() => ''); if (cg) out.push(cg);
+  if (L.wd === 'Tue') { const cr = await coachRows(1).catch(() => []); if (cr.length && cr[0].week >= addDays(L.date, -1)) out.push(coachReportText(cr)); }
   const pers = await personalBrief(chatId);
   if (pers) out.push(pers);
   const gg = worldGoogle(w); if (gg) out.push(gg);

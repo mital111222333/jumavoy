@@ -2953,3 +2953,14 @@ D.test('05.12 📊 the week reviewed: this week vs the same days before, agents,
   assert(!M.builtinDue(cfg, { date: '2026-12-04', time: '18:10' }).some((x: any) => x.name === 'week'), 'not Friday');
   GEM = () => say('ok');
 });
+
+D.test('05.12 🎓 the owner sees the agents\' coach: skill, quiz score, numbers vs the week before', async () => {
+  DB.team_coach = [
+    { agent: AG1, week: '2026-12-07', focus: 'close', metrics: { visits: 12, conversion: 33, report_score: 5, plan_pct: 41 }, score: 2, quiz: [1, 2, 3], answers: { 0: 1, 1: 0, 2: 1 }, sent_at: 'x' },
+    { agent: AG1, week: '2026-11-30', focus: 'report', metrics: { visits: 10, conversion: 25, report_score: 4, plan_pct: 30 }, score: 3, quiz: [1, 2, 3], answers: {}, sent_at: 'x' },
+    { agent: AG2, week: '2026-12-07', focus: 'collect', metrics: { visits: 3 }, score: null, quiz: [1, 2, 3], answers: { 0: 1 }, sent_at: 'x' }];
+  const t = M.coachReportText(DB.team_coach);
+  assert(/🎓 MURABBIY · hafta 07\.12/.test(t) && /Adxamjon Umarov — yopish .* test 2\/3/.test(t) && /33% \(▲ 25%\)/.test(t) && /test: 1\/3 javob/.test(t), t);
+  assert(/Murabbiy hali ishlamagan/.test(M.coachReportText([])), 'empty');
+  delete DB.team_coach;
+});

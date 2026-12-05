@@ -346,6 +346,7 @@ ${o.transcript.slice(0, 10000)}
  "order": {"made": true|false|null, "what": "что заказал или пусто", "sum": число|null, "currency": "USD"|"UZS", "why_not": "почему нет заказа, по-русски, или пусто"},
  "payment": {"paid": число|null, "promise_amount": число|null, "promise_date": "YYYY-MM-DD"|null, "currency": "USD"|"UZS", "note": ""},
  "competitors": [{"competitor": "фирма/поставщик", "product": "масло/товар", "price": число|null, "currency": "USD"|"UZS", "unit": "", "kind": "price — цена | promo — акция (10+1, подарок) | discount — скидка | contract — условия договора (отсрочка, бонус, ретро) | product — просто стоит их товар", "side": "buy — оптовая цена для точки | sell — цена на полке", "valid_to": "YYYY-MM-DD до какого числа акция, или пусто", "note": "условия акции / скидки / договора подробно"}],
+ "stock": "сколько НАШЕГО товара осталось у клиента (остатки на полке / на складе точки), коротко, как сказал агент («Mitanol 5W-30 4л — 6 шт, Delpin кончился»); не сказал — пусто",
  "interest": "hot"|"warm"|"cold"|null — насколько клиент готов покупать у нас,
  "next": "что агент сделает дальше (принесёт, предложит, заедет) — по-узбекски (латиница), агент читает это сам; или пусто", "next_date": "YYYY-MM-DD"|null,
  "problems": ["по-русски"], "requests": ["что агент просит у руководителя"],
@@ -375,6 +376,7 @@ export function parseVisit(text: string) {
     // our own brands are never «competitors»; the names go through the same sound-alike fixes as the voice
     competitors: (Array.isArray(j.competitors) ? j.competitors : []).filter((c: any) => c && (c.competitor || c.product) && !isOwn(fixTerms(String(c.competitor || '')))).slice(0, 10)
       .map((c: any) => ({ competitor: fixTerms(clip(c.competitor, 120)), product: fixTerms(clip(c.product, 160)), price: num(c.price), currency: cur(c.currency, c.price), unit: clip(c.unit, 20), kind: kindOk(c.kind, c.price), side: c.side === "sell" ? "sell" : "", valid_to: dateOk(c.valid_to), note: clip(c.note, 300) })),
+    stock: fixTerms(clip(j.stock, 300)),
     interest: ['hot', 'warm', 'cold'].includes(j.interest) ? j.interest : null,
     next: clip(j.next, 300), next_date: dateOk(j.next_date),
     problems: strs(j.problems, 6), requests: strs(j.requests, 6), missing: strs(j.missing, 2, 200), summary: clip(j.summary, 500),

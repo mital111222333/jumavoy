@@ -57,6 +57,14 @@ export function routeOf(cab: any, x: Extra, today: string): string[] {
   return Array.isArray(r?.clients) ? r.clients.slice(0, 40) : [];
 }
 
+// 05.12: the same numbers for the CRM copy of the plan (team_day_plans.data) — the route, each client's line, who first
+export function planLines(cab: any, x: Extra, today: string) {
+  const route = routeOf(cab, x, today);
+  const lines = route.map(c => clientLine(c, cab, x, today));
+  const top = lines.filter(l => l.score >= 25).sort((a, b) => b.score - a.score).slice(0, 5);
+  return { route, lines, top, src: x.planned?.length ? 'linko' : 'week' };
+}
+
 // the whole message (Uzbek, Latin)
 export function checklistText(cab: any, x: Extra, today: string) {
   const firstName = String(cab?.agent || '').split(/\s+/)[0] || '';
@@ -65,13 +73,11 @@ export function checklistText(cab: any, x: Extra, today: string) {
   const pct = n(k.plan) ? Math.round(n(k.sold) / n(k.plan) * 100) : null;
   if (n(k.plan) || n(k.sold) || n(k.paid)) out.push(`📊 Reja: sotuv ${usd(k.sold)}${n(k.plan) ? ` / ${usd(k.plan)} (${pct}%)` : ''} · yig'im ${usd(k.paid)}${cab?.period?.days_left != null ? ` · ${cab.period.days_left} kun qoldi` : ''}` +
     (cab?.day && (n(cab.day.sell) || n(cab.day.collect)) ? `\n🎯 Bugun kerak: sotuv ${usd(cab.day.sell)}, yig'im ${usd(cab.day.collect)}` : ''));
-  const route = routeOf(cab, x, today);
+  const { route, lines, top } = planLines(cab, x, today);
   if (!route.length) {
     out.push("🗺 Bugungi marshrut topilmadi (LINKO / CRM). Rahbaringizdan so'rang yoki qarzdorlardan boshlang.");
     return out.join('\n\n');
   }
-  const lines = route.map(c => clientLine(c, cab, x, today));
-  const top = lines.filter(l => l.score >= 25).sort((a, b) => b.score - a.score).slice(0, 5);
   if (top.length) out.push('⭐ Birinchi navbatda:\n' + top.map(l => `• ${l.client} — ${l.first || `qarz ${usd(l.debt)}`}`).join('\n'));
   const debtSum = lines.reduce((s, l) => s + (l.debt > 0.5 ? l.debt : 0), 0);
   const body = lines.slice(0, MAX_DETAILED).map((l, i) => {

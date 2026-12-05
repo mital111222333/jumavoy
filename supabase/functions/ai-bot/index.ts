@@ -805,6 +805,7 @@ async function onButton(q: any) {
   if (/^bg:(fin|stop):\d+$/.test(String(q.data || '')) && chatId) return bgButton(q, chatId, answer);
   if (/^wt:(out|rep|end|xls):\d+$/.test(String(q.data || '')) && chatId) return tripButton(q, chatId, answer);
   if (/^mt:\d+:(\d+|all|no)$/.test(String(q.data || '')) && chatId) return meetingButton(q, chatId, answer);
+  if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
   const m = String(q.data || '').match(/^ob:(send|cancel):(\d+)$/); if (!m || !chatId) return answer();
   const now = new Date().toISOString();
   // claimed by a conditional update: a double tap never sends twice
@@ -2024,6 +2025,11 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (!ctx.app) KB.set(ctx.chatId, { inline_keyboard: [[{ text: '🧳 Итоги поездки', callback_data: `wt:rep:${t.id}` }, { text: '🏠 Вернулся', callback_data: `wt:end:${t.id}` }]] });
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
+  },
+  client_brief: {
+    desc: '📇 ДОСЬЕ ПЕРЕД ВСТРЕЧЕЙ / ЗВОНКОМ: «Fozilxonga ketyapman, nimani bilishim kerak», «подготовь меня к встрече с X», «X haqida qisqa dosye», «X ga qo‘ng‘iroq qilaman». Один экран: долг и просрочка, обещание, последний заказ и оплата, что берёт и что перестал брать, что о нём записано, и что делать. Отвечай им как есть.',
+    params: { client: { type: 'string' } },
+    async run(db, a, ctx) { const c = resolveClient(db, a.client); if (!c.name) return c; return { text: briefText(await clientBrief(db, c.name, ctx.chatId)) }; },
   },
   trip_plan: {
     desc: '🧭 СПЛАНИРОВАТЬ КОМАНДИРОВКУ ЗАРАНЕЕ: «в среду еду в Наманган, составь план», «ertaga Andijonga boraman, kimlarga kiray», «Farg‘onaga safar rejasi». Код сам выбирает клиентов региона (просрочка рассрочки, обещания, старые долги, перестали брать), порядок по агентам, встречи с агентами, бюджет по прошлым поездкам — и ставит задачу с частями на доску. Это не trip_start (тот — когда он УЖЕ поехал).',
@@ -4329,6 +4335,82 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 📇 3. a client's dossier before a meeting (05.12.2026) ─────────────
+// «Fozilxonga ketyapman, nimani bilishim kerak?» → client_brief: one screen, made by CODE (no AI request): debt and what is
+// overdue, a promise to pay, the last order and payment, what he buys and what he STOPPED buying, what is written about him
+// (suppliers, oils, prices — the client base), and 2–4 tips from these facts (collect first / ask why he stopped / offer
+// what he used to take / remind the promise). Comes by itself: 15–45 min before a Google Calendar event whose title or
+// place names a client (once per event), and a «📇 Dosye» button under a reminder that names a client.
+export function clientInText(db: any, text: string) {
+  const t = ` ${norm(text)} `, names = allClientNames(db), stop = /^(fargona|farg|namangan|andijon|andijan|toshkent|market|magazin|avto|servis|ooo|mchj|xk|shop|client)$/;
+  const hits = names.filter(nm => (norm(nm).length >= 5 && t.includes(norm(nm))) || norm(nm).split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 4 && !stop.test(w)).some(w => t.includes(` ${w}`)));
+  if (hits.length <= 1) return hits[0] || '';
+  const full = hits.filter(nm => t.includes(norm(nm))); if (full.length === 1) return full[0];
+  return best(text, hits, x => x, 1)[0]?.x || '';
+}
+export async function clientBrief(db: any, name: string, chatId?: number) {
+  const card: any = TOOLS.client_card.run(db, { client: name }, { chatId }); if (card.error) return card;
+  const t = todayStr(), ords = ordersOf(db, { client: card.client, from: addDays(t, -180) });
+  const prod = new Map<string, { qty: number; last: string; times: number }>();
+  for (const o of ords) for (const i of db.items.get(o.id) || []) { if (i.bonus) continue; const g = prod.get(i.product) || { qty: 0, last: '', times: 0 }; g.qty += i.qty; g.times++; if (o.date > g.last) g.last = o.date; prod.set(i.product, g); }
+  const products = [...prod.entries()].sort((a, b) => b[1].qty - a[1].qty);
+  const stoppedP = products.filter(([, g]) => g.times >= 2 && daysBetween(g.last, t) >= 45).slice(0, 4).map(([p, g]) => ({ product: p, last: g.last }));
+  let facts: any[] = [];
+  if (sbOn() && chatId) { try { const all = await ciRows(chatId, false, db); facts = all.filter((r: any) => norm(r.crm_client || r.client) === norm(card.client) || norm(r.client) === norm(card.client)).slice(-8); } catch { facts = []; } }
+  const d = card.debt || {}, tips: string[] = [];
+  if (n(d.overdue_by_schedule) > 0.5) tips.push(`Avval toʻlov: muddati oʻtgan ${$(d.overdue_by_schedule)} — aniq sana va summani soʻrang`);
+  else if (n(d.due_today) > 0.5) tips.push(`Bugun toʻlov kuni: ${$(d.due_today)}`);
+  if (card.promise_to_pay?.date) tips.push(card.promise_to_pay.date < t ? `${dm(card.promise_to_pay.date)} dagi ${$(card.promise_to_pay.sum)} vaʼdasini eslating — bajarilmagan boʻlsa, yangi sana oling` : `${dm(card.promise_to_pay.date)} ga ${$(card.promise_to_pay.sum)} vaʼda bergan — tasdiqlab oling`);
+  if (n(card.days_without_order) >= 30) tips.push(`${card.days_without_order} kundan beri buyurtma yoʻq — sababini soʻrang (narx? raqobatchi? ombor toʻla?)`);
+  if (stoppedP.length) tips.push(`Ilgari olardi, endi olmayapti: ${stoppedP.map(x => x.product).slice(0, 2).join(', ')} — taklif qiling`);
+  if (facts.some((f: any) => f.category === 'supplier' || f.category === 'competitor')) tips.push('Raqobatchidan oladi — farqimizni (narx, bonus, yetkazish) ayting');
+  if (!tips.length) tips.push('Hammasi joyida — yangi mahsulot yoki aksiya taklif qilib, buyurtma oling');
+  return { client: card.client, agent: card.agent, phone: card.phone, landmark: card.landmark, debt: d, promise: card.promise_to_pay, last_order: card.last_orders?.[0], last_payment: card.last_payments?.[0],
+    days_without_order: card.days_without_order, top: products.slice(0, 5).map(([p, g]) => ({ product: p, qty: g.qty, last: g.last })), stopped: stoppedP,
+    facts: facts.map((f: any) => ({ category: f.category, text: [f.subject, f.party, f.price != null ? money(n(f.price), f.currency) + (f.unit ? '/' + f.unit : '') : '', f.detail].filter(Boolean).join(' · ').slice(0, 160) })), tips: tips.slice(0, 4) };
+}
+export function briefText(r: any, when = '') {
+  if (r.error) return `📇 ${r.error}${r.candidates?.length ? ': ' + r.candidates.slice(0, 5).join(', ') : ''}`;
+  const d = r.debt || {};
+  const debt = n(d.total) > 0.5 ? `💰 Qarz ${$(d.total)}${n(d.overdue_by_schedule) > 0.5 ? ` · muddati oʻtgan ${$(d.overdue_by_schedule)}` : ''}${n(d.due_today) > 0.5 ? ` · bugun ${$(d.due_today)}` : ''}${d.next_payment ? ` · keyingi toʻlov ${typeof d.next_payment === 'object' ? JSON.stringify(d.next_payment).slice(0, 40) : d.next_payment}` : ''}` : '💰 Qarzi yoʻq';
+  return [
+    `📇 DOSYE: ${r.client}${when ? ` · ${when}` : ''}`,
+    [r.agent ? `👤 ${r.agent}` : '', r.phone ? `📞 ${r.phone}` : '', r.landmark ? `📍 ${r.landmark}` : ''].filter(Boolean).join(' · '),
+    debt + (r.promise?.date ? `\n🤝 Vaʼda: ${dm(r.promise.date)} — ${$(r.promise.sum)}` : ''),
+    `🛒 Oxirgi buyurtma: ${r.last_order ? `${dm(r.last_order.date)}, ${$(r.last_order.sum)}` : '—'}${r.days_without_order != null ? ` (${r.days_without_order} kun oldin)` : ''}\n💵 Oxirgi toʻlov: ${r.last_payment ? `${dm(r.last_payment.date)}, ${$(r.last_payment.amount)}` : '—'}`,
+    r.top?.length ? '📦 Koʻp oladi: ' + r.top.slice(0, 4).map((x: any) => `${x.product} (${x.qty})`).join(', ') : '',
+    r.stopped?.length ? '⏸ Olmay qoʻydi: ' + r.stopped.map((x: any) => `${x.product} (oxirgi ${dm(x.last)})`).join(', ') : '',
+    r.facts?.length ? '🗂 Bilganlarimiz:\n' + r.facts.map((f: any) => `• ${f.text}`).join('\n') : '',
+    '🎯 Nima qilish kerak:\n' + r.tips.map((x: string) => `• ${x}`).join('\n'),
+  ].filter(Boolean).join('\n\n');
+}
+// 15–45 minutes before a calendar event that names a client: the dossier comes by itself, once per event
+export async function briefTick(db: any, chatId: number) {
+  if (!db || !sbOn()) return 0;
+  const has = await sb(`ai_google?chat_id=eq.${chatId}&select=chat_id`).catch(() => []); if (!has?.length) return 0;
+  const now = Date.now(), L = localParts();
+  const evs = await calendarEvents(chatId, L.date, L.date).catch(() => []);
+  let sent = 0;
+  for (const e of evs as any[]) {
+    if (!e.time) continue;
+    const at = localToUtc(`${e.date}T${e.time}`)?.getTime() || 0, mins = (at - now) / 60e3;
+    if (mins < 15 || mins > 45) continue;
+    const c = clientInText(db, `${e.title} ${e.location || ''}`); if (!c) continue;
+    if (!await once(`cbrief:${chatId}:${e.date}:${e.time}:${c}`)) continue;
+    await say(chatId, briefText(await clientBrief(db, c, chatId), `${e.time} da: ${e.title}`)); sent++;
+  }
+  return sent;
+}
+async function briefButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const id = n(String(q.data).split(':')[2]);
+  const [r] = await sb(`ai_reminders?id=eq.${id}&chat_id=eq.${chatId}&select=text`).catch(() => []);
+  const db = await loadDB().catch(() => null);
+  const c = r && db ? clientInText(db, r.text) : '';
+  if (!c) return answer('Mijoz topilmadi');
+  await answer('Dosye…');
+  await say(chatId, briefText(await clientBrief(db, c, chatId)));
+}
+
 // ───────────── 🧭 2. a business trip planned before it starts (05.12.2026) ─────────────
 // «В среду еду в Наманган» / «ertaga Andijonga boraman, reja tuz»: the CODE picks whom to see in that region — overdue
 // installments, broken / due promises, big debts, good clients who stopped buying — groups them by agent and zone, adds a
@@ -5199,6 +5281,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/занял|одолж|в долг|дал |вернул|должен мне|мне должн|долг|qarz|berdim|oldim|qaytar/i, ['personal_debt_add', 'personal_debts', 'personal_debt_delete']],
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
+  [/dosye|досье|досъе|подготов|встреч|uchrashuv|ketyapman|boryapman|кетяпман|бориб|нимани бил|nimani bil|qo.?ng.?iroq qil|позвон|звоню|haqida qisqa|kirib chiq/i, ['client_brief']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
   [/говорили|обсуждал|спрашивал|я (тебе )?говорил|ты (мне )?(говорил|сказал|называл|отвечал|советовал)|в прошлый раз|раньше|вчера|позавчера|на прошлой неделе|разговор|переписк|gaplash|so.?ragan|aytgan|aytding|kecha|o.?tgan (safar|hafta)/i, ['chat_recall']],
   [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor|tashla|голосов|аудио|видео|ovozli|audio|video|surat/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebooklm_export']],
@@ -5535,6 +5618,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     r.count ? `Уже в поездке: ${r.count} зап. · на руках ${Object.keys(r.totals).map(c => sgn(r.totals[c].balance, c)).join(' · ')}` : '',
     'Вернётесь — скажите «вернулся» (uyga qaytdim), пришлю полный отчёт.'].filter(Boolean).join('\n'),
   trip_end: r => tripReport(r) + (r.plan_fact ? `\n\n🧭 REJA va NATIJA (${r.plan_fact.city})\nRejadagi ${r.plan_fact.planned} mijozdan ${r.plan_fact.seen} tasida buyurtma yoki toʻlov boʻldi · yigʻildi ${$(r.plan_fact.collected)} · sotildi ${$(r.plan_fact.sold)}${r.plan_fact.missed.length ? `\nKirilmagan / natijasiz: ${r.plan_fact.missed.join(', ')}` : ''}` : ''),
+  client_brief: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -7284,7 +7368,10 @@ async function tick() {
     const card = await remCard(r.chat_id, r);
     if (!r.repeat && card?.status === 'done') continue;
     if (r.repeat && card) await taskPatch(r.chat_id, card.id, { status: 'todo', due: localDate(r.due_at) }).catch(e => console.warn('reminder card', e));
-    KB.set(r.chat_id, remindKeyboard(r.id, r.repeat ? 'todo' : card?.status || 'todo', true));
+    const rk = remindKeyboard(r.id, r.repeat ? 'todo' : card?.status || 'todo', true);
+    // a reminder that names a client («Fozilxonga borish») gets «📇 Dosye» — the dossier one tap away
+    if (DBC?.db && clientInText(DBC.db, r.text)) rk.inline_keyboard = [...(rk.inline_keyboard || []), [{ text: '📇 Dosye', callback_data: `cb:r:${r.id}` }]];
+    KB.set(r.chat_id, rk);
     await say(r.chat_id, `⏰ Напоминание: ${r.text}${r.repeat ? `\n(следующее — ${nowTime(patch.due_at)})` : ''}`);
     if (r.file_id) await tg(r.file_kind === 'photo' ? 'sendPhoto' : 'sendDocument', { chat_id: r.chat_id, [r.file_kind === 'photo' ? 'photo' : 'document']: r.file_id }).catch(e => console.warn('reminder file', e));
     res.reminders++;
@@ -7342,6 +7429,8 @@ async function tick() {
   const watchKeys = rcfg ? [...bdue.values()].filter(x => x.name === 'watch') : PX_HOURS.map(hr => ({ key: `watch${hr}:${L.date}`, hour: hr }));
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
+  // 📇 the dossier before a calendar meeting with a client — every 5 minutes, 7:00–21:00
+  if (L.h >= 7 && L.h <= 21 && L.min % 5 === 0) for (const c of chats) await briefTick(db || DBC?.db, c).catch(e => console.warn('brief', (e as Error).message));
   // the pinned plan: the collection part changes during the day — redrawn once an hour from 9 to 21
   if (!CFG.quiet().includes(L.wd) && L.h >= 9 && L.h <= 21 && await once(`pinref:${L.date}:${L.h}`).catch(() => false)) {
     for (const c of chats) await pinRefresh(c, db || DBC?.db).catch(e => console.warn('pin', (e as Error).message));

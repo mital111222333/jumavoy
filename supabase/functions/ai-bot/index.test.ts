@@ -2900,3 +2900,15 @@ D.test('05.12 🧭 trip planner: whom to see in the region, agents, budget, a ta
   assert(DB.ai_tasks.find((t: any) => t.id === r.task.id).steps.find((s: any) => s.t.startsWith('Fozilxon')).d, 'the part ticked');
   db.pays.delete('px1');
 });
+
+D.test('05.12 📇 dossier before a meeting: a client named in words, one screen made by code, tips; a button under a reminder', async () => {
+  const db = await M.loadDB(true), ctx = { chatId: 111 };
+  eq([M.clientInText(db, 'Fozilxonga borish kerak'), M.clientInText(db, 'Big Client bilan uchrashuv'), M.clientInText(db, 'bozorga borish')], ['Fozilxon Fargona', 'Big Client', ''], 'client in words');
+  const r = await M.clientBrief(db, 'Fozilxon Fargona', 111);
+  assert(r.client === 'Fozilxon Fargona' && r.tips.some((t: string) => /Avval toʻlov: muddati oʻtgan \$200/.test(t)), 'tips: ' + JSON.stringify(r.tips));
+  const txt = M.briefText(r, '15:00 da: uchrashuv');
+  assert(/📇 DOSYE: Fozilxon Fargona · 15:00/.test(txt) && /💰 Qarz \$800/.test(txt) && /🎯 Nima qilish kerak/.test(txt), txt);
+  const t = await M.TOOLS.client_brief.run(db, { client: 'fozilxon' }, ctx);
+  assert(/DOSYE/.test(M.TPL.client_brief(t)), 'tool');
+  assert(M.toolsFor('Fozilxonga ketyapman, nimani bilishim kerak').some((d: any) => d.name === 'client_brief'), 'offered');
+});

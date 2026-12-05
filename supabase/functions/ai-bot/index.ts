@@ -751,7 +751,7 @@ function balanceFor(db: any, from?: string, to?: string) {
 }
 const WRITES = new Set(['task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'reminder_add', 'reminder_set', 'reminder_cancel', 'personal_debt_add', 'personal_debt_delete','notebooklm_export', 'send_contract_files', 'send_once_contract', 'save_photo', 'send_saved_file', 'message_agent', 'crm_task', 'crm_note', 'message_client',
   'skill_add', 'skill_delete', 'calendar_add', 'oilbook_action', 'client_info_add', 'client_info_delete', 'wallet_add', 'wallet_edit', 'wallet_delete', 'wallet_report', 'trip_start', 'trip_end', 'trip_fix',
-  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan', 'collect_goal']);
+  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan', 'collect_goal', 'hiring']);
 // tools that do not need the CRM data: when GitHub / LINKO is down they keep working (reminders, personal money, tasks,
 // notebook, the outside world, Google); every other tool then answers with the data error instead of zeros
 const NO_CRM = new Set(['calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
@@ -808,6 +808,7 @@ async function onButton(q: any) {
   if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
   if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
   if (/^wk:(ag|tk):\d+$/.test(String(q.data || '')) && chatId) return weekButton(q, chatId, answer);
+  if (/^hc:\d+:(invited|rejected|hired|dropped)$/.test(String(q.data || '')) && chatId) return hireButton(q, chatId, answer);
   const m = String(q.data || '').match(/^ob:(send|cancel):(\d+)$/); if (!m || !chatId) return answer();
   const now = new Date().toISOString();
   // claimed by a conditional update: a double tap never sends twice
@@ -2026,6 +2027,32 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const s = await tripSummary(ctx.chatId, t);
       if (!ctx.app) KB.set(ctx.chatId, { inline_keyboard: [[{ text: '🧳 Итоги поездки', callback_data: `wt:rep:${t.id}` }, { text: '🏠 Вернулся', callback_data: `wt:end:${t.id}` }]] });
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
+    },
+  },
+  hiring: {
+    desc: '👔 НАЙМ СТАЖЁРОВ: «ishga odam kerak / ссылка для кандидатов / vakansiya e‘loni» → link (ссылка + готовый текст объявления); «nomzodlar / кандидаты» → list; «X ni stajyor qil / начни стажировку X» → intern (who); «X ga taklif qil, ertaga 10 da ofisga kelsin» → invite (who, note); «X ishga olindi / rad et» → hired / rejected. Собеседование и стажировку ведёт бот агентов сам.',
+    params: { action: { type: 'string', enum: ['link', 'list', 'intern', 'invite', 'rejected', 'hired', 'dropped'] }, who: { type: 'string', description: 'имя кандидата' }, note: { type: 'string', description: 'что передать кандидату: время, адрес' } },
+    async run(_db, a) {
+      if (!sbOn()) return { error: NO_DB };
+      if (a.action === 'link') {
+        const u = await teamBotName(); if (!u) return { error: 'Bot agentlari hali ishga tushmagan (username yoʻq). Unga bir marta /start yozing yoki TEAM_BOT_USERNAME sekretini qoʻying.' };
+        const link = `https://t.me/${u}?start=ishga`;
+        return { text: `🔗 Nomzodlar uchun havola: ${link}\n\n📣 Tayyor eʼlon:\nMITAL kompaniyasiga SAVDO AGENTI kerak! 🛢\nAvtomoylar (Mitanol, Liman OIL, Golden Booster) — Fargʻona, Namangan, Andijon.\n✅ Oylik + foiz + bonus\n✅ 2 haftalik bepul oʻqitish\n✅ Doʻstona jamoa\nTalab: muloqotga ochiqlik, mashina boʻlsa — afzallik.\n👉 Ariza: ${link} (5 daqiqalik suhbat)` };
+      }
+      const all: any[] = (await sb('team_candidates?order=updated_at.desc&limit=200').catch(() => [])) || [];
+      if (a.action === 'list' || !a.action) {
+        if (!all.length) return { text: '👔 Nomzodlar hali yoʻq. Havola olish: «ishga odam kerak, havola ber».' };
+        const by = Object.keys(HIRE_STAGE).map(st => [st, all.filter(c => c.stage === st)] as [string, any[]]).filter(([, l]) => l.length);
+        return { text: '👔 NOMZODLAR\n\n' + by.map(([st, l]) => `${HIRE_STAGE[st]} (${l.length}):\n` + l.slice(0, 8).map(c => `• ${c.name || c.tg_name}${c.city ? ` · ${c.city}` : ''}${c.score != null ? ` · ${c.score}/100` : ''}${st === 'intern' ? ` · ${internDayOf(c.intern_from)}-kun` : ''}`).join('\n')).join('\n\n') };
+      }
+      const c = best(String(a.who || ''), all, (x: any) => `${x.name} ${x.tg_name}`, 1, 0.5)[0]?.x;
+      if (!c) return { error: 'Bunday nomzod topilmadi', candidates: all.slice(0, 8).map(x => x.name || x.tg_name) };
+      const st = a.action === 'invite' ? 'invited' : a.action;
+      const body: any = { stage: st, told_at: null, updated_at: new Date().toISOString() };
+      if (a.note) body.note = String(a.note).slice(0, 500);
+      if (st === 'intern') body.intern_from = (() => { let d = addDays(todayStr(), 1); while (new Date(d + 'T00:00:00Z').getUTCDay() === 0) d = addDays(d, 1); return d; })();
+      await sb(`team_candidates?id=eq.${c.id}`, { method: 'PATCH', body });
+      return { text: `${HIRE_STAGE[st]}: ${c.name || c.tg_name}${st === 'intern' ? ` — ${dm(body.intern_from)} dan 12 ish kuni` : ''}. Nomzodga bot oʻzi xabar beradi.` };
     },
   },
   competitor_radar: {
@@ -4379,6 +4406,45 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 👔 9. hiring interns — the owner's side (05.12.2026) ─────────────
+// The interview and the internship run in team-bot (table team_candidates). Here: hiring link → the link
+// t.me/<team bot>?start=ishga with a ready job post; a card for every finished interview / internship (score, verdict,
+// answers) with «✅ Taklif qilish / ❌ Rad etish» or «✅ Ishga olish / ❌ Rahmat» — the team bot then tells the candidate;
+// «X ni stajyor qil» → the 12-day internship starts; hiring list — the funnel by stage.
+const internDayOf = (from: string) => { const t = todayStr(); if (!from || t < from) return 0; let k = 0; for (let d = from; d <= t; d = addDays(d, 1)) if (new Date(d + 'T00:00:00Z').getUTCDay() !== 0) k++; return k; };
+const HIRE_STAGE: Record<string, string> = { interview: '💬 suhbatda', done: '📝 javob berdi', invited: '📞 taklif qilingan', rejected: '❌ rad etilgan', intern: '🎓 stajyor', intern_done: '🏁 stajirovka tugadi', hired: '✅ ishga olingan', dropped: '🚪 ketgan' };
+const HIRE_V: Record<string, string> = { invite: '👍 taklif qilish mumkin', maybe: '🤔 oʻylab koʻrish kerak', reject: '👎 mos emas', hire: '👍 ishga olish mumkin', drop: '👎 olmaslik kerak' };
+export function hireCard(c: any) {
+  const qa = c.stage === 'done' ? '\n\n' + (Array.isArray(c.answers) ? c.answers : []).map((a: string, i: number) => `${i + 1}) ${short(String(a || '—'), 220)}`).join('\n') : '';
+  return `👔 ${c.stage === 'intern_done' ? 'STAJIROVKA YAKUNI' : 'YANGI NOMZOD'}: ${c.name || c.tg_name || 'nomsiz'}${c.city ? ` · ${c.city}` : ''}${c.phone ? ` · ${c.phone}` : ''}\n\n` +
+    `⭐ Baho: ${c.score ?? '—'}/100 · ${HIRE_V[c.verdict] || c.verdict || ''}\n${c.summary || ''}${qa}`;
+}
+const hireKb = (c: any) => ({ inline_keyboard: [c.stage === 'intern_done'
+  ? [{ text: '✅ Ishga olish', callback_data: `hc:${c.id}:hired` }, { text: '❌ Rahmat', callback_data: `hc:${c.id}:dropped` }]
+  : [{ text: '✅ Taklif qilish', callback_data: `hc:${c.id}:invited` }, { text: '❌ Rad etish', callback_data: `hc:${c.id}:rejected` }]] });
+export async function hireTickOwner(chats: number[]) {
+  if (!sbOn()) return 0;
+  const rows = await sb(`team_candidates?stage=in.(done,intern_done)&owner_seen_at=is.null&limit=10`).catch(() => []);
+  let k = 0;
+  for (const c of rows || []) {
+    const cl = await sb(`team_candidates?id=eq.${c.id}&owner_seen_at=is.null`, { method: 'PATCH', prefer: 'return=representation', body: { owner_seen_at: new Date().toISOString() } }).catch(() => []);
+    if (!cl?.length) continue;
+    for (const ch of chats) { KB.set(ch, hireKb(c)); await say(ch, hireCard(c)); }
+    k++;
+  }
+  return k;
+}
+async function hireButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, idS, st] = String(q.data).split(':');
+  const from = st === 'hired' || st === 'dropped' ? 'intern_done' : 'done';
+  const r = await sb(`team_candidates?id=eq.${n(idS)}&stage=eq.${from}`, { method: 'PATCH', prefer: 'return=representation', body: { stage: st, told_at: null, updated_at: new Date().toISOString() } }).catch(() => []);
+  if (!r?.length) return answer('Allaqachon hal qilingan');
+  await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+  await answer('✅');
+  await say(chatId, `${HIRE_STAGE[st]}: ${r[0].name || r[0].tg_name}. Nomzodga bot oʻzi xabar beradi.${st === 'invited' ? ' Stajirovkani boshlash: «<ism> ni stajyor qil».' : ''}`);
+}
+async function teamBotName() { return String((await kvGet('teambot:username').catch(() => null))?.v || env('TEAM_BOT_USERNAME') || ''); }
+
 // ───────────── 📡 8. the competitors' radar (05.12.2026) ─────────────
 // The agents already send photos of competitors' price lists and shelves; after his OK they become rows of competitor_info
 // (brand, product, price, region, client, agent), a newer price of the same product replacing the older (replaced_by).
@@ -5628,6 +5694,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
+  [/ishga|nomzod|stajyor|stajor|стажер|стажёр|кандидат|найм|vakansiya|вакансия|ishchi kerak|agent kerak|odam kerak/i, ['hiring']],
   [/raqobat|конкурент|valvoline|lubric|zic|shell|mobil|castrol|total|lukoil|hyundai|aveno|korelux|zitron|wulsgen|radar|радар/i, ['competitor_radar']],
   [/agar|если|что если|nima bo.?ladi|что будет|ssenariy|сценари|skidka|скидк|prognoz|прогноз/i, ['what_if']],
   [/murabbiy|тренер|учат|dars|test|o.?qiyapti|o.?rganyapti|coach|обучен/i, ['coach_report']],
@@ -5975,6 +6042,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   coach_report: r => r.text,
   what_if: r => r.text,
   competitor_radar: r => r.text,
+  hiring: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -7789,6 +7857,8 @@ async function tick() {
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
   if (rcfg || L.wd === 'Sat') await slot('week', 18, async (db, c) => { await weekSend(db, c); });
+  // 👔 finished interviews / internships → a card for the owner (any time; the candidate waits)
+  await hireTickOwner(chats).then(k => { if (k) res.hiring = k; }).catch(e => console.warn('hiring', (e as Error).message));
   // 📇 the dossier before a calendar meeting with a client — every 5 minutes, 7:00–21:00
   if (L.h >= 7 && L.h <= 21 && L.min % 5 === 0) for (const c of chats) await briefTick(db || DBC?.db, c).catch(e => console.warn('brief', (e as Error).message));
   // the pinned plan: the collection part changes during the day — redrawn once an hour from 9 to 21

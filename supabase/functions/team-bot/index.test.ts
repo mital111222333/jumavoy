@@ -98,7 +98,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -1213,4 +1213,36 @@ Deno.test('05.12 🎓 weekly coach: numbers, one skill, plan + lesson + quiz by 
   await press(`cq:${row.id}:1:1`, state.sent.at(-1).text);
   eq(state.team_coach[0].score, 1, 'score'); ok(/Natija: 1\/2/.test(state.sent.at(-1).text), 'result');
   eq(await M.coachTick(true), 0, 'once a week');
+});
+
+Deno.test('05.12 👔 hiring: a candidate by the link is interviewed (text, contact, voice), scored; the owner\'s decision is told; 12-day internship', async () => {
+  reset();
+  const msg = (text: any, extra: any = {}) => M.handle({ update_id: 9000 + Math.floor(Math.random() * 1e5), message: { chat: { id: 777, type: 'private' }, from: { id: 777, first_name: 'Ali' }, text, ...extra } });
+  await msg('/start ishga');
+  eq(state.team_candidates.length, 1, 'a row'); ok(/1\/7\. Ism-familiyangiz/.test(state.sent.at(-1).text), state.sent.at(-1).text);
+  await msg('Ali Valiyev'); await msg('Andijon, Asaka');
+  ok(state.sent.at(-1).reply_markup?.keyboard?.[0]?.[0]?.request_contact, 'phone button');
+  await msg(undefined, { contact: { phone_number: '+998 90 123 45 67' } });
+  eq(state.team_candidates[0].phone, '+998901234567', 'phone from the contact');
+  await msg('2 yil doʻkonda sotuvchi'); await msg('Bor, Nexia'); await msg('Daromad va oʻsish, 6 mln');
+  state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ score: 78, verdict: 'invite', strengths: ['tajriba'], risks: ['—'], summary: 'Yaxshi nomzod' }) }] } }] }];
+  await msg('Moyingiz qachon tugaydi deb soʻrayman va sinov uchun 1 quti taklif qilaman');
+  const c = state.team_candidates[0];
+  eq([c.stage, c.score, c.verdict, c.answers.length, c.name], ['done', 78, 'invite', 7, 'Ali Valiyev'], 'scored: ' + JSON.stringify(c));
+  await msg('salom'); ok(/koʻrib chiqilmoqda/.test(state.sent.at(-1).text), 'waits');
+  // the owner invited (set by ai-bot) → told once
+  Object.assign(c, { stage: 'invited', told_at: null, note: 'Ertaga 10:00 da ofisga keling' });
+  await M.hireTick({ date: '2026-12-05', h: 12 });
+  ok(/Tabriklaymiz, Ali Valiyev/.test(state.sent.at(-1).text) && /Ertaga 10:00/.test(state.sent.at(-1).text), state.sent.at(-1).text);
+  const n0 = state.sent.length; await M.hireTick({ date: '2026-12-05', h: 12 }); eq(state.sent.length, n0, 'told once');
+  // the internship: day 1 lesson at 9:00, the answer kept
+  Object.assign(c, { stage: 'intern', told_at: 'x', intern_from: today });
+  eq(M.internDay(today, today), new Date(today + 'T00:00:00Z').getUTCDay() === 0 ? 0 : 1, 'day 1');
+  if (new Date(today + 'T00:00:00Z').getUTCDay() !== 0) {
+    state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Bugun brendlarimiz bilan tanishamiz…' }] } }] }];
+    await M.hireTick({ date: today, h: 9 });
+    ok(/Stajirovka · 1-kun/.test(state.sent.at(-1).text), state.sent.at(-1).text);
+    await msg('3 ta doʻkonga kirdim');
+    eq(c.intern_log[0].answer, '3 ta doʻkonga kirdim', 'the diary');
+  }
 });

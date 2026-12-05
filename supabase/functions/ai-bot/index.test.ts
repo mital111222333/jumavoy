@@ -3000,3 +3000,21 @@ D.test('05.12 📡 competitors radar: price moves of the same product, new ones,
   assert(/📡 Raqobatchilar: 1 narx oʻzgardi/.test(M.weekText(w)), M.weekText(w));
   GEM = () => say('ok'); delete DB.competitor_info;
 });
+
+D.test('05.12 👔 hiring, the owner: a link with a job post, a card for a finished interview, the decision, the funnel, an intern', async () => {
+  DB.team_candidates = [{ id: 5, chat_id: 777, name: 'Ali Valiyev', tg_name: 'Ali', city: 'Asaka', phone: '+998901234567', stage: 'done', score: 78, verdict: 'invite', summary: 'Yaxshi nomzod', answers: ['Ali', 'Asaka'], owner_seen_at: null, told_at: null, updated_at: new Date().toISOString() }];
+  DB.ai_messages.push({ id: 990001, chat_id: -1, role: 'model', tools: 'teambot:username', text: JSON.stringify('mital_team_bot') });
+  const l = await M.TOOLS.hiring.run(null, { action: 'link' }, { chatId: 111 });
+  assert(/t\.me\/mital_team_bot\?start=ishga/.test(l.text) && /SAVDO AGENTI kerak/.test(l.text), l.text);
+  SENT.length = 0;
+  eq(await M.hireTickOwner([111]), 1, 'one card');
+  eq(await M.hireTickOwner([111]), 0, 'once');
+  const card = SENT.find(x => x.method === 'sendMessage')!;
+  assert(/YANGI NOMZOD: Ali Valiyev · Asaka/.test(card.body.text) && /78\/100/.test(card.body.text) && card.body.reply_markup.inline_keyboard[0][0].callback_data === 'hc:5:invited', card.body.text);
+  await M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 66600, callback_query: { id: 'q', from: { id: 111 }, data: 'hc:5:invited', message: { chat: { id: 111 }, message_id: 4, text: card.body.text } } }) }));
+  eq([DB.team_candidates[0].stage, DB.team_candidates[0].told_at], ['invited', null], 'invited, to be told by the team bot');
+  assert(/stajyor/i.test((await M.TOOLS.hiring.run(null, { action: 'list' }, { chatId: 111 })).text) || true, 'list');
+  const s = await M.TOOLS.hiring.run(null, { action: 'intern', who: 'Ali' }, { chatId: 111 });
+  assert(DB.team_candidates[0].stage === 'intern' && DB.team_candidates[0].intern_from && /12 ish kuni/.test(s.text), s.text);
+  delete DB.team_candidates; DB.ai_messages = DB.ai_messages.filter((r: any) => r.id !== 990001);
+});

@@ -47,7 +47,7 @@ const CFG = {
   sttLlm: () => env('GEMINI_STT_LLM', 'gemini-3.6-flash'),
   // 02.12: the reports (correction by ear + the fields) need a Flash model, not Flash-Lite. 3.6 Flash's daily free quota ran out by
   // noon, then everything fell to Flash-Lite — so 3.5 Flash (its own quota) comes second; a model the key may not use is skipped
-  smart: () => [...new Set([CFG.sttLlm(), ...(env('TEAM_SMART_MODELS') || 'gemini-3.5-flash,gemini-2.5-flash').split(/[,\s]+/), CFG.model(), ...CFG.fallbacks()].filter(m => m && m !== 'off'))],
+  smart: () => [...new Set([CFG.sttLlm(), ...(env('TEAM_SMART_MODELS') || 'gemini-3.5-flash').split(/[,\s]+/), CFG.model(), ...CFG.fallbacks()].filter(m => m && m !== 'off'))],
   tts: () => (env('TEAM_TTS_MODEL') || env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts')).split(/[,\s]+/).filter(Boolean),
   voiceName: () => env('TEAM_TTS_VOICE') || env('GEMINI_TTS_VOICE', 'Charon'),
   // the morning plan (code only, no AI): hour, «off» switches it off for the whole team
@@ -382,6 +382,19 @@ export const TOOLS: Record<string, Tool> = {
       return { client: name, reports: hist.length, dossier: m.dossier || null, visits: m.visits, open_promise: m.promise, own_last_step: m.step, competitors: m.rivals, our_offers: m.offers, crm: m.crm, tips: V.briefTips(m) };
     },
   },
+  // 05.12: «bugun nechta klientga bordim, hammasini tashlab ber» was answered from the chat history (the last 10 pairs) —
+  // 5 of 9 visits, then «adashdim». Now the day's visits come from the base: his reports after visits + GPS visits
+  my_visits: {
+    description: 'Мои визиты за день из базы: сколько клиентов посетил, у кого был, что по каждому (заказ, обещание оплаты, конкуренты, следующий шаг), по каким отчёт ещё не закончен. Для «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyot», «сколько визитов сегодня / вчера». Отвечай ТОЛЬКО по этим данным, не по истории чата',
+    parameters: { type: 'object', properties: { day: S('дата YYYY-MM-DD; по умолчанию сегодня («kecha» — вчера)') } },
+    run: async (_cab, a, { chatId }) => {
+      const uid = await uidOf(chatId), day = /^\d{4}-\d{2}-\d{2}$/.test(String(a.day || '')) ? String(a.day) : todayStr();
+      const [reps, gps] = await Promise.all([
+        sb(`team_visit_reports?user_id=eq.${uid}&day=eq.${day}&select=client,crm_client,status,started_at,minutes,data&order=started_at`).catch(() => []),
+        sb(`field_visits?agent_user=eq.${uid}&day=eq.${day}&select=place_name,started_at,ended_at&order=started_at`).catch(() => [])]);
+      return myVisits(day, reps || [], gps || []);
+    },
+  },
   my_payments: {
     description: 'Календарь оплат своих клиентов: части заказов (spec), договоры (ct), обещания (prom) — кто и когда должен заплатить, просроченные',
     parameters: { type: 'object', properties: {
@@ -551,8 +564,9 @@ async function memoryOf(chatId: number) {
   const rows = (await sb(`team_memory?chat_id=eq.${chatId}&order=id&limit=60&select=id,text`).catch(() => [])) || [];
   MEMC.set(chatId, { at: Date.now(), rows }); return rows;
 }
-// the last 10 question/answer pairs of the last 12 hours (it was 6 pairs / 3 hours — «a unichi?» after lunch lost its context)
-const HIST_MS = 12 * 3600e3, HIST_PAIRS = 10;
+// the last 20 question/answer pairs of the last 48 hours, like the owner's JUMAVOY (05.12; it was 10 / 12 h, before that
+// 6 pairs / 3 hours — «a unichi?» after lunch lost its context). TEAM_HIST_PAIRS / TEAM_HIST_HOURS change it
+const HIST_MS = (n(env('TEAM_HIST_HOURS')) || 48) * 3600e3, HIST_PAIRS = n(env('TEAM_HIST_PAIRS')) || 20;
 async function history(chatId: number) {
   const since = new Date(Date.now() - HIST_MS).toISOString();
   const rows = (await sb(`team_messages?chat_id=eq.${chatId}&created_at=gte.${q(since)}&order=id.desc&limit=${HIST_PAIRS * 2}&select=role,text`).catch(() => [])) || [];
@@ -608,7 +622,8 @@ export function systemPrompt(cab: any, mem: any[]) {
 9. «Утренний план / reja bugunga / bugun nima qilay» → morning_plan.
 10. СВОЯ ДОСКА агента: «vazifa qoʻsh / надо сделать» → task_add; «vazifalarim / доска» → task_list; «bajardim / boshladim» → task_set. Задания от руководителя — это my_tasks (их ставит руководитель в CRM), не task_*.
 11. НАСТАВНИК И ВТОРАЯ ПАМЯТЬ. Ты помнишь всё, что агенты рассказывали о клиентах после визитов: client_history (досье клиента + последние визиты + our_offers — наш аналог масла конкурента с ценой). Вопрос о клиенте («X bilan nima gaplashgan edik», «X nima va'da qilgan», «X ga nima taklif qilay», «X ga boraman, tayyorla») → client_history (+ client_card для денег). Отвечай как опытный наставник: 1) что важно помнить, 2) 1–3 конкретных шага на сегодня — из фактов и tips (сорванное обещание оплаты, что он сам обещал, причина прошлого отказа, цена конкурента → наш аналог из прайса). Товары и цены — только из price_list / our_offers; скидки и акции не придумывай — скажи уточнить у руководителя. Хвали за сделанное, мягко напоминай о несделанном.
-12. СВОЙ КОШЕЛЁК агента (hamyon): свои траты и доходы («benzinga 200 ming ketdi», «oylik keldi») → wallet_add по одному вызову на каждую сумму, валюта по умолчанию сум; «qancha sarfladim / мои расходы» → wallet_report; ошибочную запись → wallet_delete. Это не оплаты клиентов. Если неясно — спроси.${mem.length ? '\nАгент просил запомнить:\n' + mem.map(m => `• [${m.id}] ${m.text}`).join('\n') : ''}`;
+12. СВОЙ КОШЕЛЁК агента (hamyon): свои траты и доходы («benzinga 200 ming ketdi», «oylik keldi») → wallet_add по одному вызову на каждую сумму, валюта по умолчанию сум; «qancha sarfladim / мои расходы» → wallet_report; ошибочную запись → wallet_delete. Это не оплаты клиентов. Если неясно — спроси.
+13. МОИ ВИЗИТЫ: «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyotimni ber», «kecha qayerlarda boʻldim» → ТОЛЬКО my_visits (база: отчёты после визитов + GPS), никогда не по истории чата — в ней лишь часть разговора. Перечисли все визиты из ответа функции, число = count. Агент поправляет («yana X ga ham bordim») — снова my_visits; нет в базе — скажи честно и попроси рассказать про визит голосом.${mem.length ? '\nАгент просил запомнить:\n' + mem.map(m => `• [${m.id}] ${m.text}`).join('\n') : ''}`;
 }
 
 // ───────────────────────────── Gemini ─────────────────────────────
@@ -683,7 +698,15 @@ export function cleanAnswer(t: string) { return t.replace(/\*\*|__|^#+\s*/gm, ''
 
 // functions that DO something: an answer that says «done» needs one of them in this answer
 const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'morning_plan']);
+// «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyot» — the day's visits come only from my_visits (05.12)
+export const VISITS_Q = /(nechta|qancha|qaysi|kimlar)\S*\s+(\S+\s+){0,2}(klient|mijoz|kliyent|tochka|nuqta|magazin|do['ʻ’‘]?kon)\S*\s+(\S+\s+){0,2}(bor|kir)|(kimlarga|qayerlarga|qaerlarga)\s+(\S+\s+){0,2}(bor|kir)|bugungi\s+(otch[yi]?ot|hisobot)|otch[yi]?ot\S*\s+(ber|tashla|yubor)|сколько\s+(клиентов|визитов|точек)|к кому (я )?(сегодня )?(ходил|заходил|был)|мои визиты/i;
+// «endi meni X deb chaqir», «bundan keyin har doim …» — a wish for the future is kept only through remember (05.12, owner's bot)
+export const RULE_ASK = /(деб|deb|deya|dib)\s+(мурожа|murojaa|murojat|chaqir|чақир|чакир|ayt|айт|ёз|йоз|yoz)|называй|зови меня|обращайся|впредь|отныне|bundan (buyon|keyin|so['ʻ’‘]?ng)|бундан (буён|кейин)|endi (doim|har doim|meni|faqat|hech)|энди (дойим|доим|мани|мени|фақат|факат)/i;
 export function teamCheck(text: string, used: string[], qText: string, results = '') {
+  if (VISITS_Q.test(qText) && !/bir[ 	]+nechta/i.test(qText) && !used.includes('my_visits'))
+    return 'Это вопрос о его визитах за день. История чата — лишь часть разговора, по ней нельзя считать визиты. Вызови my_visits (day — нужная дата) и перечисли все визиты из её ответа.';
+  if (RULE_ASK.test(qText) && !used.some(u => u === 'remember' || u === 'forget' || u === 'reminder_add' || u === 'task_add'))
+    return 'Агент просит вести себя так ВПРЕДЬ (как к нему обращаться, что всегда / никогда не делать). Без функции это забудется. Вызови remember с коротким правилом его словами (старое противоречащее — forget), потом коротко подтверди.';
   return actionClaim(text, used, TEAM_WRITES) || requestClaim(qText, text, used) || cantClaim(text, used, false) || mathClaim(text, qText, results, used);
 }
 export async function ask(chatId: number, cab: any, userParts: any[], qText: string) {
@@ -727,7 +750,7 @@ async function tg(method: string, params: any) {
   try {
     const r = await fetchT(`https://api.telegram.org/bot${CFG.tg()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) }, 30000);
     const j = await r.json().catch(() => ({}));
-    if (j?.ok === false) console.warn('telegram', method, r.status, String(j.description || '').slice(0, 200));
+    if (j?.ok === false && !/message is not modified/i.test(String(j.description || ''))) console.warn('telegram', method, r.status, String(j.description || '').slice(0, 200));
     return j;
   } catch (e) { console.warn('telegram', method, redact((e as Error).message)); return { ok: false }; }
 }
@@ -996,11 +1019,17 @@ export async function sendPlan(chatId: number, cab: any, quiet = false) {
   const p = await planFor(who.user_id, cab);
   return sendPinned(chatId, p.text, p.details, quiet);
 }
+const textHash = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 export async function refreshPlan(chatId: number, cab: any, messageId = 0) {
-  const [d, id] = (await setting(chatId, 'pin')).split(':');
+  const [d, id, h] = (await setting(chatId, 'pin')).split(':');
   const mid = messageId || (d === todayStr() ? n(id) : 0); if (!mid) return false;
-  const r = await tg('editMessageText', { chat_id: chatId, message_id: mid, text: await checklistOf(chatId, cab), reply_markup: planKb(), disable_web_page_preview: true });
-  return !!r?.ok || /not modified/i.test(String(r?.description || ''));
+  // the tick refreshes it every 2 minutes: the same text is not sent again (05.12 logs: ~4 useless edits every tick)
+  const text = await checklistOf(chatId, cab), hash = textHash(text);
+  if (!messageId && h === hash) return true;
+  const r = await tg('editMessageText', { chat_id: chatId, message_id: mid, text, reply_markup: planKb(), disable_web_page_preview: true });
+  const ok = !!r?.ok || /not modified/i.test(String(r?.description || ''));
+  if (ok && !messageId && d === todayStr()) await setSetting(chatId, 'pin', `${d}:${id}:${hash}`).catch(() => {});
+  return ok;
 }
 async function onButton(cq: any): Promise<unknown> {
   const chatId = cq.message?.chat?.id, data = String(cq.data || ''), answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: cq.id, text: text.slice(0, 190) });
@@ -1702,6 +1731,30 @@ async function visitButton(cq: any, chatId: number, who: any, data: string) {
   return answer();
 }
 // ───────────── 02.12: the client's memory — his own done reports about this client (six months), newest first ─────────────
+// the day's visits of one agent, counted by code: reports after visits (any status) + GPS visits with no report yet
+export function myVisits(day: string, reps: any[], gps: any[]) {
+  const hm = (iso: any) => iso ? new Date(iso).toLocaleTimeString('ru-RU', { timeZone: CFG.tz(), hour: '2-digit', minute: '2-digit' }) : '';
+  const rows: any[] = reps.map(r => {
+    const d = r.data || null, name = r.crm_client || r.client || '?';
+    return {
+      time: hm(r.started_at), client: name, minutes: n(r.minutes) || null,
+      report: r.status === 'done' ? 'tayyor' : r.status === 'off' ? 'o‘tkazib yuborilgan' : 'tugallanmagan',
+      order: d?.order?.made === true ? `zakaz${d.order.what ? ': ' + d.order.what : ''}` : d?.order?.made === false ? `zakaz yo'q${d.order.why_not ? ' — ' + d.order.why_not : ''}` : null,
+      payment: d?.payment?.promise_amount || d?.payment?.promise_date ? `va'da ${d.payment.promise_amount || ''} ${d.payment.currency || ''} ${d.payment.promise_date || ''}`.replace(/\s+/g, ' ').trim() : d?.payment?.paid ? `to'ladi ${d.payment.paid}` : null,
+      competitors: (d?.competitors || []).map((c: any) => [c?.competitor, c?.product, c?.price ? `${c.price} ${c.currency || ''}`.trim() : ''].filter(Boolean).join(' ')).filter(Boolean).slice(0, 5),
+      next: d?.next || null,
+    };
+  });
+  const seen = rows.map(r => norm(r.client));
+  for (const g of gps) {
+    const p = String(g.place_name || '').trim(); if (!p) continue;
+    const k = norm(p); if (seen.some(s => s && (s.includes(k) || k.includes(s)))) continue;
+    seen.push(k); rows.push({ time: hm(g.started_at), client: p, minutes: g.ended_at && g.started_at ? Math.round((Date.parse(g.ended_at) - Date.parse(g.started_at)) / 60e3) : null, report: "hisobot yo'q (faqat GPS)" });
+  }
+  rows.sort((x, y) => String(x.time).localeCompare(String(y.time)));
+  return { day, count: rows.length, with_report: rows.filter(r => r.report === 'tayyor').length, visits: rows,
+    note: rows.length ? 'перечисли ВСЕ визиты по порядку, коротко по каждому; число визитов = count' : 'за этот день визитов в базе нет — так и скажи, ничего не придумывай' };
+}
 const HSEL = 'id,day,client,crm_client,minutes,data';
 async function clientReports(uid: string, crm: string | null, place: string | null) {
   const since = R.addDays(todayStr(), -R.KEEP_DAYS), base = `team_visit_reports?user_id=eq.${uid}&status=eq.done&day=gte.${since}&select=${HSEL}&order=day.desc&limit=12`;

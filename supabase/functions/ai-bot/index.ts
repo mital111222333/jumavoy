@@ -752,7 +752,7 @@ const WRITES = new Set(['task_add', 'task_set', 'task_delete', 'task_list', 'rem
   'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget']);
 // tools that do not need the CRM data: when GitHub / LINKO is down they keep working (reminders, personal money, tasks,
 // notebook, the outside world, Google); every other tool then answers with the data error instead of zeros
-const NO_CRM = new Set(['calc', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
+const NO_CRM = new Set(['calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
   'personal_debt_add', 'personal_debts', 'personal_debt_delete', 'phone_action', 'notebook_search', 'save_photo', 'send_saved_file', 'web_research', 'open_page', 'weather', 'promo_calc', 'price_list',
   'currency_rates', 'news', 'skill_use', 'skill_add', 'skill_list', 'skill_delete', 'calendar_events', 'calendar_add', 'gmail_search', 'gmail_read', 'contacts_search',
   'oilbook_summary', 'oilbook_shops', 'oilbook_shop', 'oilbook_payments', 'oilbook_registrations', 'oilbook_action', 'client_info_add', 'client_info', 'client_info_delete', 'wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix',
@@ -2767,6 +2767,22 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (!r.agents.length && !r.note) r.note = `За ${day} визитов по GPS нет`;
       r.source = 'GPS + маршрут LINKO (суммы — за день по маршруту, не отчёт «Баланс клиентов»)';
       return r;
+    },
+  },
+  // 05.12: «Adhamjonni bugungi marshrutini tashlab ber, kimlarga kirish kerak» → field_day (an empty Excel), then «CRM has no
+  // daily route» — while every agent's cabinet has the route by weekday (the same list the agent's own JUMAVOY shows)
+  agent_route: {
+    desc: 'МАРШРУТ АГЕНТА ПО ДНЯМ НЕДЕЛИ (план: к каким клиентам идти в этот день, зона). Для «X ning bugungi marshruti», «kimlarga kirishi kerak», «маршрут X на понедельник / на неделю». Не путать с field_day (это факт: где он был по GPS). Без day — сегодня; week=true — вся неделя.',
+    params: { agent: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD или день недели 1–6 (1 = понедельник)' }, week: { type: 'boolean' } },
+    async run(db, a) {
+      if (!sbOn()) return { error: NO_DB };
+      const rows: any[] = (await sb('agent_cabinets?select=data').catch(() => [])) || [];
+      const cabs = rows.map(r => r.data).filter(d => d?.agent && d?.route);
+      if (!cabs.length) return { error: 'В кабинетах агентов маршрутов нет' };
+      let pick = cabs;
+      if (a.agent) { const k = cabs.map(c => ({ c, s: score(String(a.agent), String(c.agent)) })), top = Math.max(0, ...k.map(y => y.s)); pick = top >= 0.5 ? k.filter(y => y.s >= top - 0.05).map(y => y.c) : []; }
+      if (!pick.length) return { error: `Агент «${a.agent}» не найден`, agents: cabs.map(c => c.agent) };
+      return agentRoute(pick, String(a.day || ''), !!a.week, todayStr(), db);
     },
   },
   client_info_delete: {
@@ -4926,7 +4942,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/цен|прайс|стоит|почём|почем|narx|prays|акци|aksiya|промо|скидк|бонус|chegirma|bonus/i, ['price_list', 'promo_calc']],
   [/интернет|найди|поищи|исслед|погод|курс|доллар|новост|ob-?havo|kurs|yangilik|sayt|сайт|https?:|конкурент|рынок|bozor/i, ['web_research', 'open_page', 'weather', 'currency_rates', 'news']],
   [/отч[её]т|отчит|созвон|hisobot|говорил|рассказ|сказал|конкурент|raqobat|aytdi|gapirdi/i, ['agent_reports', 'client_info']],
-  [/визит|маршрут|в поле|по полю|gps|джипиэс|где был|км\b|километр|отработал|объехал|tashrif|marshrut|qayerda|yurdi|aylan/i, ['field_day', 'agent_reports', 'skill_use']],
+  [/визит|маршрут|в поле|по полю|gps|джипиэс|где был|км\b|километр|отработал|объехал|tashrif|marshrut|mar[sş]rut|kimlarga|kirish kerak|qayerda|yurdi|aylan/i, ['agent_route', 'field_day', 'agent_reports', 'skill_use']],
   [/календар|встреч|событ|письм|почт|gmail|контакт|телефон|день рожд|uchrashuv|xat|tug.?ilgan/i, ['calendar_events', 'calendar_add', 'gmail_search', 'gmail_read', 'contacts_search']],
   [/навык|научи|skill|отчёт|отчет|разбер|hisobot|o.?rgan/i, ['skill_use', 'skill_add', 'skill_list', 'skill_delete']],
 ];
@@ -6060,6 +6076,17 @@ async function limitsText() {
     `Точный лимит вашего ключа: aistudio.google.com → Usage / Rate limits. Если там не ${lim} — поменяйте секрет GEMINI_RPD.`].filter(Boolean).join('\n\n');
 }
 
+const WD_NAMES = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
+// the planned route of the agents from their cabinets: day = a date, a weekday 1–6 or empty (today); week = Monday–Saturday
+export function agentRoute(cabs: any[], day: string, week: boolean, today: string, db?: any) {
+  const wdOf = (d: string) => new Date(d + 'T00:00:00Z').getUTCDay();
+  let k = /^\d{4}-\d{2}-\d{2}$/.test(day) ? wdOf(day) : /^[1-6]$/.test(day) ? +day : wdOf(today);
+  const debtOf = (name: string) => { const c = (db?.ext || db?.clients || []).find?.((x: any) => x?.name === name); return c ? (c.debt ?? null) : null; };
+  const one = (c: any, w: number) => { const r = c.route?.[String(w)] || {}; return { weekday: WD_NAMES[w], zone: r.zone || '', count: (r.clients || []).length, clients: (r.clients || []).map((x: string) => { const d = debtOf(x); return d != null ? { name: x, debt: d } : { name: x }; }) }; };
+  if (!week && k === 0) return { day: 'yakshanba', note: 'воскресенье — выходной, маршрута нет' };
+  return { source: 'кабинеты агентов (маршрут по дням недели)', agents: cabs.map(c => ({ agent: c.agent, ...(week ? { week: [1, 2, 3, 4, 5, 6].map(w => one(c, w)) } : one(c, k)) })) };
+}
+
 // ── self-check: the answer the AI wrote without functions is looked at once before it goes out
 const PRICE_Q = /цен[аыуе]|прайс|стоит|поч[её]м|narx|нарх|prays|прейскур|qancha turadi|necha pul|nechpul|qanchadan/i;
 const NO_DATA_RE = /нет (данных|цен|информац|в прайсе)|не наш[ёе]л|не найден|yo['ʻ’‘]?q\b|topilmadi|topa olmadim|mavjud emas|маълумот\s*йўқ|йўқ\b/i;
@@ -6069,13 +6096,19 @@ const SAVED_RE = /(сохранил|запомнил|записал|добави
 const SAVED_MARK = 'сохранён в блокнот';
 const PROMISE_RE = /(qidirib ko['ʻ’‘]?raman|izlab ko['ʻ’‘]?raman|tekshirib ko['ʻ’‘]?raman|topib beraman|qidiruvni boshla|hozir (qidir|izla|tekshir|topib|yuborib|tayyorlab|aniqlab)|boshlayapman|сейчас (поищу|проверю|найду|посмотрю|пришлю|подготовлю|уточню)|поищу и|начинаю (поиск|искать)|дайте (минуту|секунду))/i;
 const SAVE_CAP = /запомн|сохран|изучи|запиш|в блокнот|прайс|eslab|esla\b|saqla|yodla|yodingda|yozib qo|o['ʻ’‘]?rgan|prays|сақла|эслаб|ўрган/i;
+// «энди мани SAID AKA деб мурожат кил дойим» (05.12) → «Tushundim, bundan buyon…» and nothing was saved: the next day
+// it was «Saidxon» again. A request to change how the bot behaves from now on is kept only through remember
+export const RULE_ASK = /(деб|deb|deya|dib)\s+(мурожа|murojaa|murojat|chaqir|чақир|чакир|ayt|айт|ёз|йоз|yoz)|называй|зови меня|обращайся|впредь|отныне|теперь всегда|больше не (пиши|называй|делай|отправляй)|bundan (buyon|keyin|so['ʻ’‘]?ng)|бундан (буён|кейин)|endi (doim|har doim|meni|faqat|hech)|энди (дойим|доим|мани|мени|фақат|факат)/i;
 const numsOf = (s: string) => (String(s).match(/\d[\d\s.,]*\d|\d/g) || []).map(x => x.replace(/[\s.,]/g, '')).filter(x => x.length >= 2);
 export function selfCheck(text: string, used: string[], qText: string, results?: string): string {
-  if (PRICE_Q.test(qText) && /\d/.test(text) && !used.some(u => PRICE_TOOLS.has(u)))
+  // a file sent WITH the question («бу конкурентларимиз прайси, ўрганиб чиқ» + PDF, 05.12) is itself the source: forcing
+  // price_list there answered with OUR Golden Booster prices instead of the competitors' file
+  const withFile = /^\[(документ|фото)/.test(qText);
+  if (!withFile && PRICE_Q.test(qText) && /\d/.test(text) && !used.some(u => PRICE_TOOLS.has(u)))
     return 'Это вопрос о цене, а price_list в этом ответе не вызывался. Цены бери ТОЛЬКО из price_list (не из истории переписки и не из памяти) — вызови price_list и ответь по его результату.';
-  if (PRICE_Q.test(qText) && NO_DATA_RE.test(text) && !used.some(u => u === 'web_research' || u === 'open_page'))
+  if (!withFile && PRICE_Q.test(qText) && NO_DATA_RE.test(text) && !used.some(u => u === 'web_research' || u === 'open_page'))
     return 'Ты отвечаешь на вопрос о цене «нет данных», но в интернете не искал. Вызови price_list с этим товаром; если его нет в прайсе MITAL (чужой бренд) — вызови web_research «цена <товар> в Узбекистане, сум и USD» и ответь ценами с источниками, пометив, что это рыночные цены, а не прайс MITAL.';
-  if (!used.length && MONEY_RE.test(text)) {
+  if (!withFile && !used.length && MONEY_RE.test(text)) {
     const q = new Set(numsOf(qText));
     if (numsOf(text).some(x => !q.has(x)))
       return 'В ответе есть суммы, но в этом ответе не вызывалась ни одна функция. Числа бери только из функций: вызови нужную (price_list, client_card, debtors, agent_report, crm_query…) и ответь по её результату.';
@@ -6087,6 +6120,8 @@ export function selfCheck(text: string, used: string[], qText: string, results?:
     return 'Ты обещаешь «сейчас поищу / пришлю / qidirib ko‘raman», но после этого ответа ничего не произойдёт — пользователь будет ждать впустую. Сделай это СЕЙЧАС функциями (файл или прайс из блокнота → send_saved_file, цена → price_list, клиент → client_card, интернет → web_research) и ответь результатом; если найти нельзя — честно скажи, что не нашёл и где искал.';
   if (SAVED_RE.test(text) && !used.some(u => WRITES.has(u)) && !qText.includes(SAVED_MARK))
     return 'Ты пишешь, что сохранил / запомнил, но функция сохранения не вызывалась — это неправда. Вызови remember (или save_photo для фото), либо честно скажи, что не сохранил: файл сохраняется в блокнот, если прислать его без подписи или с подписью «сохрани».';
+  if (RULE_ASK.test(qText) && !used.some(u => u === 'remember' || u === 'forget' || u === 'reminder_add' || u === 'routine_add' || u === 'task_add'))
+    return 'Пользователь просит вести себя так ВПРЕДЬ (как к нему обращаться, что всегда / никогда не делать). Без функции это забудется завтра. Вызови remember с kind=rule и коротким правилом его словами; если в памяти есть старое правило, которое ему противоречит (например, прежнее обращение), удали его через forget. Потом коротко подтверди.';
   // «⏰ Eslatib qo'yaman … (#25)» with no reminder made, «ko'chirdim» with nothing moved (real chats 28–30.11)
   const act = actionClaim(text, used, WRITES); if (act) return act;
   // «напомни» / «каждый день в 13:00 …» asked, nothing scheduled — whatever the answer says (02.12)
@@ -7448,6 +7483,13 @@ async function lastFileLoad(chatId: number) {
   return v && Date.now() - n(v.at) < 30 * 60e3 && (v.doc || v.photo) ? v : null;
 }
 // the last voice of a chat, for «qaytadan eshit / переслушай» (kept 3 hours; kv for a cold start)
+// 05.12: «текст қилиб бер», «расшифруй», «matnga aylantir» in the CAPTION of a recording — write it down in full and send the text
+export const TRANSCRIPT_ASK = /(текст|tekst|matn|матн)\S*\s*(qil|қил|кил|ga\b|га\b|ka\b|ка\b|ол|ol\b|чиқар|чикар|chiqar|йоз|ёз|yoz|ез|сдела|aylantir|айлантир)|расшифр|rasshifr|rashifr|transkri|транскри|ёзиб бер|йозиб бер|yozib (ber|chiq)|qog'?ozga|қоғозга/i;
+// a recording sent as an audio FILE without a caption is a talk to write down too (a voice note is a question)
+export function wantsTranscript(caption: string, isAudioFile: boolean) {
+  const c = String(caption || '').trim();
+  return TRANSCRIPT_ASK.test(c) || (isAudioFile && !c);
+}
 export const RELISTEN = /(qayta|qaytadan|boshqatdan|boshqadan|yana bir (bor|marta))\s+(\S+\s+){0,2}(eshit|tingla|rasshifrovka|arshifrovka|rashifrovka|rasshifrovka|расшифр)|noto'?g'?ri eshit|yaxshilab eshit|переслушай|заново (расшифр|послушай)|неправильно (расслышал|услышал|расшифровал)/i;
 const LAST_VOICE = new Map<number, any>();
 function lastVoiceSave(chatId: number, v: any) {
@@ -7515,6 +7557,9 @@ async function handle(u: any) {
   // 03.12: «noto'g'ri eshitding, qaytadan eshitib chiq» — the bot used to answer «boshqatdan eshitdim» without hearing anything
   // (01.12). Now the last voice (3 h) is written down again by the careful model, and THAT is answered
   if (voice) lastVoiceSave(chatId, voice);
+  // an audio FILE (a recorded talk) or a long voice is written down by the careful model: on 05.12 a 63-second talk was
+  // «heard» by the fast speech model as two words («Yozuvchilar uyushmasi.»)
+  if (voice && (m.audio || n(voice.duration) > 90)) deepStt = true;
   else if (text && RELISTEN.test(text)) { const lv = await lastVoiceLoad(chatId); if (lv) { voice = lv; deepStt = true; } }
   let doc = m.document, photo = m.photo?.at(-1), reused = false;
   // a photo / file first, the question in the next message («ushbu rasmdagi moylarni yozib ber») — the bot used to answer
@@ -7566,6 +7611,20 @@ async function handle(u: any) {
     } else if (nb) return await say(chatId, await nbCommand(chatId, (nb[1] || '').trim(), m.reply_to_message));
     if (/^\/notebooklm\b/i.test(text)) { await sendExport(await needData(), chatId); return; }
     if (/^\/fresh\b/.test(text)) { await needData(true); return await say(chatId, '🔄 Данные обновлены.'); }
+    if (voice && wantsTranscript(text, !!m.audio)) {
+      // 05.12: a 63-second recording with «текст килиб бер» got no answer at all — now it is written down in full and sent back
+      const st = await tg('sendMessage', { chat_id: chatId, text: '🎧 Yozib olyapman… (uzun yozuv — biroz vaqt oladi)' }).catch(() => null);
+      const t = await transcribe(await voicePart(voice), DBC?.db, true);
+      const mins = n(voice.duration) ? ` · ${Math.max(1, Math.round(n(voice.duration) / 60))} daq.` : '';
+      const out = t ? `📝 Yozuv matni${mins}:\n\n${t}` : '🎤 Bu yozuvda nutqni ajrata olmadim. Ovozi aniqroq yozuvni yuboring.';
+      if (st?.result?.message_id) await tg('deleteMessage', { chat_id: chatId, message_id: st.result.message_id }).catch(() => null);
+      await say(chatId, out);
+      await remember(chatId, `[аудио ${voice.file_name || ''}] ${text || 'расшифруй'}`, out, 'transcript');
+      const mid0 = await mediaId;
+      if (mid0) await mediaLog(chatId, m, `${text || 'аудио'} → матн: ${(t || '').slice(0, 300)}`, mid0);
+      console.log('transcript', Date.now() - t0, 'ms', (t || '').length, 'chars');
+      return;
+    }
     const quick = text && !doc && !photo ? await command(text, chatId) : null;
     if (quick) { console.log('command', Date.now() - t0, 'ms'); return await say(chatId, quick); }
     const key = text && !doc && !photo ? `${chatId}|${norm(text)}` : '', hit = key && ANS.get(key);

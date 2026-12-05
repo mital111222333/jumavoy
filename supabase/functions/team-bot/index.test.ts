@@ -1149,3 +1149,19 @@ Deno.test('client wants: parsed, our price by code, rows, day line, decision tex
     visits: [{ client: 'A', status: 'done', started_at: '2026-12-05T05:00:00Z', data: { ...d, is_report: true } }, { client: 'B', status: 'done', started_at: '2026-12-05T06:00:00Z', data: { ...d, is_report: true, wants: [] } }] });
   eq([rep.totals.wants, rep.wants.length, rep.wants[0].client], [1, 1, 'A']);
 });
+
+Deno.test('05.12 audit: «bugun nechta klientga bordim» comes from the base (reports + GPS), not from the chat history', () => {
+  const reps = [
+    { client: 'Namangan Orifjon', status: 'done', started_at: '2026-12-05T11:40:00Z', minutes: 20, data: { order: { made: true, what: 'dizel' }, payment: { promise_date: '2026-12-07' }, competitors: [{ competitor: 'Hyundai', product: 'XTeer', price: 15.5, currency: 'USD' }], next: 'dushanba' } },
+    { client: 'Eshobod Zapravka', status: 'asked', started_at: '2026-12-05T07:00:00Z', data: null }];
+  const gps = [{ place_name: 'Namangan Orifjon', started_at: '2026-12-05T11:40:00Z' }, { place_name: 'Xabibulloh Motorist', started_at: '2026-12-05T04:00:00Z', ended_at: '2026-12-05T04:25:00Z' }];
+  const r = M.myVisits('2026-12-05', reps, gps);
+  eq([r.count, r.with_report, r.visits.map((v: any) => v.client)], [3, 1, ['Xabibulloh Motorist', 'Eshobod Zapravka', 'Namangan Orifjon']]);
+  eq([r.visits[0].minutes, r.visits[1].report, r.visits[2].competitors[0]], [25, 'tugallanmagan', 'Hyundai XTeer 15.5 USD']);
+  eq(M.myVisits('2026-12-05', [], []).count, 0);
+  ok(/my_visits/.test(M.teamCheck('Bugun 5 ta mijozga kirdingiz', [], "men bugun nechta klientga bordim, hammasini tashlab ber")), 'answered from the history');
+  ok(/my_visits/.test(M.teamCheck('…', [], 'kimlarga kirdim bugun?')), 'kimlarga kirdim');
+  eq(M.teamCheck('📝 Yaxshi', [], "bugun ertalabdan bir nechta klientga bordim, shuni ovozli tarzda tashlab beraman"), '', '«bir nechta» is a report coming, not a question');
+  eq(M.teamCheck('Bugun 9 ta', ['my_visits'], 'bugun nechta klientga bordim'), '', 'from the base → fine');
+  ok(/remember/.test(M.teamCheck('Xo‘p, bundan keyin Adham aka deyman', [], 'endi meni Adham aka deb chaqir')), 'a rule without remember');
+});

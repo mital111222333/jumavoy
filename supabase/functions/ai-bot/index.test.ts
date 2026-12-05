@@ -1418,6 +1418,29 @@ D.test('self-check: numbers no function gave, a price without price_list, «со
   eq(M.selfCheck("Valvoline narxlari yo'q", ['price_list', 'web_research'], 'valvoline narxi'), '', 'searched the web — honest «yo\'q» is fine');
 });
 
+D.test('05.12 audit: «call me Said aka» is saved, a file with a price question is its own source, a recording is written down', () => {
+  // «энди мани SAID AKA деб мурожат кил дойим» → «Tushundim» with nothing saved
+  assert(/remember/.test(M.selfCheck("Tushundim, Said aka! Bundan buyon faqat Said aka deb murojaat qilaman.", [], 'энди мани SAID AKA деб мурожат кил дойим чундими')), 'a rule without remember');
+  eq(M.selfCheck('📌 Запомнил правило: Said aka', ['remember'], 'энди мани SAID AKA деб мурожат кил'), '', 'saved → fine');
+  eq(M.selfCheck('Fozilxon 1 200 $ qarz', ['debtors'], 'Fozilxon qancha qarz?'), '', 'an ordinary question is not a rule');
+  // competitors' price PDF + «бу прайс, ўрганиб чиқ» → the file is the source, no forced price_list
+  eq(M.selfCheck('Valvoline 5W-30 — 934 800 so‘m', [], '[документ Lubric Price.pdf, сохранён в блокнот] бу конкурентларимизни мойларини прайси буни органиб чик'), '', 'file question');
+  assert(/price_list/.test(M.selfCheck('Mitanol ATF — $38,40', [], 'Mitanol ATF narxini yubor')), 'a plain price question still checked');
+  // a recording: caption «текст килиб бер» or an audio file without a caption → written down in full
+  for (const c of ['текст килиб бер', 'Matnga aylantir', 'расшифруй', 'tekst qilib ber']) assert(M.wantsTranscript(c, false), c);
+  assert(M.wantsTranscript('', true), 'an audio file without a caption');
+  assert(!M.wantsTranscript('', false), 'a voice note is a question');
+  assert(!M.wantsTranscript('bu klient nima dedi?', true), 'an audio file with a question goes to the AI');
+  // «Adhamjonni bugungi marşrutini tashlab ber» → the planned route from his cabinet, not «CRM has no route»
+  const cab = { agent: 'Adxamjon Umarov', route: { '6': { zone: 'Namangan', clients: ['Namangan Azamxon', 'Namangan Abdulo'] }, '1': { zone: 'Chust', clients: ['Chust Akmal'] } } };
+  const sat = M.agentRoute([cab], '', false, '2026-12-05');
+  eq([sat.agents[0].weekday, sat.agents[0].zone, sat.agents[0].count], ['shanba', 'Namangan', 2], 'saturday');
+  eq(M.agentRoute([cab], '1', false, '2026-12-05').agents[0].clients, [{ name: 'Chust Akmal' }], 'monday');
+  eq(M.agentRoute([cab], '', true, '2026-12-05').agents[0].week.length, 6, 'week');
+  eq(M.agentRoute([cab], '2026-12-06', false, '2026-12-05').day, 'yakshanba', 'sunday');
+  assert(M.toolsFor('Adhamjonni bugungi marşrutini tashlab ber').some((d: any) => d.name === 'agent_route'), 'the tool is offered');
+});
+
 D.test('self-check in the chat: a made-up price makes the AI call price_list', async () => {
   NB_RESET(); DB.ai_notebook.push({ ...PRICE_DOC, chat_id: 111 });
   let step = 0;

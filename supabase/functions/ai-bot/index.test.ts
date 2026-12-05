@@ -2436,13 +2436,13 @@ D.test('25.11 ideas from Mark LVII: ↩️ undo a deletion; a daily-limited mode
 D.test('25.11 memory: episodes instead of forgetting, facts learned at once, open threads, auto-recall by words and meaning', async () => {
   D.env.set('MEM_EPISODES', 'on');
   const C = 777, H = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
-  // 14 question/answer pairs this morning: the window holds the last 10, the first 4 leave it
+  // 14 question/answer pairs this morning: (24 since 05.12) the window holds the last 20, the first 4 leave it
   DB.ai_messages = DB.ai_messages.filter(r => r.chat_id !== C);
   const talk: [string, string][] = [
     ['Fozilxon qarzini qachon to\'laydi?', 'Fozilxon $800 qarz.'], ['U juma kuni $500 to\'layman dedi', 'Yozib oldim, juma kuni tekshiraman.'],
     ['O\'g\'limning ismi Ali, ertaga tug\'ilgan kuni', 'Tabriklayman!'], ['Jumada Fozilga qo\'ng\'iroq qilaman', 'Yaxshi.'],
   ];
-  for (let i = 0; i < 10; i++) talk.push([`savol ${i}`, `javob ${i}`]);
+  for (let i = 0; i < 20; i++) talk.push([`savol ${i}`, `javob ${i}`]);
   talk.forEach(([u, a], i) => { DB.ai_messages.push({ id: seq++, chat_id: C, role: 'user', text: u, tools: null, created_at: H(5 - i * 0.1) }, { id: seq++, chat_id: C, role: 'model', text: a, tools: null, created_at: H(5 - i * 0.1 - 0.01) }); });
   const vec = (t: string) => { const x = latinT(t); return [/fozil/.test(x) ? 1 : 0, /golden|booster|aksiya/.test(x) ? 1 : 0, /ali\b/.test(x) ? 1 : 0, 0.1, 0.1, 0.1, 0.1, 0.1]; };
   const latinT = (t: string) => String(t).toLowerCase();
@@ -2514,7 +2514,7 @@ D.test('25.11 memory: the prompt gets the NEWEST facts (it used to get the oldes
 D.test('25.11 memory: a bad answer of the model is not retried for ever; out of quota = a pause', async () => {
   D.env.set('MEM_EPISODES', 'on');
   const C = 779, H = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
-  for (let i = 0; i < 4; i++) DB.ai_messages.push({ id: seq++, chat_id: C, role: 'user', text: 'q' + i, tools: null, created_at: H(30 - i * 0.1) }, { id: seq++, chat_id: C, role: 'model', text: 'a' + i, tools: null, created_at: H(30 - i * 0.1) });
+  for (let i = 0; i < 4; i++) DB.ai_messages.push({ id: seq++, chat_id: C, role: 'user', text: 'q' + i, tools: null, created_at: H(60 - i * 0.1) }, { id: seq++, chat_id: C, role: 'model', text: 'a' + i, tools: null, created_at: H(60 - i * 0.1) });
   let calls = 0;
   GEM = () => { calls++; return say(''); };
   for (let k = 0; k < 3; k++) await M.convCompress(C).catch(() => 0);
@@ -2747,4 +2747,22 @@ D.test('04.12 several Gemini keys: round robin, a spent or bad key hands the req
     eq([r.status, seen.length], [429, 3], 'every key tried once, then 429');
     eq((await r.json()).error.code, 429, 'the body is still readable');
   } finally { (globalThis as any).fetch = g; D.env.set('GEMINI_KEY', keys0); M._resetKeys(); }
+});
+
+D.test('05.12: every photo / voice of the chat is remembered and sent back as a reply to the original message', async () => {
+  GEM = () => say('Bu Golden Booster prays-listi.');
+  FILES.ph77 = new Uint8Array([1, 2, 3]);
+  await tgPost({ message_id: 501, date: Math.floor(Date.now() / 1000), photo: [{ file_id: 'ph77' }], caption: 'Golden Booster yangi prays, nima deysan?' });
+  const row = DB.ai_messages.find((r: any) => r.tools === 'media:111:501');
+  assert(row, 'the photo is in the chat log');
+  const v = JSON.parse(row.text);
+  eq([v.k, v.f, v.mid], ['photo', 'ph77', 501], 'kind, file id, message id');
+  assert(/Golden Booster/.test(v.d) && /prays-listi/.test(v.d), 'described by the caption and the answer: ' + v.d);
+  const r = await M.TOOLS.send_saved_file.run(null, { query: 'golden booster prays', kind: 'photo' }, { chatId: 111 });
+  const s = SENT.at(-1)!;
+  eq([s.method, s.body.photo, s.body.reply_parameters?.message_id], ['sendPhoto', 'ph77', 501], 'sent back as a reply to the original');
+  assert(r.count === 1 && /Фото/.test(r.sent), 'answer: ' + JSON.stringify(r));
+  const none = await M.TOOLS.send_saved_file.run(null, { query: 'zzzz qqqq', kind: 'voice' }, { chatId: 111 });
+  assert(none.error, 'no voice → honest «not found», no random file: ' + JSON.stringify(none));
+  eq(M.shownText('qisqa' + M.HID + 'toliq hisobot'), 'qisqa', 'the hidden full report never reaches the chat');
 });

@@ -1833,7 +1833,7 @@ export async function answerOnce(chatId: number, b: any, stage?: (s: string) => 
       stage?.('Уже отвечаю на этот вопрос');
       for (let k = 0; k < 24; k++) {
         const a = (await sb(`ai_messages?chat_id=eq.${chatId}&role=eq.model&created_at=gte.${q(mark)}&order=id.asc&limit=1&select=text`).catch(() => []))[0];
-        if (a?.text) { r = { status: 200, body: { text: a.text, repeat: true } }; return r; }
+        if (a?.text) { r = { status: 200, body: { text: shownText(a.text), repeat: true } }; return r; }
         await new Promise(res => setTimeout(res, 2500));
       }
     }
@@ -2584,16 +2584,37 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   send_saved_file: {
-    desc: 'Прислать ранее сохранённое фото/файл из блокнота («пришли то фото масла», «покажи фото, которое я сохранял», «пришли паспорт сына»).',
-    params: { query: { type: 'string', description: 'что искать: название или о чём фото' }, sphere: { ...SPHERE_PARAM, description: 'искать только в этой сфере, если она ясна из вопроса' } },
+    desc: 'Прислать САМ ФАЙЛ / ФОТО / ГОЛОСОВОЕ / ВИДЕО, которое он когда-либо присылал в этот чат или сохранял в блокнот: «prays-listni o\'zini tashla», «пришли тот прайс целиком», «o\'sha rasmni qayta yubor», «kechagi ovozlini tashla», «пришли паспорт сына». Бот пришлёт его ОТВЕТОМ на исходное сообщение — нажатие на цитату откроет то место в чате. Данные ИЗ файла (цены, текст) — это price_list / notebook_search; этот инструмент — когда нужен сам файл.',
+    params: { query: { type: 'string', description: 'что искать: имя файла, о чём фото / голосовое, подпись, что он спрашивал; пусто — последний файл этого вида' }, kind: { type: 'string', enum: ['any', 'photo', 'document', 'voice', 'video'], description: 'вид: фото, файл (PDF, Excel, Word), голосовое, видео' }, date: { type: 'string', description: 'YYYY-MM-DD, если назван день («вчерашнее фото»)' }, count: { type: 'number', description: 'сколько прислать, 1–5 (по умолчанию 1)' }, sphere: { ...SPHERE_PARAM, description: 'искать только в этой сфере, если она ясна из вопроса' } },
     async run(_db, a, ctx) {
-      const all = (await notebookOf(ctx.chatId)).filter((r: any) => r.tg_file_id), one = inSphere(all, a.sphere);
-      const rows = one.length ? one : all; // nothing in that sphere → look everywhere rather than say «no files»
-      if (!rows.length) return { error: 'Сохранённых фото и файлов нет' };
-      const hit = best(String(a.query || ''), rows, (r: any) => `${r.title} ${String(r.content || '').slice(0, 300)}`, 1, 0.2)[0]?.x || rows.at(-1);
-      const isImg = /^image\//.test(hit.mime || '');
-      await tg(isImg ? 'sendPhoto' : 'sendDocument', { chat_id: ctx.chatId, [isImg ? 'photo' : 'document']: hit.tg_file_id, caption: `📎 ${hit.title}`.slice(0, 1000) });
-      return { sent: hit.title };
+      const [nbAll, media] = await Promise.all([notebookOf(ctx.chatId), mediaList(ctx.chatId)]);
+      const files = nbAll.filter((r: any) => r.tg_file_id), one = inSphere(files, a.sphere);
+      const nbRows = one.length ? one : files; // nothing in that sphere → look everywhere rather than say «no files»
+      const nbOf = new Map(files.map((r: any) => [r.tg_file_id, r]));
+      const inChat = new Set(media.map((x: any) => x.f));
+      const label = (x: any) => x.title || `${MEDIA_RU[x.k] || 'Файл'} ${x.at ? dm(localParts(new Date(x.at)).date) : ''}${x.n ? ' ' + x.n : ''}${x.d ? ' — ' + short(x.d, 70) : ''}`.replace(/\s+/g, ' ').trim();
+      let pool: any[] = [
+        ...media.map((x: any) => { const nb = nbOf.get(x.f) as any; return nb ? { ...x, title: nb.title, d: `${nb.title} ${String(nb.content || '').slice(0, 300)} ${x.d || ''}` } : x; }),
+        ...nbRows.filter((r: any) => !inChat.has(r.tg_file_id)).map((r: any) => ({ k: /^image\//.test(r.mime || '') ? 'photo' : 'document', f: r.tg_file_id, n: '', title: r.title, d: `${r.title} ${String(r.content || '').slice(0, 300)}`, at: r.created_at })),
+      ].sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
+      if (!pool.length) return { error: 'Сохранённых файлов пока нет. Бот помнит все фото, файлы и голосовые с 05.12.2026; более ранние — только те, что были сохранены в блокнот.' };
+      const kind = String(a.kind || 'any');
+      if (KIND_OK[kind]) pool = pool.filter(x => KIND_OK[kind].includes(x.k));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || ''))) pool = pool.filter(x => x.at && localParts(new Date(x.at)).date === a.date);
+      const count = Math.max(1, Math.min(5, n(a.count) || 1)), qy = String(a.query || '').trim();
+      const hits = qy ? best(qy, pool, (x: any) => `${x.n} ${x.title || ''} ${x.d || ''}`, count, 0.2).map(h => h.x) : pool.slice(0, count);
+      if (!hits.length) return { error: 'Такой файл не нашёл', recent: pool.slice(0, 6).map(label), note: 'Покажи ему эти последние файлы и спроси, какой нужен.' };
+      const sent: string[] = [];
+      for (const x of hits) {
+        const [method, field] = MEDIA_SEND[x.k] || MEDIA_SEND.document;
+        const body: any = { chat_id: ctx.chatId, [field]: x.f };
+        if (x.k !== 'video_note') body.caption = `📎 ${label(x)}`.slice(0, 1000);
+        if (x.mid) body.reply_parameters = { message_id: x.mid, allow_sending_without_reply: true };
+        const r = await tg(method, body);
+        if (r?.ok !== false) sent.push(label(x));
+      }
+      if (!sent.length) return { error: 'Telegram не принял файл — возможно, он удалён из чата' };
+      return { sent: sent.join('; '), count: sent.length };
     },
   },
   client_info_add: {
@@ -4900,7 +4921,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
   [/говорили|обсуждал|спрашивал|я (тебе )?говорил|ты (мне )?(говорил|сказал|называл|отвечал|советовал)|в прошлый раз|раньше|вчера|позавчера|на прошлой неделе|разговор|переписк|gaplash|so.?ragan|aytgan|aytding|kecha|o.?tgan (safar|hafta)/i, ['chat_recall']],
-  [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebooklm_export']],
+  [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor|tashla|голосов|аудио|видео|ovozli|audio|video|surat/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebooklm_export']],
   [/oilbook|oil ?book|точк|замен\S* масл|moyxona|moy almashtir/i, ['oilbook_summary', 'oilbook_shops', 'oilbook_shop', 'oilbook_payments', 'oilbook_registrations', 'oilbook_action']],
   [/цен|прайс|стоит|почём|почем|narx|prays|акци|aksiya|промо|скидк|бонус|chegirma|bonus/i, ['price_list', 'promo_calc']],
   [/интернет|найди|поищи|исслед|погод|курс|доллар|новост|ob-?havo|kurs|yangilik|sayt|сайт|https?:|конкурент|рынок|bozor/i, ['web_research', 'open_page', 'weather', 'currency_rates', 'news']],
@@ -5350,12 +5371,12 @@ function systemPrompt(db: any, mem: any[] = [], skills: any[] = []) {
 • Замечай человека: радуйся вместе с ним успехам (план выполнен, клиент оплатил — коротко отметь), поддержи, если тяжёлый день или плохие цифры, вечером не грузи лишним. Одна тёплая фраза, без слащавости.
 • Понимай СМЫСЛ, а не буквы. Голос расшифровывается с ошибками, он говорит быстро, смешивает узбекский и русский, обрывает фразу. Неточно расслышанное имя клиента, агента или товара передавай функции как есть — она найдёт похожее.
 • ДВУСМЫСЛЕННО — СПРОСИ. Если сообщение можно понять по-разному и от этого меняется ответ или действие (непонятно, какой клиент / агент / товар / период, «это», «он», «тот» без ясной ссылки, голос явно оборвался или бессмыслица, неясно — личное или работа), НЕ угадывай и функции не вызывай: задай ОДИН короткий вопрос и дай 2–4 варианта отдельными строками «1) … 2) …» (бот сделает из них кнопки). Если смысл однозначно ясен из истории разговора — не переспрашивай, просто сделай и коротко скажи, как понял.
-• Короткие продолжения — «а он?», «а за прошлый месяц?», «ещё», «подробнее», «a unichi?», «boshqasi-chi?», «shuni excel qil» — относятся к прошлому вопросу: возьми клиента, агента, товар и период из истории разговора.
+• Короткие продолжения — «а он?», «а за прошлый месяц?», «ещё», «подробнее», «a unichi?», «boshqasi-chi?», «shuni excel qil» — относятся к прошлому вопросу: возьми клиента, агента, товар и период из истории разговора. «Matn qilib yoz / текст йозиб бер / tekst qilib ber» сразу после отчёта или файла = тот же отчёт обычным текстом (полный ответ лежит в истории после пометки ⟦для памяти…⟧) — не переспрашивай «какой текст?».
 • Думай на шаг вперёд и ПРЕДЛАГАЙ сам: если это реально полезно, в конце одной строкой предложи следующее действие, опираясь на цифры и на то, что знаешь о нём («Ertaga 10 da eslataymi?», «Unga xabar yozib beraymi?», «Fozilxon 3 kundan beri to'lamadi — qo'ng'iroq qilasizmi?»). Не в каждом ответе.
 • Помни его привычки и дела: что он любит, как обычно просит, что делал вчера и на неделе (история разговора, факты памяти, chat_recall). Подстраивайся под это молча, без «согласно памяти».
 • Приветствие, «как дела», «rahmat», благодарность, шутка, разговор не о деле — ответь коротко и тепло, как живой человек, функции не вызывай.
 • Не можешь что-то сделать — скажи честно одной фразой и предложи, что можешь.
-• ЧТО ТЫ УМЕЕШЬ (не отрицай этого): отвечать ГОЛОСОМ — бот сам озвучивает ответ (на голосовое — голосом, на «ovoz bilan / овоз блан / голосом» — тоже; /voice on — всегда), так что никогда не говори «ovozli javob imkoniyatim yo'q»; присылать ФАЙЛЫ из блокнота — прайс-листы, PDF, фото («prays-listni tashlab yubor», «faylini yubor», «пришли прайс файлом») → send_saved_file, никогда не говори, что PDF прислать не можешь.
+• ЧТО ТЫ УМЕЕШЬ (не отрицай этого): отвечать ГОЛОСОМ — бот сам озвучивает ответ (на голосовое — голосом, на «ovoz bilan / овоз блан / голосом» — тоже; /voice on — всегда), так что никогда не говори «ovozli javob imkoniyatim yo'q»; присылать ФАЙЛЫ из блокнота — прайс-листы, PDF, фото («prays-listni tashlab yubor», «faylini yubor», «пришли прайс файлом») → send_saved_file, никогда не говори, что PDF прислать не можешь; присылать обратно ЛЮБОЕ фото, файл, голосовое или видео, которое он когда-то присылал в этот чат («o'sha rasmni qayta tashla», «kechagi ovozlimni yubor», «prays-listni o'zini ber») → send_saved_file (kind, date) — файл придёт ответом на его исходное сообщение.
 • СЧЁТ — ТОЛЬКО calc: умножить на количество коробок, итого заказа, разница, процент, перевод в сумы — функция calc (много строк — lines). В уме не считай: «4 × $117,28» в уме уже давало неверный итог.
 • ДЕЛА — ТОЛЬКО ФУНКЦИЯМИ: «eslatib qo'y», «ko'chir», «o'chir», «qo'sh», «yubor» — сделай функцией сейчас и только после её ответа пиши «eslatib qo'yaman / ko'chirdim / yubordim» с номером из ответа. Несколько напоминаний («10 daqiqadan keyin va yana 5 daqiqadan keyin», «3-da va 2-da ham») — отдельный reminder_add на каждое. «Ertangi ishlarni dushanbaga ko'chir» → reminder_list, затем reminder_set на каждое с новым временем.
 • ЖИВОЙ УЗБЕКСКИЙ: пиши так, как узбек пишет коллеге в Telegram: «Xo'p, aka», «Bo'ldi, eslatib qo'yaman», «Hozircha yo'q», «Tushundim». Без книжных оборотов и кальки с русского, без орфографических ошибок; слова: dona (не «tish»), karobka, narxi, jami, qarz, to'lov. Понимай разговорные формы: «necht puldi / nechpul» — сколько стоит, «eslatvor / eslatib yubor» — напомни, «kere» — нужно, «tashlab yubor» — пришли, «tuzumisiz / qalaysiz» — как дела.
@@ -5421,7 +5442,13 @@ ${skills.length ? `\nНАВЫКИ (название — когда примен�
 // («I told you in the app a minute ago…» → it did not remember). After that the history is read from Supabase again.
 const HIST = new Map<number, { at: number; fresh: number; items: any[]; ids?: number[]; first?: number }>();
 const HIST_P = new Map<number, Promise<any[]>>(); // one read at a time per chat (the answer and the memory block ask at once)
-const HIST_MS = (n(env('HIST_HOURS')) || 12) * 3600e3, HIST_PAIRS = n(env('HIST_PAIRS')) || 10, NEW_MARK = '/new';
+// 05.12: 20 pairs / 48 hours (was 10 / 12): the owner writes 10+ messages a day on different topics and felt the bot
+// «talks to me as if for the first time» — yesterday evening's talk was gone by the morning
+const HIST_MS = (n(env('HIST_HOURS')) || 48) * 3600e3, HIST_PAIRS = n(env('HIST_PAIRS')) || 20, NEW_MARK = '/new';
+// a long report that went out as an Excel file left only its head in the history: «текст qilib yoz» right after it had
+// nothing to write from (05.12, Adhamjon's route). The history keeps the report itself after this mark; the chat never shows it
+export const HID = '\n\n⟦для памяти — полный ответ, который ушёл файлом⟧\n';
+export const shownText = (s: any) => String(s ?? '').split(HID)[0];
 const HIST_FRESH_MS = 20e3;
 function getHistory(chatId: number): Promise<any[]> {
   const h = HIST.get(chatId);
@@ -5690,7 +5717,9 @@ const epLine = (e: any) => `[${dm(e.d)} ${e.t0 || ''}] ${e.summary}`;
 // the block of the system prompt that makes the bot remember the talk
 export async function convContext(chatId: number, question = '') {
   if (!MEM_ON()) return '';
-  const today = todayStr(), days = [today, addDays(today, -1), addDays(today, -2), addDays(today, -3)];
+  // 05.12: a week of talk (was 3 days): «kecha / o'tgan kuni / dushanba kuni gaplashgandik» — the last 2 days in full,
+  // the 5 days before them shorter; older talk comes by auto-recall (3 episodes) and chat_recall
+  const today = todayStr(), days = Array.from({ length: 8 }, (_, i) => addDays(today, -i));
   const [{ s }, hist, idx, ...byDay] = await Promise.all([convState(chatId), getHistory(chatId), epIndex(chatId), ...days.map(d => kvList(`ep:${chatId}:${d}:`).catch(() => []))]);
   void hist;
   const firstRaw = HIST.get(chatId)?.first ?? Number.MAX_SAFE_INTEGER;
@@ -5706,7 +5735,8 @@ export async function convContext(chatId: number, question = '') {
   }
   const recent = byDay.slice(1).map((list: any, i: number) => {
     const eps = (list as any[]).map(x => x.v).sort((a: any, b: any) => a.from - b.from);
-    return eps.length ? `${dm(days[i + 1])}${i === 0 ? ' (вчера)' : ''}: ${eps.map((e: any) => e.summary).join(' ').slice(0, 900)}` : '';
+    const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][new Date(days[i + 1] + 'T12:00:00Z').getUTCDay()];
+    return eps.length ? `${dm(days[i + 1])} ${wd}${i === 0 ? ' (вчера)' : i === 1 ? ' (позавчера)' : ''}: ${eps.map((e: any) => e.summary).join(' ').slice(0, i < 2 ? 1200 : 450)}` : '';
   }).filter(Boolean);
   if (recent.length) out.push(`Последние дни:\n${recent.join('\n')}`);
   const open = (s.open || []).filter((x: any) => daysBetween(x.d, today) <= 10);
@@ -5716,12 +5746,12 @@ export async function convContext(chatId: number, question = '') {
   if (q0 && !q0.startsWith('/') && idx.items.length) {
     const want = idx.items.some((x: any) => x.e) && q0.split(/\s+/).length >= 3;
     const qv = want ? await embed(q0, 'RETRIEVAL_QUERY') : null;
-    const top = rankEpisodes(idx.items, q0, qv, days[3]);
+    const top = rankEpisodes(idx.items, q0, qv, days[7], 3);
     const eps = (await Promise.all(top.map(t => kvGet(t.x.k).catch(() => null)))).map(r => r?.v).filter(Boolean);
     if (eps.length) out.push(`Возможно связано с вопросом (из прошлых разговоров):\n${eps.map(epLine).join('\n')}`);
   }
   if (!out.length) return '';
-  return `\n\nПАМЯТЬ О РАЗГОВОРАХ (это ты сам помнишь — опирайся естественно, как человек; не пересказывай без повода и не говори «согласно памяти»):\n${out.join('\n\n')}`;
+  return `\n\nПАМЯТЬ О РАЗГОВОРАХ (это ты сам помнишь — опирайся естественно, как человек; не пересказывай без повода и не говори «согласно памяти»). Если новый вопрос связан с тем, что здесь есть (тот же человек, клиент, товар, дело, или он спрашивает то же, что недавно), — свяжи одной фразой, как живой помощник: «kecha ham so'ragandingiz — o'shanda …», «dushanba kuni aytgandingiz …, shunga …». Не связано — не упоминай:\n${out.join('\n\n')}`;
 }
 // /xotira: what the bot remembers of the talk (transparency, like Mark's memory panel)
 export async function convReport(chatId: number) {
@@ -6286,12 +6316,13 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       }
       text = text || 'Не нашёл, что ответить. Переформулируйте, пожалуйста.';
       // a long report the AI wrote from a function's data → that data as Excel + the head of the text (owner's wish)
+      let full = '';
       if (!files.length && lastData && text.length > 1200) {
         const x = await longToExcel(chatId, lastData.name, lastData.args, lastData.result, text, isUzbek(qText));
-        if (x.file) { files.push(x.file); text = x.text; }
+        if (x.file) { files.push(x.file); full = text; text = x.text; }
       }
       if (files.length && !/📎/.test(text)) text += `\n\n📎 Excel: ${files.join(', ')}`;
-      await remember(chatId, heard || qText, text, used.join(','));
+      await remember(chatId, heard || qText, text + (full ? HID + full.slice(0, 5000) : ''), used.join(','));
       return { text, used, requests, actions, trace };
     }
     const responses = [], done: { name: string; args: any; result: any }[] = [];
@@ -6334,11 +6365,12 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       let body = oneHeader(done.map(c => ambiguity(c.result) || tplOf(c)).join('\n\n')), longFile = '';
       // a long report → the whole thing as Excel, the chat gets its head (and the translation of a short head is faster)
       const lc = !files.length && isLongReport(body) ? done.find(c => canXls(c.name) && !c.result?.error && !ambiguity(c.result)) : undefined;
-      if (lc) { const x = await longToExcel(chatId, lc.name, lc.args, lc.result, body, false); if (x.file) { files.push(x.file); longFile = x.file; body = shortReport(body); } }
+      let full = '';
+      if (lc) { const x = await longToExcel(chatId, lc.name, lc.args, lc.result, body, false); if (x.file) { files.push(x.file); longFile = x.file; full = body; body = shortReport(body); } }
       if (uzWrite) { progress?.('Yozyapman'); const tu = Date.now(), uz = await uzText(body); trace.push({ m: 'uz', ms: Date.now() - tu }); if (uz) { body = uz; requests++; } }
       const xl = longFile ? '\n\n' + xlsNote(uzQ, longFile) : files.length ? `\n\n📎 Excel-файл отправлен: ${files.join(', ')}` : done.find(c => c.result?.excel_error)?.result.excel_error ? `\n\n⚠️ ${done.find(c => c.result?.excel_error)!.result.excel_error}` : '';
       const text = (heard ? `🎤 «${heard}»\n\n` : '') + body + xl;
-      await remember(chatId, heard || qText, text.slice(0, 1500), used.join(','));
+      await remember(chatId, heard || qText, text.slice(0, 1500) + (full ? HID + full.slice(0, 5000) : ''), used.join(','));
       return { text, used, requests, actions, trace };
     }
     contents.push({ role: 'user', parts: responses });
@@ -7428,6 +7460,32 @@ async function lastVoiceLoad(chatId: number) {
   if (!v && sbOn()) v = (await kvGet(`lastvoice:${chatId}`).catch(() => null))?.v;
   return v?.file_id && Date.now() - n(v.at) < 3 * 3600e3 ? v : null;
 }
+// 📎 every photo / file / voice / video of the chat is kept by its Telegram file_id (05.12). Before, only files sent without
+// a caption reached the notebook; a photo with a question or a voice was gone — «o'sha prays-listni o'zini tashla»,
+// «kechagi ovozlini qayta yubor» could not be done. Now send_saved_file finds it by its caption / what was heard / the
+// answer, and sends it back as a REPLY to the original message: a tap on the quote jumps to that place in the chat.
+// Stored without a migration (kv rows): media:<chat>:<message id> → { k: kind, f: file_id, n: name, mime, mid, at, d: what it is }
+const MEDIA_FIELDS: [string, string][] = [['photo', 'photo'], ['document', 'document'], ['voice', 'voice'], ['audio', 'audio'], ['video', 'video'], ['video_note', 'video_note'], ['animation', 'video']];
+export function mediaOf(m: any) {
+  for (const [f, k] of MEDIA_FIELDS) {
+    const v = f === 'photo' ? m?.photo?.at?.(-1) : m?.[f];
+    if (v?.file_id) return { k, f: String(v.file_id), n: String(v.file_name || v.title || ''), mime: String(v.mime_type || (k === 'photo' ? 'image/jpeg' : '')) };
+  }
+  return null;
+}
+export async function mediaLog(chatId: number, m: any, d = '', id = 0): Promise<number> {
+  const x = mediaOf(m); if (!x || !sbOn() || !m?.message_id) return 0;
+  const at = new Date(n(m.date) ? n(m.date) * 1000 : Date.now()).toISOString();
+  return await kvPut(`media:${chatId}:${m.message_id}`, { ...x, mid: n(m.message_id), at, d: String(d || '').replace(/\s+/g, ' ').trim().slice(0, 600) }, id).catch(e => { console.warn('media log', (e as Error).message); return 0; });
+}
+async function mediaList(chatId: number): Promise<any[]> {
+  if (!sbOn()) return [];
+  const rows = await sb(`ai_messages?chat_id=eq.${KV_CHAT}&tools=like.${q(`media:${chatId}:`)}*&order=id.desc&limit=1500&select=id,text`).catch(() => []);
+  return (rows || []).map((r: any) => { try { return JSON.parse(r.text); } catch { return null; } }).filter((x: any) => x?.f);
+}
+const MEDIA_SEND: Record<string, [string, string]> = { photo: ['sendPhoto', 'photo'], document: ['sendDocument', 'document'], voice: ['sendVoice', 'voice'], audio: ['sendAudio', 'audio'], video: ['sendVideo', 'video'], video_note: ['sendVideoNote', 'video_note'] };
+const MEDIA_RU: Record<string, string> = { photo: 'Фото', document: 'Файл', voice: 'Голосовое', audio: 'Аудио', video: 'Видео', video_note: 'Видео' };
+const KIND_OK: Record<string, string[]> = { photo: ['photo'], document: ['document'], voice: ['voice', 'audio'], video: ['video', 'video_note'] };
 const seen = new Map<number, number>();
 async function handle(u: any) {
   if (u.callback_query) { if (seen.has(u.update_id)) return; seen.set(u.update_id, Date.now()); return void await onButton(u.callback_query).catch(e => console.error('button', e)); }
@@ -7463,7 +7521,11 @@ async function handle(u: any) {
   // «rasm ochilmadi» or send some PDF: the question had no picture. Now the last file of the chat (30 min) goes with it
   if (doc || photo) lastFileSave(chatId, { doc, photo });
   else if (text && !voice && FILE_REF.test(text)) { const lf = await lastFileLoad(chatId); if (lf) { doc = lf.doc; photo = lf.photo; reused = true; } }
-  if (!text && !voice && !doc && !photo) return say(chatId, 'Пришлите вопрос текстом, голосовым, фото или документом.');
+  const mediaId = mediaLog(chatId, m, text);
+  if (!text && !voice && !doc && !photo) {
+    if (await mediaId) return say(chatId, '📎 Saqlab qo\'ydim. Kerak bo\'lsa — «o\'sha videoni tashla» deng, qaytarib yuboraman.');
+    return say(chatId, 'Пришлите вопрос текстом, голосовым, фото или документом.');
+  }
   await tg('sendChatAction', { chat_id: chatId, action: doc || photo ? 'upload_document' : 'typing' });
   const typing = setInterval(() => tg('sendChatAction', { chat_id: chatId, action: 'typing' }), 4500);
   const echo = { id: 0, text: '' }; // the «💭 Думаю…» / «🎤 «…» ⏳» message: becomes the answer itself
@@ -7497,7 +7559,7 @@ async function handle(u: any) {
     // a file without a caption (or with «/nb название») goes to the knowledge notebook; with a question — it is answered
     let savedNote = '';
     if (doc || photo) {
-      if (!text || nb) return await say(chatId, await nbFile(chatId, doc, photo, nb?.[1]));
+      if (!text || nb) { const r = await nbFile(chatId, doc, photo, nb?.[1]); const id = await mediaId; if (id) await mediaLog(chatId, m, r.split('\n')[0], id); return await say(chatId, r); }
       // a document with «запомни / сохрани / изучи / прайс…» in the caption is SAVED first (it used to be only read once,
       // and the AI said «сохранил» — a price list sent that way was never found later), then the caption is answered
       if (doc && !reused && SAVE_CAP.test(text)) savedNote = (await nbFile(chatId, doc, null)).split('\n')[0];
@@ -7552,6 +7614,8 @@ async function handle(u: any) {
     await usageSettled(); // the day's total for the «🔋 Лимит» line
     if (!KB.has(chatId)) { const fk = followKeyboard(res.used, res.text); if (fk) KB.set(chatId, fk); }
     await finish(res.text + usageLine(res.requests));
+    const mid0 = await mediaId;
+    if (mid0) await mediaLog(chatId, m, [heard0 || text, '→ ' + shownText(res.text).replace(/^🎤\s*«[^»]*»\s*/, '').slice(0, 300)].filter(Boolean).join(' '), mid0);
     if (await wantsVoice(chatId, !!voice, text)) await sayVoice(chatId, res.text);
   } catch (e) {
     console.error(redact((e as Error)?.stack || e));

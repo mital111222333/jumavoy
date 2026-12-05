@@ -2878,3 +2878,25 @@ D.test('05.12 🤝 a recorded meeting → transcript, summary, things to do with
   assert(sentTexts().some((t: string) => t.startsWith('🤝 Uchrashuv natijasi')), 'last voice: ' + sentTexts().join(' | '));
   GEM = () => say('ok'); HEARD = 'как дела';
 });
+
+D.test('05.12 🧭 trip planner: whom to see in the region, agents, budget, a task with parts; plan vs fact after the trip', async () => {
+  DB.ai_tasks = []; DB.ai_wallet = []; DB.ai_messages = DB.ai_messages.filter((r: any) => !/^(trips|tplan):/.test(String(r.tools || '')));
+  const ctx = { chatId: 111 }, db = await M.loadDB(true), today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date());
+  eq([M.regionOf('Quva'), M.regionOf('Chust bozori'), M.regionOf('Asaka'), M.regionOf('Fozilxon Fargona'), M.regionOf('Big Client')], ['Фергана', 'Наманган', 'Андижан', 'Фергана', ''], 'regions');
+  const r = await M.TOOLS.trip_plan.run(db, { city: "Farg'ona", day: today }, ctx);
+  eq([r.region, r.targets[0].client, r.agents[0].agent], ['Фергана', 'Fozilxon Fargona', AG1], 'targets: ' + JSON.stringify(r.targets));
+  assert(r.targets[0].why.some((w: string) => /muddati oʻtgan \$200/.test(w)), 'why: ' + r.targets[0].why);
+  const task = DB.ai_tasks.find((t: any) => t.id === r.task.id);
+  assert(task && task.due === today && task.steps.some((s: any) => s.t.startsWith('Fozilxon Fargona')) && task.steps.some((s: any) => /Agent bilan uchrashuv: Adxamjon/.test(s.t)), 'task: ' + JSON.stringify(task));
+  const txt = M.TPL.trip_plan(r);
+  assert(/🧭 Safar rejasi: Фергана/.test(txt) && /👤 Adxamjon Umarov/.test(txt) && /Doskaga qoʻydim/.test(txt), txt);
+  eq((await M.TOOLS.trip_plan.run(db, { city: 'Namangan', day: today, task: false }, ctx)).targets.length, 0, 'no clients there');
+  // the trip: started today, the planned client paid → seen, its part ticked
+  await M.TOOLS.trip_start.run(db, { city: "Farg'ona" }, ctx);
+  db.pays.set('px1', { id: 'px1', type: 1, amount: 150, cur: 'USD', date: today, time: '12:00', client: 'Fozilxon Fargona', agent: AG1 });
+  const e = await M.TOOLS.trip_end.run(db, {}, ctx);
+  eq([e.plan_fact.planned, e.plan_fact.seen, e.plan_fact.collected >= 150], [r.targets.length, 1, true], 'plan vs fact: ' + JSON.stringify(e.plan_fact));
+  assert(/REJA va NATIJA/.test(M.TPL.trip_end(e)), M.TPL.trip_end(e));
+  assert(DB.ai_tasks.find((t: any) => t.id === r.task.id).steps.find((s: any) => s.t.startsWith('Fozilxon')).d, 'the part ticked');
+  db.pays.delete('px1');
+});

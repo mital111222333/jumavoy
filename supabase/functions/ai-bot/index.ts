@@ -751,7 +751,7 @@ function balanceFor(db: any, from?: string, to?: string) {
 }
 const WRITES = new Set(['task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'reminder_add', 'reminder_set', 'reminder_cancel', 'personal_debt_add', 'personal_debt_delete','notebooklm_export', 'send_contract_files', 'send_once_contract', 'save_photo', 'send_saved_file', 'message_agent', 'crm_task', 'crm_note', 'message_client',
   'skill_add', 'skill_delete', 'calendar_add', 'oilbook_action', 'client_info_add', 'client_info_delete', 'wallet_add', 'wallet_edit', 'wallet_delete', 'wallet_report', 'trip_start', 'trip_end', 'trip_fix',
-  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget']);
+  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan']);
 // tools that do not need the CRM data: when GitHub / LINKO is down they keep working (reminders, personal money, tasks,
 // notebook, the outside world, Google); every other tool then answers with the data error instead of zeros
 const NO_CRM = new Set(['calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
@@ -2025,6 +2025,28 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
   },
+  trip_plan: {
+    desc: '🧭 СПЛАНИРОВАТЬ КОМАНДИРОВКУ ЗАРАНЕЕ: «в среду еду в Наманган, составь план», «ertaga Andijonga boraman, kimlarga kiray», «Farg‘onaga safar rejasi». Код сам выбирает клиентов региона (просрочка рассрочки, обещания, старые долги, перестали брать), порядок по агентам, встречи с агентами, бюджет по прошлым поездкам — и ставит задачу с частями на доску. Это не trip_start (тот — когда он УЖЕ поехал).',
+    params: { city: { type: 'string', description: 'город / область поездки' }, day: { type: 'string', description: 'YYYY-MM-DD первый день; не сказано — завтра' }, days: { type: 'number', description: 'сколько дней, 1–5; по умолчанию 1' }, task: { type: 'boolean', description: 'false — только показать, без задачи на доске' } },
+    async run(db, a, ctx) {
+      const region = regionOf(a.city) || cityOf(a.city); if (!region) return { error: 'Qaysi shaharga? / В какой город?' };
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(a.day || '')) ? a.day : addDays(todayStr(), 1), days = Math.max(1, Math.min(5, Math.round(n(a.days) || 1))), to = addDays(from, days - 1);
+      if (from < todayStr()) return { error: `${dm(from)} allaqachon oʻtdi` };
+      const zones = await routeZones().catch(() => new Map());
+      const targets = tripTargets(db, region, from, to, zones, 8 + days * 6);
+      const byAgent = new Map<string, number>(); for (const t of targets) if (t.agent) byAgent.set(t.agent, (byAgent.get(t.agent) || 0) + 1);
+      const agents = [...byAgent.entries()].sort((x, y) => y[1] - x[1]).map(([agent, clients]) => ({ agent, clients }));
+      const budget = await tripBudget(ctx.chatId, days);
+      let task: any = null;
+      if (a.task !== false && sbOn()) {
+        task = await taskAdd(ctx.chatId, { title: `🧳 Safar: ${region} · ${dm(from)}${days > 1 ? `–${dm(to)}` : ''}`, due: from, sphere: 'work', priority: 1, steps: tripPlanSteps(targets, agents, !!budget) });
+        if (task?.error) task = null;
+        await kvPut(tplanKey(ctx.chatId, from), { city: region, from, to, clients: targets.map(t => t.client), task: task?.id || 0, at: Date.now() }, n((await kvGet(tplanKey(ctx.chatId, from)).catch(() => null))?.id));
+        if (task) KB.set(ctx.chatId, { inline_keyboard: [[{ text: '📋 Doska', web_app: { url: tasksUrl() } }]] });
+      }
+      return { region, from, to, days, targets, agents, budget, task: task ? { id: task.id, steps: (task.steps || []).length } : undefined, at_stake: r2(targets.reduce((s2, t) => s2 + t.debt, 0)) };
+    },
+  },
   trip_end: {
     desc: '🧳 КОМАНДИРОВКА закончилась: «вернулся домой», «командировка закончилась», «uyga qaytdim», «safar tugadi», «приехал из командировки». Закрывает поездку и сразу даёт полный отчёт. day — если вернулся не сегодня («вернулся вчера»).',
     params: { day: { type: 'string', description: 'YYYY-MM-DD, последний день поездки; не сказано — сегодня' } },
@@ -2036,7 +2058,9 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const was = { from: t.from, to: tripEnd(t) };
       t.to = day < t.from ? t.from : day;
       await tripSave(ctx.chatId, st); await tripSync(ctx.chatId, t, was);
-      return { ...(await tripSummary(ctx.chatId, t, st)), ended: true };
+      const sm = await tripSummary(ctx.chatId, t, st);
+      const plan_fact = await tripPlanFact(ctx.chatId, _db, { from: t.from, to: tripEnd(t), cities: (sm.cities || []).map((c: string) => regionOf(c) || c) }).catch(() => null);
+      return { ...sm, ended: true, plan_fact: plan_fact || undefined };
     },
   },
   trip_fix: {
@@ -4305,6 +4329,95 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 🧭 2. a business trip planned before it starts (05.12.2026) ─────────────
+// «В среду еду в Наманган» / «ertaga Andijonga boraman, reja tuz»: the CODE picks whom to see in that region — overdue
+// installments, broken / due promises, big debts, good clients who stopped buying — groups them by agent and zone, adds a
+// meeting with each agent of those clients, the money for the road from his past trips (per day), and puts it all on the
+// board as ONE task with parts (the same parts the board, the snapshot and the deadline warnings already know). The plan
+// is kept (kv tplan:<chat>:<from>). When he says «вернулся», trip_end compares: which planned clients had an order or a
+// payment on the trip days, how much was collected — and ticks those parts on the board.
+const REGION_RE: [RegExp, string][] = [
+  [/farg|ферг|qo.?qon|коканд|kokand|marg.?ilon|маргил|quvasoy|кувасай|\bquva|\bкува|rishton|риштан|oltiariq|олтиарик|beshariq|бешарик|toshloq|ташлак|yaypan|яйпан|furqat|uchko.?prik|учкуприк|dang.?ara|данғара|bag.?dod|багдад|so.?x\b|buvayda|ёзёвон|yozyovon/i, 'Фергана'],
+  [/namang|наманг|chust|чуст|chorto|чарта|uchqo.?rg|учкург|\bpop\b|\bпоп\b|kosonsoy|косонсой|to.?raqo.?rg|туракург|yangiqo.?rg|янгикург|uychi|уйчи|mingbuloq|мингбулак|norin|нарын/i, 'Наманган'],
+  [/andij|андиж|asaka|асака|xo.?jaobod|ходжаабад|shahrixon|шахрихан|marhamat|мархамат|qo.?rg.?ontepa|кургантепа|baliqchi|балыкчи|paxtaobod|пахтаабад|xonobod|ханабад|bo.?z\b|izboskan|избоскан|jalaquduq|джалакудук|oltinko.?l|олтинкуль|ulug.?nor/i, 'Андижан'],
+  [/toshk|ташк|tashk/i, 'Ташкент']];
+export const regionOf = (s: any) => REGION_RE.find(([re]) => re.test(String(s || '')))?.[1] || '';
+// the region of a client: his name, landmark, address, the address of his orders, the zone of the route he is on
+export function clientRegion(db: any, name: string, zoneOf?: Map<string, string>) {
+  const c = db.clients?.[name] || {}, d = db.debtors?.get?.(name) || {};
+  return regionOf(name) || regionOf(c.landmark) || regionOf(c.guide) || regionOf(d.guide) || regionOf(d.address) || regionOf(zoneOf?.get(name)) || '';
+}
+async function routeZones() {
+  const m = new Map<string, string>();
+  const rows: any[] = sbOn() ? (await sb('agent_cabinets?select=data').catch(() => [])) || [] : [];
+  for (const r of rows) for (const day of Object.values(r.data?.route || {}) as any[]) for (const c of day?.clients || []) if (day.zone && !m.has(c)) m.set(c, day.zone);
+  return m;
+}
+// whom to see: every reason gives points in $ — so the list is ordered by money at stake
+export function tripTargets(db: any, region: string, from: string, to: string, zoneOf?: Map<string, string>, max = 14) {
+  const pr = db.promises || {}, stopped = new Map(stoppedClients(db).map((c: any) => [c.client, c]));
+  const names = new Set<string>([...Object.keys(db.clients || {}), ...(db.debtors?.keys?.() || [])]);
+  const rows: any[] = [];
+  for (const name of names) {
+    if (clientRegion(db, name, zoneOf) !== region) continue;
+    const d = db.debtors.get(name), i = db.instClients?.get?.(name), why: string[] = [];
+    let score = 0;
+    const late = r2(n(i?.late)); if (late > 0.5) { score += late * 2; why.push(`muddati oʻtgan ${$(late)}`); }
+    const old = r2(n(d?.d31_120) + n(d?.d120)); if (old > 0.5) { score += old; why.push(`30+ kunlik qarz ${$(old)}`); }
+    const p = (pr[name] || []).slice(-1)[0];
+    if (p?.d && p.d >= addDays(from, -7) && p.d <= addDays(to, 2)) {
+      const paid = p.d <= todayStr() ? sum(paysOf(db, { from: p.d, client: name }), 'amount') : 0;
+      if (paid < n(p.s) * 0.9) { score += n(p.s) * 1.5; why.push(p.d < todayStr() ? `vaʼdani buzgan (${dm(p.d)}, ${$(p.s)})` : `${dm(p.d)} ga ${$(p.s)} vaʼda`); }
+    }
+    const st: any = stopped.get(name); if (st && st.days_without_order <= st.usual_every_days * 3 + 20) { score += st.bought_total * 0.3; why.push(`${st.days_without_order} kun olmayapti (odatda ${st.usual_every_days} kunda)`); }
+    const debt = r2(n(d?.total)); if (debt > 0.5 && !old && !late) { score += debt * 0.3; if (debt >= 300) why.push(`qarz ${$(debt)}`); }
+    if (score < 30 || !why.length) continue;
+    rows.push({ client: name, agent: db.clients?.[name]?.agent || d?.agent || '', zone: zoneOf?.get(name) || '', debt, score: Math.round(score), why });
+  }
+  return rows.sort((a, b) => b.score - a.score).slice(0, max)
+    // the order of the day: by agent, then by zone — one agent's clients one after the other
+    .sort((a, b) => a.agent.localeCompare(b.agent) || a.zone.localeCompare(b.zone) || b.score - a.score);
+}
+// money for the road: what his past trips cost a day (each currency), the last 5 finished trips
+async function tripBudget(chatId: number, days: number) {
+  if (!sbOn()) return null;
+  const st = await tripStore(chatId).catch(() => null); if (!st) return null;
+  const past = st.list.filter(t => t.to).sort((a, b) => b.from.localeCompare(a.from)).slice(0, 5);
+  if (!past.length) return null;
+  const tot: Record<string, number> = {}; let dd = 0;
+  for (const t of past) { const s = await tripSummary(chatId, t).catch(() => null); if (!s) continue; dd += s.days; for (const [c, v] of Object.entries(s.totals as Record<string, any>)) if (v.expense > 0) tot[c] = (tot[c] || 0) + v.expense; }
+  if (!dd) return null;
+  const per: Record<string, number> = {}; for (const [c, v] of Object.entries(tot)) per[c] = Math.round(v / dd);
+  return { per_day: per, total: Object.fromEntries(Object.entries(per).map(([c, v]) => [c, v * days])), from_trips: past.length };
+}
+export function tripPlanSteps(targets: any[], agents: any[], hasBudget: boolean) {
+  const steps = targets.map(t => `${t.client}${t.agent ? ` (${first(t.agent)})` : ''} — ${t.why[0]}`);
+  for (const a of agents) steps.push(`Agent bilan uchrashuv: ${a.agent} (${a.clients} mijoz)`);
+  steps.unshift(hasBudget ? 'Safar puli / avans olish' : 'Safar pulini hisoblash');
+  steps.push('Safar hisobotini topshirish');
+  return steps.slice(0, 30);
+}
+const tplanKey = (chatId: number, from: string) => `tplan:${chatId}:${from}`;
+// after the trip: planned clients with an order or a payment on the trip days → «seen»; collected cash; parts ticked
+export async function tripPlanFact(chatId: number, db: any, t: { from: string; to: string; cities: string[] }) {
+  const plans = (await kvList(`tplan:${chatId}:`).catch(() => [])).filter(p => p.v.from <= t.to && p.v.to >= addDays(t.from, -1) && (!t.cities.length || t.cities.includes(p.v.city)));
+  const pl = plans.at(-1); if (!pl || !db) return null;
+  const rows = (pl.v.clients as string[]).map(c => {
+    const pays = sum(paysOf(db, { from: t.from, to: t.to, client: c }), 'amount'), ords = ordersOf(db, { from: t.from, to: t.to, client: c });
+    return { client: c, paid: pays, orders: ords.length, sold: sum(ords), seen: pays > 0 || ords.length > 0 };
+  });
+  const seen = rows.filter(r => r.seen);
+  if (pl.v.task && seen.length) {
+    const [task] = await sb(`ai_tasks?id=eq.${pl.v.task}&chat_id=eq.${chatId}`).catch(() => []);
+    if (task && Array.isArray(task.steps)) {
+      const steps = task.steps.map((s: any) => seen.some(r => String(s.t).startsWith(r.client)) ? { ...s, d: true } : s);
+      await taskPatch(chatId, task.id, { steps }).catch(() => null);
+    }
+  }
+  return { city: pl.v.city, planned: rows.length, seen: seen.length, collected: r2(seen.reduce((s, r) => s + r.paid, 0)), sold: r2(seen.reduce((s, r) => s + r.sold, 0)),
+    missed: rows.filter(r => !r.seen).map(r => r.client).slice(0, 10) };
+}
+
 // ───────────── 🤝 1. a recorded meeting → the things to do (05.12.2026) ─────────────
 // A talk with a client or an agent, recorded on the phone (an audio file, or a voice with «uchrashuv / встреча» in the
 // caption, or «shu uchrashuvdan ishlarni chiqar» about the last voice): the careful speech model writes it down, ONE
@@ -5084,7 +5197,8 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/напом|будильн|eslat|budilnik/i, ['reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel']],
   [/будильн|разбуди|таймер|позвони|набери|звонок|смс|sms|маршрут|навигац|довези|как доехать|открой|запусти|календар|фонар|громк|тише|без звука|вайфай|wi-?fi|блютуз|bluetooth|поделись|отправь в|whatsapp|ватсап|вацап|ссылк|budilnik|uyg.?ot|taymer|qo.?ng.?iroq|telefon qil|yo.?l\b|xarita|och\b|ochib|chiroq|ovoz/i, ['phone_action', 'find_client', 'client_card', 'calendar_add']],
   [/занял|одолж|в долг|дал |вернул|должен мне|мне должн|долг|qarz|berdim|oldim|qaytar/i, ['personal_debt_add', 'personal_debts', 'personal_debt_delete']],
-  [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix']],
+  [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
+  [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
   [/говорили|обсуждал|спрашивал|я (тебе )?говорил|ты (мне )?(говорил|сказал|называл|отвечал|советовал)|в прошлый раз|раньше|вчера|позавчера|на прошлой неделе|разговор|переписк|gaplash|so.?ragan|aytgan|aytding|kecha|o.?tgan (safar|hafta)/i, ['chat_recall']],
   [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor|tashla|голосов|аудио|видео|ovozli|audio|video|surat/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebooklm_export']],
@@ -5420,7 +5534,18 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     'Все расходы и приходы этих дней записываю в неё (💼 работа): обед, ужин, гостиница, деньги от агентов и завскладов, командировочные.',
     r.count ? `Уже в поездке: ${r.count} зап. · на руках ${Object.keys(r.totals).map(c => sgn(r.totals[c].balance, c)).join(' · ')}` : '',
     'Вернётесь — скажите «вернулся» (uyga qaytdim), пришлю полный отчёт.'].filter(Boolean).join('\n'),
-  trip_end: r => tripReport(r),
+  trip_end: r => tripReport(r) + (r.plan_fact ? `\n\n🧭 REJA va NATIJA (${r.plan_fact.city})\nRejadagi ${r.plan_fact.planned} mijozdan ${r.plan_fact.seen} tasida buyurtma yoki toʻlov boʻldi · yigʻildi ${$(r.plan_fact.collected)} · sotildi ${$(r.plan_fact.sold)}${r.plan_fact.missed.length ? `\nKirilmagan / natijasiz: ${r.plan_fact.missed.join(', ')}` : ''}` : ''),
+  trip_plan: r => {
+    const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
+    const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
+    if (!r.targets.length) return `${head}\n\nBu hududda hozir shoshilinch mijoz topilmadi (muddati oʻtgan qarz, vaʼda, toʻxtagan mijoz yoʻq). Mijozlar nomida yoki moʻljalida shahar boʻlmasa, men ularni topa olmayman.`;
+    let cur = '';
+    const list = r.targets.map((t: any, i: number) => { const h = t.agent !== cur ? `\n👤 ${t.agent || 'Agentsiz'}\n` : ''; cur = t.agent; return `${h}${i + 1}. ${t.client}${t.zone ? ` · ${t.zone}` : ''}${t.debt > 0.5 ? ` · qarz ${$(t.debt)}` : ''}\n   ${t.why.join('; ')}`; }).join('\n');
+    const bud = r.budget ? `💰 Safar puli (oldingi ${r.budget.from_trips} safar boʻyicha): kuniga ${Object.entries(r.budget.per_day).map(([c, v]: any) => money(v, c)).join(' · ')} → jami ~${Object.entries(r.budget.total).map(([c, v]: any) => money(v, c)).join(' · ')}` : '💰 Oldingi safarlar yozilmagan — byudjetni hisoblay olmadim.';
+    return [head, `Kirish kerak: ${r.targets.length} mijoz · qarzi jami ${$(r.at_stake)}`, list.trim(),
+      r.agents.length ? '🤝 Agentlar bilan uchrashuv: ' + r.agents.map((a: any) => `${a.agent} (${a.clients})`).join(', ') : '', bud,
+      r.task ? `📋 Doskaga qoʻydim: vazifa #${r.task.id}, ${r.task.steps} qism. Har mijozdan keyin «X boʻldi» deng — belgilab boraman. Qaytganda «qaytdim» desangiz, reja bilan natijani solishtiraman.` : ''].filter(Boolean).join('\n\n');
+  },
   trip_fix: r => tripReport(r),
   wallet_report: r => {
     if (r.trip_mode) return tripReport(r);

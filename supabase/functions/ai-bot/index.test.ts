@@ -3018,3 +3018,23 @@ D.test('05.12 👔 hiring, the owner: a link with a job post, a card for a finis
   assert(DB.team_candidates[0].stage === 'intern' && DB.team_candidates[0].intern_from && /12 ish kuni/.test(s.text), s.text);
   delete DB.team_candidates; DB.ai_messages = DB.ai_messages.filter((r: any) => r.id !== 990001);
 });
+
+D.test('05.12 ✍️ content for MITAL Academy: material of the real week, 3 anonymous posts, 2 course cases into the notebook; Sunday routine', async () => {
+  NB_RESET(); SENT.length = 0;
+  const db = await M.loadDB(true);
+  const mat = await M.weekMaterial(db, 111);
+  assert(mat.from && mat.numbers && Array.isArray(mat.episodes), JSON.stringify(mat).slice(0, 300));
+  GEM = () => say(JSON.stringify({ posts: [
+    { title: 'Moyim bor dedi', text: 'Bir avtoservis egasi «moyim bor» dedi… #savdo' },
+    { title: 'Telefon', text: 'Qoʻngʻiroq qiling: +998 90 111 22 33 #sotuv' },
+    { title: 'Leak', text: 'Fozilxon Fargona bizdan qarzdor #x' }],
+    cases: [{ course: 'supervisor', title: 'Vaʼdani buzgan mijoz', situation: 's', action: 'a', result: 'r', lesson: 'l', question: 'q' }] }));
+  const r = await M.contentSend(db, 111);
+  eq(r.posts.length, 2, 'a post naming a CRM client is dropped');
+  assert(!r.posts.some((p: any) => /998/.test(p.text)), 'no phone numbers');
+  assert(sentTexts().some((t: string) => /✍️ MITAL ACADEMY/.test(t)) && sentTexts().some((t: string) => /📝 Post 1: Moyim bor dedi/.test(t)), sentTexts().join(' | '));
+  assert(DB.ai_notebook.some((x: any) => /Kurs keysi \(rahbar\): Vaʼdani buzgan mijoz/.test(x.title) && x.sphere === 'ideas'), 'case saved');
+  const cfg = { builtin: {}, quiet: null, custom: [], seq: 0 };
+  assert(M.builtinDue(cfg, { date: '2026-12-06', time: '11:05' }).some((x: any) => x.key === 'content:2026-12-06'), 'Sunday 11:00');
+  GEM = () => say('ok'); NB_RESET();
+});

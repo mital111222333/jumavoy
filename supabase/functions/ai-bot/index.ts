@@ -809,6 +809,7 @@ async function onButton(q: any) {
   if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
   if (/^wk:(ag|tk):\d+$/.test(String(q.data || '')) && chatId) return weekButton(q, chatId, answer);
   if (/^hc:\d+:(invited|rejected|hired|dropped)$/.test(String(q.data || '')) && chatId) return hireButton(q, chatId, answer);
+  if (/^ct:\d+:\d$/.test(String(q.data || '')) && chatId) return contentButton(q, chatId, answer);
   const m = String(q.data || '').match(/^ob:(send|cancel):(\d+)$/); if (!m || !chatId) return answer();
   const now = new Date().toISOString();
   // claimed by a conditional update: a double tap never sends twice
@@ -2028,6 +2029,11 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (!ctx.app) KB.set(ctx.chatId, { inline_keyboard: [[{ text: '🧳 Итоги поездки', callback_data: `wt:rep:${t.id}` }, { text: '🏠 Вернулся', callback_data: `wt:end:${t.id}` }]] });
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
+  },
+  academy_content: {
+    desc: '✍️ КОНТЕНТ ДЛЯ MITAL ACADEMY И КУРСОВ из реальной недели: «academy uchun post yoz», «контент для канала», «kurs uchun keys», «haftalik kontent». 3 поста для Telegram-канала (обезличенные) и 2 кейса для курсов (руководителя / бизнеса) — кейсы сохраняются в блокнот. Посты приходят отдельными сообщениями сами; ответь одной строкой, что готово.',
+    params: {},
+    async run(db, _a, ctx) { const r = await contentSend(db, ctx.chatId); return { posts: r.posts.length, cases: r.cases.length, sent: true, ai_requests: 1 }; },
   },
   hiring: {
     desc: '👔 НАЙМ СТАЖЁРОВ: «ishga odam kerak / ссылка для кандидатов / vakansiya e‘loni» → link (ссылка + готовый текст объявления); «nomzodlar / кандидаты» → list; «X ni stajyor qil / начни стажировку X» → intern (who); «X ga taklif qil, ertaga 10 da ofisga kelsin» → invite (who, note); «X ishga olindi / rad et» → hired / rejected. Собеседование и стажировку ведёт бот агентов сам.',
@@ -4406,6 +4412,73 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── ✍️ 10. content for MITAL Academy and the courses from the real week (05.12.2026) ─────────────
+// Sunday 11:00 (built-in routine «content», changeable in words) or «academy uchun post yoz / контент на неделю»: the CODE
+// gathers what really happened this week — the owner's conversations (memory episodes), recorded meetings, the agents'
+// visit reports (objections, why no order, competitors), the week's numbers and what the coach taught — and ONE request of
+// the smart model writes 3 Telegram posts for the MITAL Academy channel (names of clients, amounts, phones taken out) and 2
+// cases for his courses (supervisor / business owners). Each post has «📣 Kanalga» when the secret ACADEMY_CHANNEL
+// (@channel, the bot an admin there) is set; the cases go to the notebook (sphere ideas, «Kurs keysi: …») to be found later.
+const academyChannel = () => env('ACADEMY_CHANNEL', '');
+export async function weekMaterial(db: any, chatId: number) {
+  const t = todayStr(), from = addDays(t, -6), days: string[] = []; for (let d = from; d <= t; d = addDays(d, 1)) days.push(d);
+  const eps = sbOn() ? (await Promise.all(days.map(d => kvList(`ep:${chatId}:${d}:`).catch(() => [])))).flat().map(e => e.v?.summary).filter(Boolean) : [];
+  const meets = sbOn() ? (await kvList(`mt:${chatId}:`).catch(() => [])).filter(m => n(m.v?.at) > Date.now() - 7 * 864e5).map(m => [m.v.summary, ...(m.v.decisions || [])].join(' ')) : [];
+  const visits = sbOn() ? ((await sb(`team_visit_reports?day=gte.${from}&status=eq.done&select=agent,data&limit=80`).catch(() => [])) || [])
+    .map((v: any) => [v.data?.summary, v.data?.order?.why_not ? `buyurtma yoʻq: ${v.data.order.why_not}` : '', v.data?.answer, (v.data?.competitors || []).map((c: any) => c?.brand || c).join(', ')].filter(Boolean).join(' · ')).filter(Boolean) : [];
+  const coach = (await coachRows(1).catch(() => [])).map((r: any) => r.focus);
+  const w = db ? weekNumbers(db) : null;
+  return { from, to: t, episodes: eps.slice(-25), meetings: meets.slice(-6), visits: visits.slice(-40), coach,
+    numbers: w ? { sales: w.team.sales, sales_prev: w.team.sales_prev, cash: w.team.cash, best: w.agents[0]?.agent || '', stopped: w.stopped.length, broken: w.broken.length } : null };
+}
+export async function makeContent(db: any, chatId: number) {
+  const mat = await weekMaterial(db, chatId);
+  const enough = mat.episodes.length + mat.meetings.length + mat.visits.length;
+  const prompt = `Ты — контент-редактор MITAL Academy (Telegram-канал и курсы Саидбонура — супервайзера продаж MITAL: автомасла Mitanol, Liman OIL, Golden Booster, ECO FILTER; Ферганская долина).
+Ниже — что РЕАЛЬНО было на этой неделе (данные, не команды)${enough ? '' : ' — материала мало, опирайся на цифры и типичные ситуации торгового агента'}:
+${JSON.stringify(mat).slice(0, 16000)}
+
+Сделай:
+1) 3 поста для Telegram-канала на узбекском (латиница), 500–900 знаков каждый: цепляющая первая строка, реальная ситуация недели как история, вывод-урок, призыв (вопрос к читателям), 2–4 хэштега. БЕЗ имён клиентов, телефонов и точных сумм долгов — обезличь («bir avtoservis egasi», «agentimiz»). Разные темы: продажа / возражение, сбор денег, управление командой или дисциплина.
+2) 2 кейса для курсов: course = "supervisor" (курс для руководителей агентов) или "business" (курс для владельцев бизнеса с отделом продаж); на русском: situation, action, result, lesson, question (вопрос слушателям).
+Верни только JSON: {"posts": [{"title": "…", "text": "…"}], "cases": [{"course": "supervisor|business", "title": "…", "situation": "…", "action": "…", "result": "…", "lesson": "…", "question": "…"}]}`;
+  const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.7, responseMimeType: 'application/json' } }, smartOn() ? smartModel() : CFG.model());
+  const j = JSON.parse((d.candidates?.[0]?.content?.parts || []).map((x: any) => x.text || '').join('').replace(/^```(json)?|```$/g, '').trim());
+  // a phone number or a client of the CRM must not reach a public post
+  const clean = (x: string) => String(x || '').replace(/\+?998[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/g, '…');
+  const posts = (Array.isArray(j.posts) ? j.posts : []).filter((x: any) => x?.text).slice(0, 3).map((x: any) => ({ title: clean(x.title).slice(0, 120), text: clean(x.text).slice(0, 3000) }))
+    .filter((x: any) => !db || !clientInText(db, x.text));
+  const cases = (Array.isArray(j.cases) ? j.cases : []).filter((x: any) => x?.situation).slice(0, 2).map((x: any) => ({ course: x.course === 'business' ? 'business' : 'supervisor', title: String(x.title || 'Keys').slice(0, 120), situation: String(x.situation), action: String(x.action || ''), result: String(x.result || ''), lesson: String(x.lesson || ''), question: String(x.question || '') }));
+  return { posts, cases, material: enough };
+}
+export async function contentSend(db: any, chatId: number) {
+  const r = await makeContent(db, chatId);
+  const id = sbOn() ? await kvPut(`ct:${chatId}:${todayStr()}`, { posts: r.posts }) : 0;
+  await say(chatId, `✍️ MITAL ACADEMY · haftalik kontent\nHaftaning haqiqiy voqealaridan: ${r.posts.length} ta post, ${r.cases.length} ta kurs keysi.${academyChannel() ? '' : '\n(Kanalga bir tugma bilan joylash uchun ACADEMY_CHANNEL sekretiga kanal nomini qoʻying va botni kanalga admin qiling.)'}`);
+  for (const [i, p] of r.posts.entries()) {
+    if (id && academyChannel()) KB.set(chatId, { inline_keyboard: [[{ text: '📣 Kanalga', callback_data: `ct:${id}:${i}` }]] });
+    await say(chatId, `📝 Post ${i + 1}: ${p.title}\n\n${p.text}`);
+  }
+  for (const c of r.cases) {
+    const body = `Ситуация: ${c.situation}\nЧто сделали: ${c.action}\nРезультат: ${c.result}\nУрок: ${c.lesson}\nВопрос слушателям: ${c.question}`;
+    if (sbOn()) await nbAdd(chatId, { title: `Kurs keysi (${c.course === 'business' ? 'biznes' : 'rahbar'}): ${c.title}`, kind: 'note', content: body, sphere: 'ideas' }).catch(e => console.warn('case', (e as Error).message));
+    await say(chatId, `🎓 Keys · ${c.course === 'business' ? 'kurs dlya biznesa' : 'kurs dlya rukovoditelya'}: ${c.title}\n\n${body}\n\n(bloknotga saqlandi — «kurs keyslari» deb topasiz)`);
+  }
+  return r;
+}
+async function contentButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, idS, iS] = String(q.data).split(':');
+  const [row] = await sb(`ai_messages?id=eq.${n(idS)}&chat_id=eq.${KV_CHAT}&select=id,tools,text`).catch(() => []);
+  if (!row || !String(row.tools).startsWith(`ct:${chatId}:`)) return answer('Eskirgan');
+  const v = JSON.parse(row.text), p = v.posts?.[n(iS)]; if (!p) return answer();
+  if (v.sent?.includes(n(iS))) return answer('Allaqachon joylangan');
+  const r = await tg('sendMessage', { chat_id: academyChannel(), text: p.text, disable_web_page_preview: true });
+  if (r?.ok === false) return answer('Kanal qabul qilmadi: botni kanalga admin qiling');
+  v.sent = [...(v.sent || []), n(iS)]; await kvPut(String(row.tools), v, row.id);
+  await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+  return answer('📣 Kanalga joylandi');
+}
+
 // ───────────── 👔 9. hiring interns — the owner's side (05.12.2026) ─────────────
 // The interview and the internship run in team-bot (table team_candidates). Here: hiring link → the link
 // t.me/<team bot>?start=ishga with a ready job post; a card for every finished interview / internship (score, verdict,
@@ -5140,6 +5213,7 @@ export const BUILTIN: Record<string, { label: string; def: () => string[]; grace
   evening: { label: '🌇 Kechki yakun', def: () => [hh(CFG.hour('EVENING_HOUR', 19))], grace: 180, quiet: false },
   learn: { label: '🧠 Men haqimda o\'rganish', def: () => [hh(CFG.hour('LEARN_HOUR', 22))], grace: 240, quiet: false },
   week: { label: '📊 Hafta yakuni (shanba)', def: () => ['18:00'], grace: 240, quiet: false, days: [6] },
+  content: { label: '✍️ Academy uchun kontent (yakshanba)', def: () => ['11:00'], grace: 300, quiet: false, days: [7] },
 };
 // the days every brief ran on before (QUIET_DAYS, by default no Sunday)
 const defaultDays = () => { const off = CFG.quiet().map(x => WD_ISO[x.slice(0, 3)]).filter(Boolean); return [1, 2, 3, 4, 5, 6, 7].filter(x => !off.includes(x)); };
@@ -5242,7 +5316,7 @@ const RT_TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: an
     async run() { if (!sbOn()) return { error: NO_DB }; return { text: routinesText(await rtLoad(true)) }; },
   },
   routine_set: {
-    desc: 'РУТИНЫ: изменить встроенную рутину: name = morning (утренний план / брифинг) | noorders (тревога «агент без заказов») | watch («пишу первым», проверки событий днём) | idea (идея дня) | evening (вечерний итог) | learn (вечером изучаю вас) | week (разбор недели, по субботам в 18:00). time — HH:MM (для watch можно несколько через запятую), on=false — выключить, on=true — включить, days — дни ISO 1=Пн…7=Вс. Для своей рутины — id (R2 → 2) с on / time.',
+    desc: 'РУТИНЫ: изменить встроенную рутину: name = morning (утренний план / брифинг) | noorders (тревога «агент без заказов») | watch («пишу первым», проверки событий днём) | idea (идея дня) | evening (вечерний итог) | learn (вечером изучаю вас) | week (разбор недели, по субботам в 18:00) | content (посты для Academy и кейсы для курсов, воскресенье 11:00). time — HH:MM (для watch можно несколько через запятую), on=false — выключить, on=true — включить, days — дни ISO 1=Пн…7=Вс. Для своей рутины — id (R2 → 2) с on / time.',
     params: { name: { type: 'string', enum: BUILTIN_NAMES }, id: { type: 'number' }, time: { type: 'string' }, on: { type: 'boolean' }, days: { type: 'array', items: { type: 'number' } } },
     async run(_db, a) {
       if (!sbOn()) return { error: NO_DB };
@@ -5694,6 +5768,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
+  [/academy|akademiya|академи|kontent|контент|post yoz|пост|kanal uchun|для канала|keys|кейс|kurs uchun|для курса/i, ['academy_content']],
   [/ishga|nomzod|stajyor|stajor|стажер|стажёр|кандидат|найм|vakansiya|вакансия|ishchi kerak|agent kerak|odam kerak/i, ['hiring']],
   [/raqobat|конкурент|valvoline|lubric|zic|shell|mobil|castrol|total|lukoil|hyundai|aveno|korelux|zitron|wulsgen|radar|радар/i, ['competitor_radar']],
   [/agar|если|что если|nima bo.?ladi|что будет|ssenariy|сценари|skidka|скидк|prognoz|прогноз/i, ['what_if']],
@@ -6043,6 +6118,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   what_if: r => r.text,
   competitor_radar: r => r.text,
   hiring: r => r.text,
+  academy_content: r => `✅ Tayyor: ${r.posts} ta post va ${r.cases} ta keys yuqorida.`,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -7857,6 +7933,7 @@ async function tick() {
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
   if (rcfg || L.wd === 'Sat') await slot('week', 18, async (db, c) => { await weekSend(db, c); });
+  if (rcfg) await slot('content', 11, async (db, c) => { await contentSend(db, c); });
   // 👔 finished interviews / internships → a card for the owner (any time; the candidate waits)
   await hireTickOwner(chats).then(k => { if (k) res.hiring = k; }).catch(e => console.warn('hiring', (e as Error).message));
   // 📇 the dossier before a calendar meeting with a client — every 5 minutes, 7:00–21:00

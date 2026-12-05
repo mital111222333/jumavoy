@@ -10,11 +10,28 @@ export const OWN = ['MITAL', 'Mitanol', 'DELPIN', 'MATTEX', 'Golden Booster', 'L
 export const RIVALS_MAIN = ['Mannol', 'Fanfaro', 'Total', 'Forsaj', 'Castrol', 'ZIC', 'Pemco', 'Valvoline', 'Graumann', 'ZOON', 'Synheon', 'Aveno',
   'Hyundai XTeer', 'Lukoil', 'Zitron', 'Liqui Moly', 'Fosser', 'SRS', 'Fuchs', 'LUXE', 'Rowe', 'Shell', 'Micking', 'Winiron', 'Korion', 'Lotos',
   'Wolf', 'Champion', 'Petrovoll', 'Germangold', 'Auster', 'Speedex', 'Wezer', 'MN', 'S-Oil Seven', 'Sintec', 'Rolf', 'Valesco'];
+// 05.12: + the owner's full list of oil brands on the Uzbek market (by country). Mitanol, Golden Booster, DELPIN, Liman/Leman were in that
+// list too — they are OURS and stay out of here (a test checks it).
+const RIVALS_BY_ORIGIN: [string, string[]][] = [
+  ['Корея', ['Kixx', 'GT Oil', 'Dragon', 'SSU', 'Eneos', 'Totachi', 'Mobis']],
+  ['Европа', ['Mobil', 'Ravenol', 'Addinol', 'Aral', 'Meguin', 'Bizol', 'Divinol', 'Chempioil', 'Motul', 'Elf', 'Kroon-Oil', 'Eurol', 'MPM', 'Eni', 'Agip',
+    'Repsol', 'Cepsa', 'Neste', 'Teboil', 'MOL', 'Prista', 'Orlen', 'Gulf', 'Comma', 'Xado']],
+  ['ОАЭ («дубайские»)', ['ENOC', 'ADNOC', 'Emarat', 'Dana', 'Oscar', 'Vortex', 'Atlantic', 'Falcon', 'Maxol', 'Royal Prince', 'Superlube', 'Power Horse',
+    'Petro Dub']],
+  ['Турция', ['Petrol Ofisi', 'Opet', 'Lubex', 'Alpet', 'Speedol', 'Moil']],
+  ['Россия и СНГ', ['Rosneft', 'Gazpromneft', 'G-Energy', 'G-Profi', 'Takayama', 'Devon', 'C.N.R.G.', 'Volume', 'Sintoil', 'Taneco', 'Oilright', 'Azmol',
+    'Yugoil']],
+  ['Япония, Китай, Малайзия, США', ['Idemitsu', 'Moly Green', 'TCL', 'Autobacs', 'Petronas', 'Sinopec', 'Lopal', 'KunLun', 'Petro-Canada', 'Chevron',
+    'Texaco', 'Pennzoil', 'Amsoil', 'Caterpillar', 'Komatsu', 'Cummins', 'John Deere', 'Toyota', 'Honda', 'Nissan', 'GM']],
+  ['Узбекистан (местные)', ['SEG Motol', 'Uz-Prista', '1Lubricants', 'Hoffen', 'Chilon', 'Formula Motor Oil', 'Arena', 'Avto Best-Oil', 'Epoch',
+    'Deluxe Gold', 'ASG', 'Winner', 'Atlant', 'Tomoil', 'Petroline']],
+];
+const ownLow = new Set(['mital', 'mitanol', 'delpin', 'mattex', 'golden booster', 'liman', 'leman', 'eco filter']);
 // other brands an agent may name (for the AI prompts and the sound-alike fixes, not the short speech list)
-export const RIVALS_OTHER = ['Mobil', 'Elf', 'Rosneft', 'Gazpromneft', 'G-Energy', 'Taneco', 'Motul', 'Ravenol', 'Addinol', 'Bizol', 'Eneos',
-  'Idemitsu', 'Petronas', 'Repsol', 'Gulf', 'Comma', 'Kixx', 'Mobis', 'Lubex', 'Petrol Ofisi', 'Opet', 'Xado', 'Teboil', 'Neste', 'Toyota', 'Honda',
-  'Nissan', 'GM'];
+export const RIVALS_OTHER = [...new Set(RIVALS_BY_ORIGIN.flatMap(([, b]) => b))].filter(b => !ownLow.has(b.toLowerCase()) && !RIVALS_MAIN.includes(b));
 export const RIVALS = [...RIVALS_MAIN, ...RIVALS_OTHER];
+// «дубайское масло», «корейское» — the AI knows which brands the agent means
+export const ORIGINS = RIVALS_BY_ORIGIN.map(([c, b]) => `${c}: ${b.join(', ')}`).join('; ');
 export const SPECS = ['0W-20', '5W-30', '5W-40', '10W-40', '10W-60', '15W-40', '20W-50', '75W-90', '75W-80', 'ATF', 'Dexron', 'Dexron VI', 'CVT', 'DCT',
   'SAE', 'API', 'SN', 'SP', 'SL', 'CF', 'GL-5', 'C3'];
 // Uzbek / Russian trade words of the agents
@@ -68,6 +85,49 @@ const ALIASES: [RegExp, string][] = [
   [W('ekstir|экстир|икстир'), 'XTeer'],
   [W('s[\\s-]?oyl|эс[\\s-]?ойл'), 'S-Oil'],
   [W('dekstron|deksron|декстрон|дексрон'), 'Dexron'],
+  // 05.12 the full market list
+  [W('(?:seg|сег)[\\s-]+(?:motol|motor|мотол)'), 'SEG Motol'],
+  [W('(?:uz|уз)[\\s-]?(?:prista|приста)'), 'Uz-Prista'],
+  [W('xoffen|hoffen|хоффен|хофен'), 'Hoffen'],
+  [W('takayama|такаяма'), 'Takayama'],
+  [W('totachi|тотачи|тотачо'), 'Totachi'],
+  [W('sinopek|sinopec|синопек'), 'Sinopec'],
+  [W('lopal|лопал'), 'Lopal'],
+  [W('kunlun|куньлунь|кунлун'), 'KunLun'],
+  [W('(?:kroon|kron|кроон|крон)[\\s-]?(?:oil|oyl|ойл)'), 'Kroon-Oil'],
+  [W('megin|meguin|мегин|мегуин'), 'Meguin'],
+  [W('addinol|аддинол|адинол'), 'Addinol'],
+  [W('bizol|бизол'), 'Bizol'],
+  [W('divinol|дивинол'), 'Divinol'],
+  [W('chempioyl|chempioil|чемпиойл|чемпиоил'), 'Chempioil'],
+  [W('enok|енок|эндок'), 'ENOC'],
+  [W('adnok|adnoc|аднок'), 'ADNOC'],
+  [W('emarat|эмарат|имарат'), 'Emarat'],
+  [W('superlyub|superlube|суперлюб'), 'Superlube'],
+  [W('(?:petro|петро)[\\s-]?(?:dub|дуб)'), 'Petro Dub'],
+  [W('speedol|spidol|спидол'), 'Speedol'],
+  [W('alpet|алпет'), 'Alpet'],
+  [W('опет'), 'Opet'],
+  [W('(?:petrol|петрол)[\\s-]+(?:ofisi|офиси)'), 'Petrol Ofisi'],
+  [W('(?:g|джи)[\\s-]?(?:energy|enerji|энерджи|энержи)'), 'G-Energy'],
+  [W('sintoyl|sintoil|синтойл'), 'Sintoil'],
+  [W('oilrayt|oilright|ойлрайт'), 'Oilright'],
+  [W('azmol|азмол'), 'Azmol'],
+  [W('(?:moli|моли)[\\s-]+(?:grin|green|грин)'), 'Moly Green'],
+  [W('autobaks|autobacs|аутобакс|автобакс'), 'Autobacs'],
+  [W('(?:petro|петро)[\\s-]?(?:kanada|canada|канада)'), 'Petro-Canada'],
+  [W('pennzoyl|pennzoil|пеннзойл|пензойл'), 'Pennzoil'],
+  [W('amsoyl|amsoil|амсойл'), 'Amsoil'],
+  [W('teksako|texaco|тексако'), 'Texaco'],
+  [W('shevron|chevron|шеврон'), 'Chevron'],
+  [W('repsol|репсол'), 'Repsol'],
+  [W('cepsa|сепса'), 'Cepsa'],
+  [W('teboyl|teboil|тебойл|тебоил'), 'Teboil'],
+  [W('orlen|орлен'), 'Orlen'],
+  [W('prista|приста'), 'Prista'],
+  [W('tomoyl|tomoil|томойл'), 'Tomoil'],
+  [W('petrolayn|petroline|петролайн'), 'Petroline'],
+  [W('(?:delyuks|deluxe|делюкс)[\\s-]+(?:gold|голд)'), 'Deluxe Gold'],
 ];
 // 5W30 / 5 w 30 / 5в30 / 10-v-40 → 5W-30, 10W-40 (only the real grades: 0/5/10/15/20/75 W 16…90)
 const VISC = /(?<![\p{L}\d])(0|5|10|15|20|75)\s*-?\s*(?:w|в|v)\s*-?\s*(16|20|30|40|50|60|80|90)(?![\p{L}\d])/giu;
@@ -102,6 +162,6 @@ export const STT_TERMS = [...OWN, 'Mitanol S-Force', 'Mitanol X-Force', 'Mitanol
 
 // for the AI prompts: who is who, and how the words sound when misheard
 export const HINTS = `НАШИ марки (компания MITAL — это мы, НЕ конкуренты): ${OWN.join(', ')}; линейки: Mitanol S-Force / X-Force / M-Force / Turbo / Syngear, DELPIN Classic SX / Extreme / Gasoline / Premium SP, MATTEX Impulse, Golden Booster Purple / Red / Hybrid, Liman (и Liman green).
-ГЛАВНЫЕ КОНКУРЕНТЫ на рынке Ферганы (пиши марку ТАК, если звучит похоже): ${RIVALS_MAIN.join(', ')}. Другие марки: ${RIVALS_OTHER.join(', ')}.
+ГЛАВНЫЕ КОНКУРЕНТЫ на рынке Ферганы (пиши марку ТАК, если звучит похоже): ${RIVALS_MAIN.join(', ')}. Другие марки рынка Узбекистана по странам — ${ORIGINS}. («Дубайское / корейское / турецкое / местное масло» — это марки из этих групп; если марка не названа, так и пиши: «дубайское масло», не выдумывай марку.)
 Как это часто слышится: «Дельфин / Delfin» = DELPIN; «Матекс» = MATTEX; «Метанол / Митанол» = Mitanol; «Голден бустер» = Golden Booster; «Корион / Koryon» = Korion; «Микинг» = Micking; «Зитрон / Битрон» = Zitron; «Авено / Авеста» = Aveno; «Форсаж» = Forsaj; «Герман голд» = Germangold; «Зун» = ZOON (конкурент, Корея); «Любек» = Lubex; «Ликви моли» = Liqui Moly; «Кикс» = Kixx; «Экстир», «Хёндай G700» = Hyundai XTeer (G700 — линейка масла XTeer, не машина); «Зик» = ZIC; «Эс ойл» = S-Oil Seven.
 Вязкость пиши так: 5W-30, 10W-40 («besh v o'ttiz», «пять в тридцать» = 5W-30). karobka moyi / коробка = трансмиссионное масло (ATF); tosol / antifriz = охлаждающая жидкость.`;

@@ -2964,3 +2964,18 @@ D.test('05.12 🎓 the owner sees the agents\' coach: skill, quiz score, numbers
   assert(/Murabbiy hali ishlamagan/.test(M.coachReportText([])), 'empty');
   delete DB.team_coach;
 });
+
+D.test('05.12 🔮 what if: the rest of the period as it goes and with the change — discount share and cost, extra pace, new clients, collection', async () => {
+  const db = await M.loadDB(true);
+  const b = M.whatIf(db, {});
+  eq(b.scenario.sales, b.base.sales, 'no change → the same');
+  const x = M.whatIf(db, { extra_sales_pct: 10, new_clients: 2 });
+  assert(x.scenario.sales > b.base.sales && x.new_clients.count === 2, JSON.stringify(x));
+  const d = M.whatIf(db, { product: 'zzz-not-sold', discount_pct: 5, uplift_pct: 20 });
+  eq([d.product.found, d.discount.cost, d.scenario.sales], [null, 0, b.base.sales], 'a product not sold → no effect');
+  const c = M.whatIf(db, { agent: 'Adhamjon', collect_pct: 70 });
+  assert(c.who === AG1 && c.cash.rate_pct === 70 && c.cash.total >= c.cash.collected, JSON.stringify(c.cash));
+  const t = M.whatIfText(M.whatIf(db, { discount_pct: 5, product: 'Mitanol' }));
+  assert(/🔮 AGAR/.test(t) && /hajm oʻzgarmaydi/.test(t), t);
+  assert(M.toolsFor('agar Mitanolga 5% skidka bersam nima boʻladi').some((q: any) => q.name === 'what_if'), 'offered');
+});

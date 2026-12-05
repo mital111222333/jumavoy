@@ -2028,6 +2028,11 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
   },
+  what_if: {
+    desc: '🔮 «ЧТО ЕСЛИ» — сценарий до того, как пробовать: «если дать 5% скидки на Mitanol 4L и возьмут на 20% больше», «agar Adhamjon 70% yig‘sa», «если продавать на 10% больше в день», «5 ta yangi mijoz ochsak». Код считает план периода как идёт и со сценарием, стоимость скидки, сбор. Параметры только те, что сказаны. Отвечай его текстом.',
+    params: { agent: { type: 'string', description: 'агент; пусто — вся команда' }, product: { type: 'string', description: 'товар для скидки' }, discount_pct: { type: 'number' }, uplift_pct: { type: 'number', description: 'на сколько % вырастет объём этого товара' }, extra_sales_pct: { type: 'number', description: 'на сколько % больше продаж в день' }, collect_pct: { type: 'number', description: 'какой % собираемого в периоде соберут' }, new_clients: { type: 'number' } },
+    run(db, a) { const r = whatIf(db, a); return { text: whatIfText(r), data: r }; },
+  },
   coach_report: {
     desc: '🎓 МУРАББИЙ АГЕНТОВ: «murabbiy qalay», «агенты учатся?», «кто как сдал тест», «тренер агентов». Каждый понедельник агенты получают в своём боте навык недели, урок и тест; здесь — у кого какой навык, сколько ответил, как изменились цифры (конверсия визитов в заказ, полнота отчётов).',
     params: {},
@@ -4369,6 +4374,72 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 🔮 7. «what if» — a scenario counted before it is tried (05.12.2026) ─────────────
+// «Mitanol 4L ga 5% skidka bersam, 20% koʻproq olishsa nima boʻladi», «agar Adhamjon 70% yigʻsa», «har kuni 10% koʻproq
+// sotsak», «5 ta yangi mijoz ochsak». The CODE takes the plan period as it goes (sales a working day so far, days left —
+// the same numbers as plan_forecast) and counts the rest of the period twice: as it goes and with the change. Discount:
+// the share of that product in the last 30 days' sales, its volume up by the uplift, its price down by the discount →
+// the new pace and what the discount costs. Collection: the share of what is collectable in the period (overdue and due
+// installments, promises, old debts) → cash. New clients: their number × the average first order. The AI does no maths.
+export function whatIf(db: any, a: any) {
+  const g: any = a.agent ? resolveAgent(db, a.agent) : { name: '' }; if (a.agent && !g.name) return g;
+  const P = planPeriod(), total = workDays(P.from, P.end), passed = workDays(P.from, P.to), left = Math.max(0, total - passed);
+  const ags: string[] = g.name ? [g.name] : db.agents;
+  const fact = r2(ags.reduce((s2: number, ag: string) => s2 + salesOf(db, { from: P.from, to: P.to, agent: ag }).net, 0));
+  const plan = r2(ags.reduce((s2: number, ag: string) => s2 + n(db.plans?.byAgent?.[ag]?.plan), 0));
+  const pace = passed ? fact / passed : 0, base = r2(fact + pace * left);
+  // the product's share of sales (30 days, this agent / team) — by name words
+  let share = 0, prod = '';
+  if (a.product) {
+    const from30 = addDays(todayStr(), -30); let all = 0, part = 0; const q0 = norm(String(a.product));
+    for (const o of ordersOf(db, { from: from30, to: todayStr(), agent: g.name || undefined })) for (const i of db.items.get(o.id) || []) {
+      if (i.bonus) continue; const v = i.qty * i.price; all += v;
+      if (norm(i.product).includes(q0) || q0.split(/\s+/).filter((w: string) => w.length >= 2).every((w: string) => norm(i.product).includes(w))) { part += v; prod ||= i.product; }
+    }
+    share = all ? part / all : 0;
+  }
+  const d = Math.max(0, Math.min(50, n(a.discount_pct))) / 100, u = Math.max(-50, Math.min(300, n(a.uplift_pct))) / 100, x = Math.max(-50, Math.min(200, n(a.extra_sales_pct))) / 100;
+  const factor = ((1 - share) + share * (1 + u) * (1 - d)) * (1 + x);
+  const newClients = Math.max(0, Math.round(n(a.new_clients)));
+  const ords = ordersOf(db, { from: addDays(todayStr(), -90), agent: g.name || undefined }), avgOrder = ords.length ? sum(ords) / ords.length : 0;
+  const fromNew = r2(newClients * avgOrder);
+  const scen = r2(fact + pace * left * factor + fromNew);
+  const discCost = r2(pace * left * share * (1 + u) * (1 + x) * d);
+  // collection
+  let cash: any = null;
+  if (a.collect_pct != null) {
+    const cp: any = collectPlan(db, { amount: 1e9, from: P.from, to: P.end });
+    const rows = g.name ? cp.agents.filter((r: any) => r.agent === g.name) : cp.agents;
+    const can = r2(rows.reduce((s2: number, r: any) => s2 + r.can, 0)), got = r2(g.name ? rows.reduce((s2: number, r: any) => s2 + r.got, 0) : cp.got);
+    const rate = Math.max(0, Math.min(100, n(a.collect_pct))) / 100;
+    cash = { collected: got, collectable: can, rate_pct: Math.round(rate * 100), more: r2(can * rate), total: r2(got + can * rate) };
+  }
+  const pct = (v: number) => plan ? Math.round(v / plan * 100) : null;
+  return { who: g.name || 'jamoa', period: `${P.from} — ${P.end}`, days_left: left, fact, plan: plan || null, pace_per_day: r2(pace),
+    base: { sales: base, plan_pct: pct(base) }, scenario: { sales: scen, plan_pct: pct(scen), diff: r2(scen - base) },
+    product: a.product ? { asked: a.product, found: prod || null, share_pct: Math.round(share * 100) } : undefined,
+    discount: d ? { pct: Math.round(d * 100), uplift_pct: Math.round(u * 100), cost: discCost } : undefined,
+    extra_sales_pct: x ? Math.round(x * 100) : undefined, new_clients: newClients ? { count: newClients, avg_order: r2(avgOrder), adds: fromNew } : undefined, cash,
+    assumption: a.discount_pct && a.uplift_pct == null ? 'skidkadan keyin hajm oʻzgarmaydi deb hisobladim — necha % koʻpayishini aytsangiz, qayta hisoblayman' : undefined };
+}
+export function whatIfText(r: any) {
+  if (r.error) return `${r.error}${r.candidates?.length ? ': ' + r.candidates.join(', ') : ''}`;
+  const sgn$ = (v: number) => `${v >= 0 ? '+' : '−'}${$(Math.abs(v))}`;
+  const lines2 = [`🔮 AGAR… (${r.who}) · davr ${per(r)} · ${r.days_left} ish kuni qoldi`,
+    `Hozir: sotuv ${$(r.fact)}${r.plan ? ` / reja ${$(r.plan)}` : ''} · kuniga ${$(r.pace_per_day)}`,
+    `📈 Shunday ketsa: ${$(r.base.sales)}${r.base.plan_pct != null ? ` → reja ${r.base.plan_pct}%` : ''}`,
+    `🔮 Ssenariy bilan: ${$(r.scenario.sales)}${r.scenario.plan_pct != null ? ` → reja ${r.scenario.plan_pct}%` : ''} (${sgn$(r.scenario.diff)})`];
+  const how: string[] = [];
+  if (r.product) how.push(r.product.found ? `• ${r.product.found}: soʻnggi 30 kun sotuvining ${r.product.share_pct}%` : `• «${r.product.asked}» soʻnggi 30 kunda sotilmagan — skidka taʼsiri 0`);
+  if (r.discount) how.push(`• Skidka ${r.discount.pct}%, hajm ${r.discount.uplift_pct >= 0 ? '+' : ''}${r.discount.uplift_pct}% → skidka narxi ~${$(r.discount.cost)}`);
+  if (r.extra_sales_pct) how.push(`• Kunlik sotuv ${r.extra_sales_pct > 0 ? '+' : ''}${r.extra_sales_pct}%`);
+  if (r.new_clients) how.push(`• ${r.new_clients.count} ta yangi mijoz × oʻrtacha buyurtma ${$(r.new_clients.avg_order)} = ${$(r.new_clients.adds)}`);
+  if (how.length) lines2.push('Hisob:\n' + how.join('\n'));
+  if (r.cash) lines2.push(`💵 Yigʻish: hozir ${$(r.cash.collected)}; davrda yigʻsa boʻladigan ${$(r.cash.collectable)} dan ${r.cash.rate_pct}% → yana ${$(r.cash.more)}, jami ${$(r.cash.total)}`);
+  if (r.assumption) lines2.push(`ℹ️ ${r.assumption}`);
+  return lines2.join('\n\n');
+}
+
 // ───────────── 🎓 6. the agents' weekly coach, seen by the owner (05.12.2026) ─────────────
 // The coaching itself runs in team-bot (Monday 9:30: numbers → one skill → plan, lesson, quiz in the agent's bot; table
 // team_coach). Here the owner sees it: coach_report («murabbiy qalay», «кто как учится») and a block in the Monday brief —
@@ -5498,6 +5569,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
+  [/agar|если|что если|nima bo.?ladi|что будет|ssenariy|сценари|skidka|скидк|prognoz|прогноз/i, ['what_if']],
   [/murabbiy|тренер|учат|dars|test|o.?qiyapti|o.?rganyapti|coach|обучен/i, ['coach_report']],
   [/maqsad|цель|yig.?ish kerak|йиғиш|собрать|сбор|yig.?amiz|yig.?ildi|qancha qoldi|сколько осталось/i, ['collect_goal']],
   [/dosye|досье|досъе|подготов|встреч|uchrashuv|ketyapman|boryapman|кетяпман|бориб|нимани бил|nimani bil|qo.?ng.?iroq qil|позвон|звоню|haqida qisqa|kirib chiq/i, ['client_brief']],
@@ -5841,6 +5913,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   collect_goal: r => r.text,
   week_review: r => r.text,
   coach_report: r => r.text,
+  what_if: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;

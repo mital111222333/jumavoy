@@ -31,6 +31,8 @@
 
 // deno-lint-ignore-file no-explicit-any
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
+import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace } from '../_shared/life.ts';
+export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
 import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms } from '../team-bot/vocab.ts';
 // secrets are trimmed: a space, line break or quotes copied together with a token would make GitHub/Telegram reject it.
@@ -1054,38 +1056,7 @@ async function taskAdd(chatId: number, a: any) {
   lifeForget(chatId); pinSoon(chatId);
   return row;
 }
-// a task's parts from the board: [{ t: name, d: done }], at most 30, empty names dropped (migration 20261205000003)
-export const taskSteps = (list: any[]) => list.map((s: any) => ({ t: String(s?.t ?? s ?? '').trim().slice(0, 200), d: !!s?.d })).filter(s => s.t).slice(0, 30);
-export const stepsPct = (steps: { d: boolean }[]) => steps.length ? Math.round(steps.filter(s => s.d).length / steps.length * 100) : 0;
-// the parts named in words or by number («гостиница», «2») → ticked / unticked / added / removed; an unknown name → an
-// error with the list, so the AI asks back instead of ticking a wrong part
-const partStems = (w: string) => norm(w).split(/[^\p{L}\p{N}]+/u).filter(x => x.length >= 3).map(x => x.slice(0, 4));
-export function stepOps(cur: any, a: any): { steps?: { t: string; d: boolean }[]; changed?: string[]; error?: string } {
-  const list = (v: any) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map((x: any) => String(x).trim()).filter(Boolean);
-  const done = list(a.step_done), undo = list(a.step_undo), add = list(a.step_add), del = list(a.step_remove);
-  if (!done.length && !undo.length && !add.length && !del.length) return {};
-  let steps = taskSteps(Array.isArray(cur) ? cur : []);
-  const changed: string[] = [];
-  const pick = (w: string) => {
-    const k = /^\d+$/.test(w) ? +w - 1 : -1; if (k >= 0 && k < steps.length) return k;
-    // a part matches by its whole name or by a word start (4 letters) — the loose client search took «самолёт» for
-    // «Встреча с агентами»
-    const q0 = norm(w), qs = partStems(w); let bi = -1, bs = 0;
-    steps.forEach((s, i) => {
-      const t0 = norm(s.t), sc = t0 === q0 ? 100 : t0.includes(q0) || q0.includes(t0) ? 50 : qs.filter(x => partStems(s.t).includes(x)).length;
-      if (sc > bs) { bs = sc; bi = i; }
-    });
-    return bi;
-  };
-  for (const [ws, d] of [[done, true], [undo, false]] as [string[], boolean][]) for (const w of ws) {
-    const i = pick(w); if (i < 0) return { error: `Не нашёл часть «${w}» в этой задаче` };
-    steps[i] = { ...steps[i], d }; changed.push(steps[i].t);
-  }
-  for (const w of del) { const i = pick(w); if (i < 0) return { error: `Не нашёл часть «${w}» в этой задаче` }; changed.push(steps[i].t); steps = steps.filter((_, j) => j !== i); }
-  for (const w of add) if (!steps.some(s => norm(s.t) === norm(w))) { steps.push({ t: w.slice(0, 200), d: false }); changed.push(w); }
-  if (steps.length > 30) return { error: 'В задаче может быть не больше 30 частей' };
-  return { steps, changed };
-}
+// the parts of a task (migration 20261205000003): taskSteps, stepsPct, stepOps — ../_shared/life.ts (the same in team-bot)
 // one change of a task; the status follows the progress (100 % → done, >0 → in progress) and the other way round
 async function taskPatch(chatId: number, id: number, a: any, pin = true) {
   const now = new Date().toISOString(), p: any = { updated_at: now };
@@ -2163,7 +2134,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       step_remove: { type: 'array', items: { type: 'string' }, description: 'какие части убрать' } },
     async run(_db, a, ctx) {
       const t = await taskFind(ctx.chatId, a); if (!t) return { error: 'Не нашёл такую задачу — назовите номер (/tasks)' };
-      const sp = stepOps(t.steps, a); if (sp.error) return { ...sp, id: t.id, title: t.title, steps: (t.steps || []).map((s: any, i: number) => `${i + 1}. ${s.t}`) };
+      const sp = stepOps(t.steps, a, norm); if (sp.error) return { ...sp, id: t.id, title: t.title, steps: (t.steps || []).map((s: any, i: number) => `${i + 1}. ${s.t}`) };
       const { step_done: _d, step_undo: _u, step_add: _a, step_remove: _r, ...rest } = a;
       const r = await taskPatch(ctx.chatId, t.id, { ...rest, id: undefined, query: undefined, ...(sp.steps ? { steps: sp.steps } : {}) });
       const left = (await taskRows(ctx.chatId)).filter((x: any) => x.status !== 'done').length;
@@ -6702,21 +6673,6 @@ export async function personalBrief(chatId: number) {
 const LIFE_TTL = 45_000;
 const LIFE = new Map<number, { at: number; p: Promise<any> }>();
 export const lifeForget = (chatId: number) => LIFE.delete(chatId);
-export const stepsLeft = (t: any) => (Array.isArray(t.steps) ? t.steps : []).filter((s: any) => !s.d).map((s: any) => String(s.t));
-// average spending a day per currency over the last `span` days (exchanges and business-trip rows out — a trip is paid
-// from its own money); a currency with fewer than 5 expenses has no average (too little to judge)
-export function spendPace(rows: any[], today: string, span = 30) {
-  // whole days only (today is not over yet): from `span` days back (or the first row ever) to yesterday
-  const to = addDays(today, -1), from = addDays(today, -span), out: Record<string, number> = {}, cnt: Record<string, number> = {};
-  const first = rows.reduce((m: string, r: any) => (!m || r.day < m ? r.day : m), '');
-  const days = Math.max(7, Math.min(span, first ? daysBetween(first < from ? from : first, to) + 1 : span));
-  for (const r of rows) {
-    if (r.kind !== 'expense' || r.category === W_FX || r.trip || r.day < from || r.day > to) continue;
-    out[r.currency] = (out[r.currency] || 0) + n(r.amount); cnt[r.currency] = (cnt[r.currency] || 0) + 1;
-  }
-  for (const c of Object.keys(out)) { if (cnt[c] < 5) delete out[c]; else out[c] = r2(out[c] / days); }
-  return out;
-}
 export function lifeData(chatId: number, fresh = false): Promise<any> {
   const c = LIFE.get(chatId);
   if (!fresh && c && Date.now() - c.at < LIFE_TTL) return c.p;
@@ -6736,7 +6692,7 @@ export function lifeData(chatId: number, fresh = false): Promise<any> {
         trip = { id: live.id, title: s.trip, cities: s.cities, from: s.from, days, totals: s.totals, pace };
       }
     }
-    return { today, tasks: (tasks as any[]).filter((t: any) => t.status !== 'done'), trip, all: walletTotals(rows as any[]), pace: spendPace(rows as any[], today), rows: (rows as any[]).length };
+    return { today, tasks: (tasks as any[]).filter((t: any) => t.status !== 'done'), trip, all: walletTotals(rows as any[]), pace: spendPace(rows as any[], today, 30, W_FX), rows: (rows as any[]).length };
   })();
   LIFE.set(chatId, { at: Date.now(), p });
   p.catch(() => LIFE.delete(chatId));

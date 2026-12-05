@@ -67,3 +67,8 @@
 - Таблица `team_reports` + RPC `team_report_append` (миграция `20261201000001_team_reports.sql`). Секреты (необязательно): `TEAM_REPORT=off` — выключить, `TEAM_REPORT_AT` (08:30), `TEAM_REPORT_REMIND` (08:45), `TEAM_REPORT_DEADLINE` (09:00), `TEAM_REPORT_UNTIL` (14:00), `TEAM_REPORT_CHAT`.
 
 Тесты: `deno test -A index.test.ts` (41 тест, без сети).
+
+## 05.12.2026: агент знает свою доску и hamyon (как у владельца)
+- Части задач: колонка `team_tasks.steps` (миграция `20261205000004_team_task_steps.sql`, применена). Доска (tasks.html) теперь сохраняет части и у агентов (раньше team-bot их отбрасывал); из чата — `task_add steps`, `task_set step_done / step_undo / step_add / step_remove`. Общий код частей и средней траты — `../_shared/life.ts` (тот же у ai-bot).
+- В каждом ответе — блок «ДОСКА И HAMYON АГЕНТА СЕЙЧАС» (`lifeData` → `lifeBlock`): открытые задачи со сроками и частями, остаток по записям и обычная трата в день.
+- `lifeTick` в 10:00 и 16:00 (кроме воскресенья): срок задачи завтра / сегодня / прошёл с несделанными частями, денег меньше чем на 3 дня — одно сообщение агенту по-узбекски с кнопками 📋 Doska / 👛 Hamyon. Каждое — один раз (`⚙️ life:<ключ>` в team_memory, чистятся через 14 дней). Владелец эти данные не видит.

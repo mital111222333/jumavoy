@@ -1165,3 +1165,28 @@ Deno.test('05.12 audit: «bugun nechta klientga bordim» comes from the base (re
   eq(M.teamCheck('Bugun 9 ta', ['my_visits'], 'bugun nechta klientga bordim'), '', 'from the base → fine');
   ok(/remember/.test(M.teamCheck('Xo‘p, bundan keyin Adham aka deyman', [], 'endi meni Adham aka deb chaqir')), 'a rule without remember');
 });
+
+Deno.test('05.12 the agent knows his board and hamyon: parts by words, the snapshot in every answer, deadline and money warnings', async () => {
+  reset();
+  const ctx = { chatId: 100 }, T = M.TOOLS;
+  const t = await T.task_add.run(CAB_A, { title: 'Yangi mijoz ochish', due: addD(1), steps: ['Roʻyxat tuzish', 'Qoʻngʻiroq qilish', 'Shartnoma', 'Birinchi buyurtma'] }, ctx);
+  eq(t.steps.length, 4, 'four parts');
+  const s = await T.task_set.run(CAB_A, { query: 'mijoz', step_done: ['royxat', '2'] }, ctx);
+  eq([s.status, s.progress, s.steps_left], ['doing', 50, ['Shartnoma', 'Birinchi buyurtma']], 'ticked: ' + JSON.stringify(s));
+  ok(/Не нашёл часть/.test((await T.task_set.run(CAB_A, { id: t.added, step_done: ['benzin'] }, ctx)).error), 'unknown part → asks back');
+  // the board's card sheet keeps the parts too (it used to drop them)
+  const st = state.team_tasks[0].steps.map((x: any) => ({ ...x, d: true }));
+  eq((await M.tasksOp(A, { op: 'edit', id: t.added, steps: st })).body.tasks[0].status, 'done', 'all parts on the board → done');
+  await M.tasksOp(A, { op: 'edit', id: t.added, steps: st.map((x: any, i: number) => ({ ...x, d: i < 1 })) });
+  for (let i = 1; i <= 8; i++) (state.team_wallet ||= []).push({ id: 5000 + i, user_id: A, kind: 'expense', amount: 50000, currency: 'UZS', category: 'Еда', day: addD(-i), trip: null });
+  state.team_wallet.push({ id: 5100, user_id: A, kind: 'income', amount: 500000, currency: 'UZS', category: 'Зарплата', day: addD(-8), trip: null });
+  const d = await M.lifeData(A);
+  const block = M.lifeBlock(d);
+  ok(/Yangi mijoz ochish · срок завтра · в процессе · 25% · части 1\/4/.test(block) && /осталось: Qoʻngʻiroq qilish; Shartnoma/.test(block), block);
+  const ev = M.lifeEvents(d);
+  ok(ev.some((e: any) => /muddati ertaga, 1\/4 qism tayyor/.test(e.text)) && ev.some((e: any) => /Hamyonda.100.000.so'm.qoldi/.test(e.text.replace(/\s/g, '.'))), JSON.stringify(ev));
+  state.sent = [];
+  eq(await M.lifeTick(true), 1, 'one message to the agent');
+  ok(/eʼtibor bering/.test(state.sent[0].text) && /Qolgan: Qoʻngʻiroq qilish/.test(state.sent[0].text), state.sent[0]?.text);
+  eq(await M.lifeTick(true), 0, 'told once');
+});

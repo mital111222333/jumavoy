@@ -113,7 +113,7 @@ body[data-view="archive"] .strip{display:none}
 .pill.now,.pill.imp{background:var(--amber-soft);color:var(--amber)}
 .m.rem{color:var(--acc);font-weight:600}
 .pg{width:56px;height:4px;border-radius:99px;background:var(--line2);overflow:hidden}.pg i{display:block;height:100%;background:var(--amber);border-radius:99px}
-.nx{margin-top:5px;font-size:12px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nx{margin-top:5px;font-size:12px;color:var(--tx2);overflow-wrap:anywhere}
 .nx b{font-weight:600;color:var(--mut)}
 /* the parts of a task (подзадачи) in the card sheet */
 .sum{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
@@ -127,8 +127,8 @@ body[data-view="archive"] .strip{display:none}
 .step{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 10px}
 .step .chk{flex-basis:24px;height:24px}.step .chk .i{width:14px;height:14px}
 .step.on .chk{background:var(--green);border-color:var(--green);color:#fff}
-.step input{flex:1;min-width:0;border:0;background:none;outline:none;padding:6px 0;color:var(--tx)}
-.step.on input{color:var(--mut);text-decoration:line-through}
+.sheet .step textarea,.sheet .step textarea:focus{flex:1;width:auto;min-width:0;min-height:0;border:0;border-radius:0;box-shadow:none;background:none;outline:none;padding:6px 0;color:var(--tx);font:inherit;line-height:1.35;resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;field-sizing:content}
+.sheet .step.on textarea{color:var(--mut);text-decoration:line-through}
 .step .num{flex:none;font-size:12px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums;min-width:14px}
 .sx{flex:none;width:30px;height:30px;border:0;background:none;border-radius:8px;color:var(--mut);display:grid;place-items:center}
 .sx:hover{background:var(--red-soft);color:var(--red)}
@@ -721,7 +721,8 @@ body.drag,body.drag *{cursor:grabbing!important}
     const n = steps.length, d = steps.filter(s => s.d).length, pct = pctOf(steps);
     $('#stSum').hidden = !n;
     $('#stSum').innerHTML = n ? `<div class="sum-t"><span>Выполнено <b class="${pct === 100 ? 'ok' : ''}">${pct}%</b></span><span>${pct === 100 ? 'всё сделано 🎉' : `осталось <b>${100 - pct}%</b>`}</span></div><div class="bar${pct === 100 ? ' full' : ''}"><i style="width:${pct}%"></i></div><div class="sum-t"><span>${d} из ${n} ${plural(n, 'части', 'частей', 'частей')} готово</span></div>` : '';
-    $('#steps').innerHTML = steps.map((s, i) => `<div class="step${s.d ? ' on' : ''}"><button type="button" class="chk" data-tick="${i}" aria-label="${s.d ? 'Снять отметку' : 'Отметить часть выполненной'}" aria-pressed="${s.d}">${ico('check')}</button><span class="num">${i + 1}</span><input data-name="${i}" maxlength="200" value="${esc(s.t)}" aria-label="Название части ${i + 1}"><button type="button" class="sx" data-rm="${i}" aria-label="Удалить часть">${ico('x')}</button></div>`).join('');
+    $('#steps').innerHTML = steps.map((s, i) => `<div class="step${s.d ? ' on' : ''}"><button type="button" class="chk" data-tick="${i}" aria-label="${s.d ? 'Снять отметку' : 'Отметить часть выполненной'}" aria-pressed="${s.d}">${ico('check')}</button><span class="num">${i + 1}</span><textarea data-name="${i}" rows="1" maxlength="200" aria-label="Название части ${i + 1}">${esc(s.t)}</textarea><button type="button" class="sx" data-rm="${i}" aria-label="Удалить часть">${ico('x')}</button></div>`).join('');
+    requestAnimationFrame(() => $('#steps').querySelectorAll('textarea').forEach(fitTa));
     $('#split').hidden = n > 0;
     $('#pgRow').hidden = n > 0 || $('#segSt').dataset.v !== 'doing';
   }
@@ -749,6 +750,9 @@ body.drag,body.drag *{cursor:grabbing!important}
     else if (sp) { const n = +sp.dataset.n; steps = [...Array(n)].map((_, i) => ({ t: `Часть ${i + 1}`, d: false })); haptic('medium'); saveSteps(`Разделено на ${n} ${plural(n, 'часть', 'части', 'частей')}`); }
   });
   $('#steps').addEventListener('change', e => { const i = e.target.dataset && e.target.dataset.name; if (i == null) return; const v = e.target.value.trim(); if (!v || v === steps[+i].t) { e.target.value = steps[+i].t; return; } steps[+i].t = v; saveSteps('Название части сохранено'); });
+  // a long part name wraps onto several lines instead of being cut off on a phone
+  function fitTa(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
+  $('#steps').addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') fitTa(e.target); });
   $('#steps').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.name != null) { e.preventDefault(); e.target.blur(); } });
   $('#stNew').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return; e.preventDefault();

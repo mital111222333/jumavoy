@@ -151,6 +151,9 @@ check('one part of 4 → «Выполнено 25% · осталось 75%»', /�
 check('the slider hides when the parts count the progress', await p.$eval('#pgRow', e => e.hidden));
 await p.$eval('#steps [data-name="1"]', e => { e.value = 'Narxlarni kelishish'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await wait(150);
 check('a part is renamed', (await ops(p)).some(o => o.id === 6 && o.steps?.[1]?.t === 'Narxlarni kelishish'));
+await p.$eval('#steps [data-name="2"]', e => { e.value = 'Toshkentdagi barcha mijozlarga borib, yangi narxlar va aksiyalar haqida batafsil gapirib berish'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await wait(250);
+const ta = await p.$eval('#steps [data-name="2"]', e => ({ h: e.clientHeight, sh: e.scrollHeight, lh: parseFloat(getComputedStyle(e).lineHeight) }));
+check('a long part name wraps and is shown whole', ta.h >= ta.sh && ta.h > ta.lh * 1.8, JSON.stringify(ta));
 await p.type('#stNew', 'Yakuniy tekshiruv'); await p.keyboard.press('Enter'); await wait(150);
 check('a fifth part is added', (await p.$$eval('#steps .step', s => s.length)) === 5);
 await shot(p, 'steps');

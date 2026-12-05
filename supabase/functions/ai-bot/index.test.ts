@@ -2979,3 +2979,24 @@ D.test('05.12 🔮 what if: the rest of the period as it goes and with the chang
   assert(/🔮 AGAR/.test(t) && /hajm oʻzgarmaydi/.test(t), t);
   assert(M.toolsFor('agar Mitanolga 5% skidka bersam nima boʻladi').some((q: any) => q.name === 'what_if'), 'offered');
 });
+
+D.test('05.12 📡 competitors radar: price moves of the same product, new ones, our price of the same oil; a proactive event; in the week review', async () => {
+  const now = new Date().toISOString(), old = new Date(Date.now() - 20 * 864e5).toISOString();
+  DB.competitor_info = [
+    { id: 1, owner_id: 'u1', brand: 'Valvoline', product: 'MaxLife 5W-30 4L', kind: 'price', price: 30, currency: 'USD', region: 'Andijon', replaced_by: 2, created_at: old, seen_day: '2026-11-15' },
+    { id: 2, owner_id: 'u1', brand: 'Valvoline', product: 'MaxLife 5W-30 4L', kind: 'price', price: 27, currency: 'USD', region: 'Andijon', client: 'Big Client', agent: AG1, replaced_by: null, created_at: now, seen_day: '2026-12-05' },
+    { id: 3, owner_id: 'u1', brand: 'ZIC', product: 'X7 10W-40 4L', kind: 'price', price: 22, currency: 'USD', region: 'Namangan', replaced_by: null, created_at: now, seen_day: '2026-12-05' }];
+  const db = await M.loadDB(true);
+  eq([M.specOf('MaxLife 5w30 4 л'), M.specOf('ATF')], ['5W-30 4L', ''], 'spec');
+  const r = await M.radarData(db, 7);
+  eq([r.count, r.changes[0].pct, r.news.length], [2, -10, 1], 'data: ' + JSON.stringify(r));
+  const t = await M.radarText(111, r);
+  assert(/RAQOBATCHILAR RADARI/.test(t) && /🔻 Valvoline MaxLife 5W-30 4L · Andijon: \$30.* → \$27.* \(-10%\)/.test(t) && /ZIC X7/.test(t), t);
+  eq((await M.radarData(db, 7, 'Namangan')).count, 1, 'by region');
+  const ev = await M.radarEvents(db);
+  assert(ev[0].type === 'cp' && /arzonladi 10%/.test(ev[0].text), JSON.stringify(ev));
+  GEM = () => say('[]');
+  const w = await M.weekReview(db, 111);
+  assert(/📡 Raqobatchilar: 1 narx oʻzgardi/.test(M.weekText(w)), M.weekText(w));
+  GEM = () => say('ok'); delete DB.competitor_info;
+});

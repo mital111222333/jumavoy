@@ -2028,6 +2028,11 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
     },
   },
+  competitor_radar: {
+    desc: '📡 РАДАР КОНКУРЕНТОВ: «raqobatchilar narxi qanday», «что с ценами конкурентов за неделю», «Valvoline narxi oʻzgardimi», «Andijonda raqobatchilar». Из базы конкурентов (фото прайсов от агентов после его подтверждения): какие цены изменились и на сколько, что новое, по регионам, рядом наша цена того же масла. days — за сколько дней (по умолчанию 7), region — если назван. Отвечай его текстом.',
+    params: { days: { type: 'number' }, region: { type: 'string' } },
+    async run(db, a, ctx) { const r = await radarData(db, Math.max(1, Math.min(90, Math.round(n(a.days) || 7))), String(a.region || '')); return { text: await radarText(ctx.chatId, r) }; },
+  },
   what_if: {
     desc: '🔮 «ЧТО ЕСЛИ» — сценарий до того, как пробовать: «если дать 5% скидки на Mitanol 4L и возьмут на 20% больше», «agar Adhamjon 70% yig‘sa», «если продавать на 10% больше в день», «5 ta yangi mijoz ochsak». Код считает план периода как идёт и со сценарием, стоимость скидки, сбор. Параметры только те, что сказаны. Отвечай его текстом.',
     params: { agent: { type: 'string', description: 'агент; пусто — вся команда' }, product: { type: 'string', description: 'товар для скидки' }, discount_pct: { type: 'number' }, uplift_pct: { type: 'number', description: 'на сколько % вырастет объём этого товара' }, extra_sales_pct: { type: 'number', description: 'на сколько % больше продаж в день' }, collect_pct: { type: 'number', description: 'какой % собираемого в периоде соберут' }, new_clients: { type: 'number' } },
@@ -4374,6 +4379,58 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 📡 8. the competitors' radar (05.12.2026) ─────────────
+// The agents already send photos of competitors' price lists and shelves; after his OK they become rows of competitor_info
+// (brand, product, price, region, client, agent), a newer price of the same product replacing the older (replaced_by).
+// The radar reads that history: a price of the same product that moved by 5 %+ is a 💡 event «cp» (in the same proactive
+// message as the rest, same limits and 👎), and competitor_radar shows a period: what changed, what appeared new, by
+// region, with OUR price of the same viscosity and volume from the price list when there is one. The week review counts it.
+const SPEC_RE = /(\d{1,2}\s?w[-\s]?\d{2})/i, VOL_RE = /(\d+(?:[.,]\d+)?)\s?(l|л|lt|litr|литр)(?!\p{L})/iu;
+export const specOf = (s: string) => { const v = String(s || '').match(SPEC_RE)?.[1]?.replace(/\s/g, '').replace(/w-?/i, 'W-').toUpperCase() || '', l = String(s || '').match(VOL_RE)?.[1]?.replace(',', '.') || ''; return [v, l ? l + 'L' : ''].filter(Boolean).join(' '); };
+export async function radarData(db: any, days = 7, region = '') {
+  const owner = db?.crmOwner || env('CRM_OWNER_ID'); if (!sbOn() || !owner) return null;
+  const since = new Date(Date.now() - days * 864e5).toISOString();
+  const fresh: any[] = (await sb(`competitor_info?owner_id=eq.${owner}&created_at=gte.${q(since)}&order=created_at&limit=2000&select=id,brand,product,kind,price,currency,unit,side,region,client,agent,seen_day,replaced_by,created_at`).catch(() => [])) || [];
+  const ids = fresh.map(r => r.id);
+  const olds: any[] = ids.length ? (await sb(`competitor_info?owner_id=eq.${owner}&replaced_by=in.(${ids.join(',')})&select=id,brand,product,price,currency,region,seen_day,replaced_by`).catch(() => [])) || [] : [];
+  const prevOf = new Map(olds.map(o => [o.replaced_by, o]));
+  const reg = region ? (regionOf(region) || cityOf(region)) : '';
+  const rows = fresh.filter(r => r.price != null && (!reg || regionOf(r.region) === reg || norm(r.region || '').includes(norm(reg))));
+  const changes: any[] = [], news: any[] = [];
+  for (const r of rows) {
+    const o = prevOf.get(r.id);
+    if (o?.price != null && o.currency === r.currency && n(o.price) > 0) {
+      const pct = Math.round((n(r.price) - n(o.price)) / n(o.price) * 100);
+      if (pct) changes.push({ id: r.id, brand: r.brand, product: r.product, region: r.region || '', was: n(o.price), now: n(r.price), currency: r.currency, unit: r.unit || '', pct, client: r.client || '', agent: r.agent || '', day: r.seen_day });
+    } else if (!o) news.push({ brand: r.brand, product: r.product, region: r.region || '', price: n(r.price), currency: r.currency, unit: r.unit || '', client: r.client || '', agent: r.agent || '' });
+  }
+  return { days, region: reg, count: rows.length, changes: changes.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct)), news };
+}
+// OUR price of the same viscosity + volume (price list in the notebook), for the comparison
+async function ourPrice(chatId: number, product: string) {
+  const sp = specOf(product); if (!sp || !sp.includes('W-')) return null;
+  try { const pl = priceRows(await notebookOf(chatId)); const hit = priceMatch(pl.rows, sp, true)[0]; return hit?.piece ? { name: hit.name, price: hit.piece } : null; } catch { return null; }
+}
+export async function radarEvents(db: any) {
+  const r = await radarData(db, 2).catch(() => null); if (!r) return [];
+  return r.changes.filter(c => Math.abs(c.pct) >= 5).slice(0, 4).map(c => ({ type: 'cp', key: `cp:${c.id}`, score: 300 + Math.abs(c.pct) * 10,
+    text: `📡 ${c.brand} ${c.product}${c.region ? ` (${c.region})` : ''}: ${c.pct > 0 ? 'qimmatladi' : 'arzonladi'} ${Math.abs(c.pct)}% — ${money(c.was, c.currency)} → ${money(c.now, c.currency)}${c.client ? `, ${c.client}` : ''}${c.agent ? ` (${first(c.agent)})` : ''}.`,
+    action: `Raqobatchi ${c.brand} ${c.product} narxini ${c.pct > 0 ? 'oshirdi' : 'tushirdi'} (${money(c.was, c.currency)} → ${money(c.now, c.currency)}). Bizning shunga oʻxshash mahsulot narxi bilan solishtir va nima qilish kerakligini ayt.` }));
+}
+export async function radarText(chatId: number, r: any) {
+  if (!r) return '📡 Raqobatchilar bazasi ulanmagan (CRM egasi topilmadi).';
+  const head = `📡 RAQOBATCHILAR RADARI · ${r.days} kun${r.region ? ` · ${r.region}` : ''}`;
+  if (!r.count) return `${head}\n\nBu davrda yangi narx kelmadi. Agentlar raqobatchi prays / javon rasmini oʻz botiga yuborsa, tasdiqlaganingizdan keyin shu yerda koʻrinadi.`;
+  const out = [head, `Yangi yozuvlar: ${r.count} · narxi oʻzgargan: ${r.changes.length} · yangi mahsulot: ${r.news.length}`];
+  if (r.changes.length) {
+    const L2: string[] = [];
+    for (const c of r.changes.slice(0, 12)) { const our = await ourPrice(chatId, c.product); L2.push(`${c.pct > 0 ? '🔺' : '🔻'} ${c.brand} ${c.product}${c.region ? ` · ${c.region}` : ''}: ${money(c.was, c.currency)} → ${money(c.now, c.currency)} (${c.pct > 0 ? '+' : ''}${c.pct}%)${our ? `\n   bizda: ${our.name} — ${$(our.price)}` : ''}`); }
+    out.push('Narx oʻzgardi:\n' + L2.join('\n'));
+  }
+  if (r.news.length) out.push('Yangi koʻrilgan:\n' + r.news.slice(0, 10).map((x: any) => `• ${x.brand} ${x.product} — ${money(x.price, x.currency)}${x.unit ? '/' + x.unit : ''}${x.region ? ` · ${x.region}` : ''}${x.client ? ` · ${x.client}` : ''}`).join('\n'));
+  return out.join('\n\n');
+}
+
 // ───────────── 🔮 7. «what if» — a scenario counted before it is tried (05.12.2026) ─────────────
 // «Mitanol 4L ga 5% skidka bersam, 20% koʻproq olishsa nima boʻladi», «agar Adhamjon 70% yigʻsa», «har kuni 10% koʻproq
 // sotsak», «5 ta yangi mijoz ochsak». The CODE takes the plan period as it goes (sales a working day so far, days left —
@@ -4500,7 +4557,8 @@ export async function weekReview(db: any, chatId: number, withAi = true) {
     try { decisions = JSON.parse((d?.candidates?.[0]?.content?.parts || []).map((x: any) => x.text || '').join('').replace(/^```(json)?|```$/g, '').trim()); } catch { decisions = []; }
     decisions = (Array.isArray(decisions) ? decisions : []).filter(x => x?.title).slice(0, 3).map(x => ({ title: String(x.title).slice(0, 200), why: String(x.why || '').slice(0, 200), agent: x.agent ? (resolveAgent(db, String(x.agent)) as any).name || '' : '', client: String(x.client || '').slice(0, 80) }));
   }
-  return { ...w, own, decisions };
+  const radar = await radarData(db, 7).catch(() => null);
+  return { ...w, own, decisions, radar: radar ? { changes: radar.changes.length, up: radar.changes.filter(c => c.pct > 0).length, down: radar.changes.filter(c => c.pct < 0).length, news: radar.news.length } : null };
 }
 export function weekText(r: any) {
   const T = r.team, out = [`📊 HAFTA YAKUNI · ${dm(r.from)}–${dm(r.to)}`,
@@ -4512,6 +4570,7 @@ export function weekText(r: any) {
     const wl = Object.entries(r.own.wallet || {}).filter(([, v]: any) => v.expense > 0).map(([c, v]: any) => money(v.expense, c)).join(' · ');
     out.push(`🙋 Siz: ${r.own.done} vazifa bajarildi${r.own.late.length ? ` · muddati oʻtgan: ${r.own.late.join('; ')}` : ''}${wl ? `\n👛 Haftalik xarajat: ${wl}` : ''}${r.own.goal ? `\n🎯 Yigʻish maqsadi: ${r.own.goal.pct}% (${$(r.own.goal.got)} / ${$(r.own.goal.amount)})` : ''}`);
   }
+  if (r.radar && (r.radar.changes || r.radar.news)) out.push(`📡 Raqobatchilar: ${r.radar.changes} narx oʻzgardi (🔺${r.radar.up} 🔻${r.radar.down}), ${r.radar.news} yangi — «raqobatchilar radari» deng`);
   if (r.decisions.length) out.push('🎯 KEYINGI HAFTAGA 3 QAROR:\n' + r.decisions.map((d: any, i: number) => `${i + 1}. ${d.title}${d.agent ? ` (${d.agent})` : ''}${d.why ? `\n   ↳ ${d.why}` : ''}`).join('\n'));
   return out.filter(Boolean).join('\n\n');
 }
@@ -5569,6 +5628,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
+  [/raqobat|конкурент|valvoline|lubric|zic|shell|mobil|castrol|total|lukoil|hyundai|aveno|korelux|zitron|wulsgen|radar|радар/i, ['competitor_radar']],
   [/agar|если|что если|nima bo.?ladi|что будет|ssenariy|сценари|skidka|скидк|prognoz|прогноз/i, ['what_if']],
   [/murabbiy|тренер|учат|dars|test|o.?qiyapti|o.?rganyapti|coach|обучен/i, ['coach_report']],
   [/maqsad|цель|yig.?ish kerak|йиғиш|собрать|сбор|yig.?amiz|yig.?ildi|qancha qoldi|сколько осталось/i, ['collect_goal']],
@@ -5914,6 +5974,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   week_review: r => r.text,
   coach_report: r => r.text,
   what_if: r => r.text,
+  competitor_radar: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -7444,7 +7505,7 @@ function activeAgents(db: any) {
 // At 13:00 one AI request makes the «идея дня» from the CRM picture and what the bot knows about the owner.
 // Limits: PROACTIVE_MAX messages a day (default 4, briefs not counted). 👎 under a message → a 🔕 rule in memory: that
 // kind is not sent any more (/memory shows it, /forget N brings it back). /pings off | on | 2 — switch off / on / limit.
-export const PX_TYPES: Record<string, string> = { pt: 'обещания оплаты на сегодня', pb: 'сорванные обещания', st: 'клиенты, которые перестали брать', sk: 'товар заканчивается', sg: 'сигналы CRM', id: 'идея дня', tk: 'сроки задач', mn: 'деньги в кошельке и командировке' };
+export const PX_TYPES: Record<string, string> = { pt: 'обещания оплаты на сегодня', pb: 'сорванные обещания', st: 'клиенты, которые перестали брать', sk: 'товар заканчивается', sg: 'сигналы CRM', id: 'идея дня', tk: 'сроки задач', mn: 'деньги в кошельке и командировке', cp: 'цены конкурентов' };
 const PX_HOURS = [10, 12, 14, 16, 18];
 export function proactiveEvents(db: any, hour: number) {
   const ev: any[] = [], t = todayStr(), money = (v: any) => $(v);
@@ -7490,6 +7551,7 @@ export async function proactiveRun(db: any, chatId: number, hour: number) {
   // the CRM events and the board / wallet ones (lifeEvents); one place of the three is kept for the board / wallet,
   // so a deadline or money running out is not pushed out by big CRM sums
   const life = muted.has('tk') && muted.has('mn') ? [] : lifeEvents(await lifeData(chatId, true).catch(() => null)).filter(e => !muted.has(e.type));
+  if (!muted.has('cp')) life.push(...(await radarEvents(db).catch(() => [])));
   const ev = [...proactiveEvents(db, hour).filter(e => !muted.has(e.type)), ...life].sort((a, b) => b.score - a.score);
   if (!ev.length) return null;
   const isNew = async (e: any) => !(await sb(`ai_events?key=eq.${q(`px:${chatId}:${e.key}`)}`).catch(() => []))?.length;

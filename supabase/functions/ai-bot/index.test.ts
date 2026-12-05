@@ -2841,3 +2841,40 @@ D.test('05.12 trip money: less than a day on hand → warning; spending more tha
   assert(ev.some((e: any) => /расходы в USD больше приходов на \$60/.test(e.text)), JSON.stringify(ev.map((e: any) => e.text)));
   assert(/Идёт командировка «Наманган → Андижан · 03\.12», 3-й день/.test(M.lifeBlock(d)) && /хватит: 300/.test(M.lifeBlock(d).replace(/ | /g, ' ')), M.lifeBlock(d));
 });
+
+D.test('05.12 🤝 a recorded meeting → transcript, summary, things to do with buttons, done through the usual functions', async () => {
+  DB.ai_tasks = []; DB.ai_reminders.length = 0; DB.crm_inbox.length = 0; DB.ai_outbox.length = 0; DB.ai_client_info.length = 0; SENT.length = 0;
+  assert(M.wantsMeeting('', true) && M.wantsMeeting('uchrashuv', false) && M.wantsMeeting('итоги встречи', false) && !M.wantsMeeting('', false) && !M.wantsMeeting('текст килиб бер', true), 'when it is a meeting');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date()), tm = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10);
+  FILES.aud1 = new Uint8Array([1, 2, 3]);
+  HEARD = 'Fozilxon aka juma kuni 500 dollar beraman dedi. Adhamjon ertaga unga Mitanol olib borsin. Men narxlarni yangilashim kerak.';
+  GEM = () => say(JSON.stringify({ summary: 'Fozilxon bilan toʻlov va yetkazish kelishildi.', decisions: ['Juma kuni $500'], items: [
+    { type: 'promise', text: "Juma kuni to'lov", client: 'Fozilxon', sum: 500, due: tm },
+    { type: 'agent_task', text: 'Fozilxonga Mitanol olib borish', agent: 'Adhamjon', due: tm },
+    { type: 'task', text: 'Narxlarni yangilash', due: tm },
+    { type: 'reminder', text: "Fozilxon to'lovini tekshir", at: `${tm}T10:00` },
+    { type: 'client_fact', text: 'Mitanol 5W-30 ni yaxshi koʻradi', client: 'Fozilxon Fargona' },
+    { type: 'bogus', text: 'x' }] }));
+  await tgPost({ audio: { file_id: 'aud1', duration: 300, mime_type: 'audio/mpeg' } });
+  const card = sentTexts().find((t: string) => t.startsWith('🤝 Uchrashuv natijasi'))!;
+  assert(card && /5 daq/.test(card) && /Ishlar \(5\)/.test(card) && /🤝 To'lov va'dasi \(Fozilxon Fargona\)/.test(card) && /👤 Agentga topshiriq \(Adxamjon Umarov\)/.test(card), 'card: ' + card);
+  assert(sentTexts().some((t: string) => t.startsWith('📝 Yozuv matni') && t.includes('500 dollar')), 'the transcript too');
+  const msg = SENT.filter(x => x.method === 'sendMessage' && String(x.body.text).startsWith('🤝 Uchrashuv natijasi')).at(-1)!;
+  const kb = msg.body.reply_markup.inline_keyboard, one = kb[0][2].callback_data, all = kb.at(-1)[0].callback_data;
+  assert(/^mt:\d+:2$/.test(one) && /:all$/.test(all), 'buttons: ' + JSON.stringify(kb));
+  const press = (data: string) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 88000 + Math.floor(Math.random() * 1e5), callback_query: { id: 'q', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 7, text: card } } }) }));
+  await press(one);
+  eq(DB.ai_tasks.filter((t: any) => t.title === 'Narxlarni yangilash').length, 1, 'one task by its button');
+  await press(all);
+  eq(DB.ai_tasks.filter((t: any) => t.title === 'Narxlarni yangilash').length, 1, 'not twice');
+  assert(DB.crm_inbox.some((r: any) => r.payload.client === 'Fozilxon Fargona' && r.payload.promise === tm && r.payload.sum === 500), 'promise to the CRM: ' + JSON.stringify(DB.crm_inbox));
+  assert(DB.ai_outbox.some((r: any) => r.kind === 'crm_task' && r.target === AG1 && r.status === 'draft'), 'agent task is a draft');
+  assert(DB.ai_reminders.some((r: any) => /to'lovini tekshir/.test(r.text)), 'reminder');
+  const edited = SENT.filter(x => x.method === 'editMessageText').at(-1)!.body.text;
+  assert((edited.match(/✔️/g) || []).length === 5, 'all marked done: ' + edited);
+  // «shu uchrashuvdan ishlarni chiqar» about the last voice
+  SENT.length = 0;
+  await tgPost({ text: 'shu ovozlidan uchrashuv natijasini chiqar' });
+  assert(sentTexts().some((t: string) => t.startsWith('🤝 Uchrashuv natijasi')), 'last voice: ' + sentTexts().join(' | '));
+  GEM = () => say('ok'); HEARD = 'как дела';
+});

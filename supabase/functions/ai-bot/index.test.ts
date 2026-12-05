@@ -2912,3 +2912,22 @@ D.test('05.12 📇 dossier before a meeting: a client named in words, one screen
   assert(/DOSYE/.test(M.TPL.client_brief(t)), 'tool');
   assert(M.toolsFor('Fozilxonga ketyapman, nimani bilishim kerak').some((d: any) => d.name === 'client_brief'), 'offered');
 });
+
+D.test('05.12 🎯 collection autopilot: a goal, what came in, the rest split by agents and clients, drafts and ready messages', async () => {
+  DB.ai_outbox.length = 0; DB.ai_messages = DB.ai_messages.filter((r: any) => !/^cgoal:/.test(String(r.tools || '')));
+  const db = await M.loadDB(true), ctx = { chatId: 111 }, today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date());
+  const r = await M.TOOLS.collect_goal.run(db, { action: 'set', amount: 5000 }, ctx);
+  assert(/🎯 Yigʻish maqsadi: \$5\s000/.test(r.text.replace(/ | /g, ' ')) && /👤 Adxamjon Umarov/.test(r.text) && /Fozilxon Fargona — muddati oʻtgan \$200/.test(r.text), r.text);
+  const p = M.collectPlan(db, { amount: 5000, from: today, to: today });
+  assert(p.got >= 0 && p.left === Math.max(0, 5000 - p.got) && p.days_left <= 1 && p.agents[0].clients[0].client === 'Fozilxon Fargona', JSON.stringify(p));
+  assert(/Faol|Yigʻish maqsadi/.test((await M.TOOLS.collect_goal.run(db, { action: 'status' }, ctx)).text), 'status');
+  assert(/Yigʻish maqsadi/.test(await M.collectBrief(db, 111)), 'in the brief');
+  // buttons: drafts to agents, links to debtors
+  const press = (data: string) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 99000 + Math.floor(Math.random() * 1e5), callback_query: { id: 'q', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 9, text: 'x' } } }) }));
+  await press('cg:ag');
+  assert(DB.ai_outbox.some((o: any) => o.kind === 'agent_msg' && o.target === AG1 && /ulushingiz/.test(o.text)), 'draft to the agent: ' + JSON.stringify(DB.ai_outbox));
+  await press('cg:cl');
+  assert(/wa\.me\/998901112233/.test(lastText()) && /Fozilxon Fargona/.test(lastText()), lastText());
+  assert(/oʻchirildi/.test((await M.TOOLS.collect_goal.run(db, { action: 'stop' }, ctx)).text), 'stop');
+  eq(await M.collectBrief(db, 111), '', 'closed → not in the brief');
+});

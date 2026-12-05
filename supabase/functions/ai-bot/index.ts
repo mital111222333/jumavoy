@@ -751,7 +751,7 @@ function balanceFor(db: any, from?: string, to?: string) {
 }
 const WRITES = new Set(['task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'reminder_add', 'reminder_set', 'reminder_cancel', 'personal_debt_add', 'personal_debt_delete','notebooklm_export', 'send_contract_files', 'send_once_contract', 'save_photo', 'send_saved_file', 'message_agent', 'crm_task', 'crm_note', 'message_client',
   'skill_add', 'skill_delete', 'calendar_add', 'oilbook_action', 'client_info_add', 'client_info_delete', 'wallet_add', 'wallet_edit', 'wallet_delete', 'wallet_report', 'trip_start', 'trip_end', 'trip_fix',
-  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan']);
+  'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan', 'collect_goal']);
 // tools that do not need the CRM data: when GitHub / LINKO is down they keep working (reminders, personal money, tasks,
 // notebook, the outside world, Google); every other tool then answers with the data error instead of zeros
 const NO_CRM = new Set(['calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
@@ -806,6 +806,7 @@ async function onButton(q: any) {
   if (/^wt:(out|rep|end|xls):\d+$/.test(String(q.data || '')) && chatId) return tripButton(q, chatId, answer);
   if (/^mt:\d+:(\d+|all|no)$/.test(String(q.data || '')) && chatId) return meetingButton(q, chatId, answer);
   if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
+  if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
   const m = String(q.data || '').match(/^ob:(send|cancel):(\d+)$/); if (!m || !chatId) return answer();
   const now = new Date().toISOString();
   // claimed by a conditional update: a double tap never sends twice
@@ -2024,6 +2025,28 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const s = await tripSummary(ctx.chatId, t);
       if (!ctx.app) KB.set(ctx.chatId, { inline_keyboard: [[{ text: '🧳 Итоги поездки', callback_data: `wt:rep:${t.id}` }, { text: '🏠 Вернулся', callback_data: `wt:end:${t.id}` }]] });
       return { opened, trip: s.trip, cities: s.cities, from: s.from, city, count: s.count, totals: s.totals };
+    },
+  },
+  collect_goal: {
+    desc: '🎯 ЦЕЛЬ ПО СБОРУ ДОЛГОВ: «на этой неделе собрать $15 000», «shu hafta 15 ming dollar yig‘ish kerak» → action set (amount, to — до какой даты, по умолчанию суббота); «как идёт сбор / maqsad qalay / сколько осталось собрать» → status; «отмени цель» → stop. Код делит остаток по агентам и клиентам и считает, сколько нужно в день.',
+    params: { action: { type: 'string', enum: ['set', 'status', 'stop'] }, amount: { type: 'number', description: 'сумма в $' }, from: { type: 'string', description: 'YYYY-MM-DD, по умолчанию сегодня' }, to: { type: 'string', description: 'YYYY-MM-DD, по умолчанию ближайшая суббота' } },
+    async run(db, a, ctx) {
+      if (!sbOn()) return { error: NO_DB };
+      const cur = await collectGoal(ctx.chatId), t = todayStr();
+      if (a.action === 'stop') { if (cur) await kvPut(cgKey(ctx.chatId), { ...cur.v, closed: true }, cur.id); return { text: '🎯 Yigʻish maqsadi oʻchirildi.' }; }
+      if (a.action === 'set' || n(a.amount) > 0) {
+        const amount = r2(n(a.amount)); if (!amount) return { error: 'Qancha yigʻish kerak? / Какую сумму собрать?' };
+        const from = /^\d{4}-\d{2}-\d{2}$/.test(String(a.from || '')) ? a.from : t;
+        let to = /^\d{4}-\d{2}-\d{2}$/.test(String(a.to || '')) ? a.to : '';
+        if (!to) { to = t; while (new Date(to + 'T00:00:00Z').getUTCDay() !== 6) to = addDays(to, 1); }
+        if (to < from) return { error: 'Muddat boshlanishidan oldin boʻlib qoldi' };
+        await kvPut(cgKey(ctx.chatId), { amount, from, to, set_at: new Date().toISOString() }, cur?.id || 0);
+        KB.set(ctx.chatId, collectKeyboard());
+        return { text: collectText(collectPlan(db, { amount, from, to })) };
+      }
+      if (!cur?.v?.amount || cur.v.closed) return { text: '🎯 Faol yigʻish maqsadi yoʻq. Masalan: «shu hafta 15 000 dollar yigʻish kerak».' };
+      KB.set(ctx.chatId, collectKeyboard());
+      return { text: collectText(collectPlan(db, cur.v)) };
     },
   },
   client_brief: {
@@ -4335,6 +4358,87 @@ export function promoCalc(a: any) {
   };
 }
 
+// ───────────── 🎯 4. the collection autopilot (05.12.2026) ─────────────
+// «Shu hafta 15 000 dollar yigʻish kerak» → collect_goal set: the goal (kv cgoal:<chat>) from today to Saturday (or the date
+// said). Every day the CODE counts what came in (LINKO cash payments, USD — card transfers are only in the balance file),
+// what is left, how much a working day is needed, and splits the rest between the agents by what their clients can pay
+// in the period (overdue installments, installments due till the end, promises in the period, debts older than 30 days),
+// with each agent's clients to collect first. In the morning brief and the evening summary; under the status two buttons:
+// «✉️ Agentlarga» — a draft to each agent (his target and clients, sent with «Отправить» as always), and «📨 Qarzdorlarga» —
+// ready polite messages to the biggest debtors with WhatsApp / Telegram links (he sends them himself). When the period
+// ends, the result comes once and the goal closes.
+const cgKey = (chatId: number) => `cgoal:${chatId}`;
+export function collectPlan(db: any, g: { amount: number; from: string; to: string }, today = todayStr()) {
+  const paid = paysOf(db, { from: g.from, to: today });
+  const got = sum(paid, 'amount'), left = r2(Math.max(0, g.amount - got));
+  const daysLeft = today > g.to ? 0 : workDays(today, g.to);
+  const per = new Map<string, any>();
+  const add = (agent: string, client: string, can: number, why: string) => {
+    if (!agent || can <= 0.5) return;
+    const a = per.get(agent) || { agent, can: 0, got: 0, clients: new Map<string, any>() };
+    a.can += can; const c = a.clients.get(client) || { client, can: 0, why: [] as string[] }; c.can += can; if (!c.why.includes(why)) c.why.push(why); a.clients.set(client, c); per.set(agent, a);
+  };
+  for (const c of db.instClients.values() as Iterable<any>) {
+    const ag = c.agent || db.clients[c.name]?.agent || '';
+    if (n(c.late) > 0.5) add(ag, c.name, n(c.late), `muddati oʻtgan ${$(c.late)}`);
+    if (n(c.today) > 0.5) add(ag, c.name, n(c.today), `bugun ${$(c.today)}`);
+    // the next installment (inst-state «next»: { d, s } — or a date string; a string has no sum and is skipped)
+    const nx = c.next, nd = String(nx?.d || nx?.date || (typeof nx === 'string' ? nx : '')).slice(0, 10), ns = n(nx?.s ?? nx?.sum ?? nx?.amount);
+    if (nd > today && nd <= g.to && ns > 0.5) add(ag, c.name, ns, `${dm(nd)} da ${$(ns)}`);
+  }
+  for (const [client, list] of Object.entries(db.promises || {}) as [string, any[]][]) {
+    const p = (list || []).slice(-1)[0]; if (!p?.d || p.d < addDays(today, -7) || p.d > g.to) continue;
+    add(db.clients[client]?.agent || '', client, n(p.s), `vaʼda ${dm(p.d)} ${$(p.s)}`);
+  }
+  for (const [client, d] of db.debtors as Map<string, any>) {
+    const old = n(d.d31_120) + n(d.d120); if (old > 0.5) add(d.agent || db.clients[client]?.agent || '', client, old * 0.5, `30+ kunlik qarz ${$(old)}`);
+  }
+  for (const p of paid) { const a = per.get(p.agent); if (a) a.got += n(p.amount); }
+  const canAll = [...per.values()].reduce((s2, a) => s2 + a.can, 0) || 1;
+  const agents = [...per.values()].map(a => ({ agent: a.agent, got: r2(a.got), target: r2(left * a.can / canAll), can: r2(a.can),
+    clients: [...a.clients.values()].sort((x, y) => y.can - x.can).slice(0, 6).map(c => ({ client: c.client, can: r2(c.can), why: c.why.join('; '), phone: phoneOf(db, c.client) })) }))
+    .sort((x, y) => y.target - x.target);
+  return { ...g, got, left, pct: Math.min(100, Math.round(got / (g.amount || 1) * 100)), days_left: daysLeft, need_per_day: daysLeft ? r2(left / daysLeft) : left,
+    today_got: r2(sum(paid.filter((p: any) => p.date === today), 'amount')), agents, done: got >= g.amount, over: today > g.to };
+}
+export function collectText(r: any) {
+  const head = `🎯 Yigʻish maqsadi: ${$(r.amount)} · ${dm(r.from)}–${dm(r.to)}`;
+  const st = `${progressBar(r.pct)} ${r.pct}% · yigʻildi ${$(r.got)} · qoldi ${$(r.left)}${r.today_got ? ` · bugun ${$(r.today_got)}` : ''}`;
+  if (r.done) return `${head}\n${st}\n\n🏆 Maqsad bajarildi!`;
+  if (r.over) return `${head}\n${st}\n\nMuddat tugadi: ${r.pct}% bajarildi, ${$(r.left)} yetmadi.`;
+  const ag = r.agents.filter((a: any) => a.target >= 1).map((a: any) => `👤 ${a.agent}: ${$(a.target)} (yigʻgani ${$(a.got)})\n` + a.clients.slice(0, 4).map((c: any) => `   • ${c.client} — ${c.why}`).join('\n')).join('\n');
+  return [head, st, `📅 ${r.days_left} ish kuni qoldi → kuniga ${$(r.need_per_day)}`, ag || 'Bu davrda yigʻiladigan aniq summa topilmadi (muddati oʻtgan, vaʼda, eski qarz yoʻq).',
+    'ℹ️ Hisob — LINKO naqd toʻlovlari ($); kartaga oʻtkazmalar faqat balans faylida.'].join('\n\n');
+}
+const collectKeyboard = () => ({ inline_keyboard: [[{ text: '✉️ Agentlarga', callback_data: 'cg:ag' }, { text: '📨 Qarzdorlarga', callback_data: 'cg:cl' }]] });
+async function collectGoal(chatId: number) { return (await kvGet(cgKey(chatId)).catch(() => null)) || null; }
+// the morning / evening line; the result once when the period is over (the goal then closes)
+export async function collectBrief(db: any, chatId: number) {
+  if (!sbOn() || !db) return '';
+  const g = await collectGoal(chatId); if (!g?.v?.amount || g.v.closed) return '';
+  const r = collectPlan(db, g.v);
+  if (r.over || r.done) { await kvPut(cgKey(chatId), { ...g.v, closed: true, result: { got: r.got, pct: r.pct } }, g.id); }
+  return collectText(r);
+}
+async function collectButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const what = String(q.data).split(':')[1], g = await collectGoal(chatId), db = await loadDB().catch(() => null);
+  if (!g?.v?.amount || !db) return answer('Maqsad yoʻq');
+  const r = collectPlan(db, g.v);
+  await answer(what === 'ag' ? 'Qoralamalar…' : 'Xabarlar…');
+  if (what === 'ag') {
+    for (const a of r.agents.filter((x: any) => x.target >= 1)) {
+      const text = `Assalomu alaykum! Bu hafta jamoa maqsadi — ${$(r.amount)} yigʻish (${dm(r.from)}–${dm(r.to)}). Sizning ulushingiz: ${$(a.target)}, hozircha yigʻganingiz ${$(a.got)}.\nAvval shu mijozlar:\n` + a.clients.map((c: any, i: number) => `${i + 1}. ${c.client} — ${c.why}`).join('\n') + '\nHar kuni kechqurun natijani yozing. Omad!';
+      const out: any = await TOOLS.message_agent.run(db, { agent: a.agent, text }, { chatId });
+      if (out?.error) await say(chatId, `⚠️ ${a.agent}: ${out.error}`);
+    }
+    return;
+  }
+  const rows = r.agents.flatMap((a: any) => a.clients).filter((c: any) => c.phone).sort((x: any, y: any) => y.can - x.can).slice(0, 8);
+  if (!rows.length) return say(chatId, '📨 Telefon raqami bor qarzdor topilmadi.');
+  const msg = (c: any) => `Assalomu alaykum! MITAL kompaniyasidan bezovta qilyapmiz. ${c.client} hisobida ${$(c.can)} toʻlov kutilmoqda. Iltimos, bugun-ertaga toʻlov qilish imkoningizni bildiring. Rahmat!`;
+  await say(chatId, '📨 Qarzdorlarga tayyor xabarlar — havolani bosing, matn tayyor:\n\n' + rows.map((c: any, i: number) => `${i + 1}. ${c.client} — ${c.why}\nWhatsApp: https://wa.me/${c.phone}?text=${encodeURIComponent(msg(c))}\nTelegram: https://t.me/+${c.phone}`).join('\n\n'));
+}
+
 // ───────────── 📇 3. a client's dossier before a meeting (05.12.2026) ─────────────
 // «Fozilxonga ketyapman, nimani bilishim kerak?» → client_brief: one screen, made by CODE (no AI request): debt and what is
 // overdue, a promise to pay, the last order and payment, what he buys and what he STOPPED buying, what is written about him
@@ -5281,6 +5385,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/занял|одолж|в долг|дал |вернул|должен мне|мне должн|долг|qarz|berdim|oldim|qaytar/i, ['personal_debt_add', 'personal_debts', 'personal_debt_delete']],
   [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
+  [/maqsad|цель|yig.?ish kerak|йиғиш|собрать|сбор|yig.?amiz|yig.?ildi|qancha qoldi|сколько осталось/i, ['collect_goal']],
   [/dosye|досье|досъе|подготов|встреч|uchrashuv|ketyapman|boryapman|кетяпман|бориб|нимани бил|nimani bil|qo.?ng.?iroq qil|позвон|звоню|haqida qisqa|kirib chiq/i, ['client_brief']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
   [/говорили|обсуждал|спрашивал|я (тебе )?говорил|ты (мне )?(говорил|сказал|называл|отвечал|советовал)|в прошлый раз|раньше|вчера|позавчера|на прошлой неделе|разговор|переписк|gaplash|so.?ragan|aytgan|aytding|kecha|o.?tgan (safar|hafta)/i, ['chat_recall']],
@@ -5619,6 +5724,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     'Вернётесь — скажите «вернулся» (uyga qaytdim), пришлю полный отчёт.'].filter(Boolean).join('\n'),
   trip_end: r => tripReport(r) + (r.plan_fact ? `\n\n🧭 REJA va NATIJA (${r.plan_fact.city})\nRejadagi ${r.plan_fact.planned} mijozdan ${r.plan_fact.seen} tasida buyurtma yoki toʻlov boʻldi · yigʻildi ${$(r.plan_fact.collected)} · sotildi ${$(r.plan_fact.sold)}${r.plan_fact.missed.length ? `\nKirilmagan / natijasiz: ${r.plan_fact.missed.join(', ')}` : ''}` : ''),
   client_brief: r => r.text,
+  collect_goal: r => r.text,
   trip_plan: r => {
     const per = r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`;
     const head = `🧭 Safar rejasi: ${r.region} · ${per}${r.days > 1 ? ` (${r.days} kun)` : ''}`;
@@ -6972,6 +7078,7 @@ async function morningBrief(db: any, chatId: number, world?: World) {
   if (withPlan.length) out.push(`📈 План ${per({ period: `${P.from} — ${P.end}` })} (осталось ${fc.work_days_left} раб. дн.):\n` + lines(withPlan, (x: any) => `• ${first(x.agent)}: ${x.done_pct}% · прогноз ${x.forecast_pct}%${x.forecast_pct < 100 && x.need_per_day ? ` · нужно ${$(x.need_per_day)}/день` : ' ✅'}`, 10));
   const oil = await oilbookBrief().catch(() => '');
   if (oil) out.push(oil);
+  const cg = await collectBrief(db, chatId).catch(() => ''); if (cg) out.push(cg);
   const pers = await personalBrief(chatId);
   if (pers) out.push(pers);
   const gg = worldGoogle(w); if (gg) out.push(gg);
@@ -7417,7 +7524,7 @@ async function tick() {
     if (L.wd === 'Mon') await sendExport(db, c).catch(e => console.warn('export', e.message)); // weekly fresh source for NotebookLM
   });
   await slot('noorders', CFG.hour('ALERT_HOUR', 11), async (db, c) => { const t = noOrdersAlert(db); if (t) await say(c, t); });
-  await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => { await say(c, eveningBrief(db)); });
+  await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => { await say(c, eveningBrief(db)); const cg = await collectBrief(db, c).catch(() => ''); if (cg) { KB.set(c, collectKeyboard()); await say(c, cg); } });
   await slot('learn', CFG.hour('LEARN_HOUR', 22), async (_db, c) => {
     await convTick(c).catch(() => 0);
     const r = await learnFromChat(c), t = todayStr();

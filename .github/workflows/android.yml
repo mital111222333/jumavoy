@@ -24,7 +24,8 @@ jobs:
         working-directory: android
         env:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          VCODE: ${{ github.run_number }}
+          # +100: the APK used to be built in MitalCRM (up to build 21) — a smaller number would not install over it
+          VCODE: ${{ github.run_number + 100 }}
         run: |
           # the page is built into the APK: JUMAVOY opens without the internet (newer copies come from GitHub later)
           mkdir -p app/src/main/assets/web && cp ../jumavoy/index.html ../jumavoy/manifest.json ../jumavoy/icon-*.png app/src/main/assets/web/
@@ -47,5 +48,5 @@ jobs:
         run: |
           gh release delete jumavoy-app -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
           gh release create jumavoy-app "$RUNNER_TEMP/JUMAVOY.apk" -R "$GITHUB_REPOSITORY" --latest=false \
-            -t "JUMAVOY для Android (сборка ${{ github.run_number }})" \
+            -t "JUMAVOY для Android (сборка ${{ github.run_number + 100 }})" \
             -n "Установите JUMAVOY.apk, откройте, вставьте ссылку из /app. Затем Настройки → Приложения по умолчанию → Цифровой помощник → JUMAVOY."

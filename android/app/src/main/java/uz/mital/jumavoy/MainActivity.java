@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  * it can be pasted on the first screen or shared to JUMAVOY from Telegram.
  */
 public class MainActivity extends Activity {
-  static final String BASE = "https://mital111222333.github.io/jumavoy/jumavoy/";
+  static final String ROOT = "https://mital111222333.github.io/jumavoy/", BASE = ROOT + "jumavoy/";
   static final int MIC = 1, MIC_NATIVE = 2, PICK = 3, MIC_ASK = 4, NOTIF = 5;
   ValueCallback<Uri[]> fileCb; // the page waits for the chosen files
   Uri cameraUri;               // where the camera puts a new photo
@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     web.setWebViewClient(new WebViewClient() {
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
         Uri u = r.getUrl();
-        if (u.toString().startsWith(BASE)) return false;
+        if (u.toString().startsWith(ROOT)) return false; // the app and its board / wallet pages (tasks.html, wallet.html)
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
         return true; // Telegram, WhatsApp, sites → their own apps
       }

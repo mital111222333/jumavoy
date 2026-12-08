@@ -356,6 +356,7 @@
 </header>
 <div class="menu hidden" id="menu" role="menu">
   <button class="item" id="autoListen" role="menuitemcheckbox"><span>Слушать сразу при открытии</span><i class="switch" id="autoSw"></i></button>
+  <button class="item" id="walletBtn" role="menuitem"><span>👛 Кошелёк</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M16 12.5h2"/><path d="M3 9.5h18"/></svg></button>
   <button class="item" id="memBtn" role="menuitem"><span>Память</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 4a3.5 3.5 0 0 0-3.4 4.3A3.5 3.5 0 0 0 5 14.6 3.5 3.5 0 0 0 9.5 20h.5V4z"/><path d="M14.5 4a3.5 3.5 0 0 1 3.4 4.3 3.5 3.5 0 0 1 1.1 6.3A3.5 3.5 0 0 1 14.5 20H14V4z"/></svg></button>
   <button class="item" id="diagBtn" role="menuitem"><span>Проверка приложения</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg></button>
   <button class="item" id="newChat" role="menuitem"><span>Новый разговор</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
@@ -429,7 +430,7 @@
 </div>
 
 <script>
-const WEB_VERSION = '2026.12.08-1';
+const WEB_VERSION = '2026.12.09-1';
 const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/ai-bot/app';
 const $ = id => document.getElementById(id);
 const store = {
@@ -929,13 +930,15 @@ async function speak(text, btn, reset) {
   const my = speakSeq, t = spoken(text), lang = isUz(t) ? 'uz-UZ' : 'ru-RU';
   if (!t) return;
   if (btn) { speakBtn = { btn, reset }; btn.innerHTML = ICON.stop + '<span>Остановить</span>'; }
-  if (N && N.canSpeak(lang)) { setState('говорю'); N.speak(t, lang); return; }
-  if (!online()) { endSpeakBtn(); if (btn) note('Голос для этого языка нужен из интернета — сейчас его нет.'); return; }
+  // 09.12: the bot's own voice (Gemini, the same as in Telegram) first — the phone's voice was a poor female one;
+  // the phone speaks only without the internet or when Gemini cannot (its daily limit)
+  const phone = () => { if (N && N.canSpeak(lang)) { setState('говорю'); N.speak(t, lang); return true; } return false; };
+  if (!online()) { if (phone()) return; endSpeakBtn(); if (btn) note('Голос для этого языка нужен из интернета — сейчас его нет.'); return; }
   // Gemini voice by parts: a short first part (starts sooner), the next ones are made while it plays
   const parts = [];
   for (const w of t.split(/(?<=[.!?…\n])\s+/)) {
     const k = parts.length - 1;
-    if (k >= 0 && (parts[k] + ' ' + w).length < (k === 0 ? 140 : 260)) parts[k] += ' ' + w; else parts.push(w);
+    if (k >= 0 && (parts[k] + ' ' + w).length < (k === 0 ? 220 : 700)) parts[k] += ' ' + w; else parts.push(w);
   }
   const get = async p => { const r = await api({ tts: p }, 60000); if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'не удалось озвучить'); } return URL.createObjectURL(await r.blob()); };
   try {
@@ -956,6 +959,7 @@ async function speak(text, btn, reset) {
   } catch (e) {
     if (my !== speakSeq) return;
     if (e.name === 'NotAllowedError') note('Нажмите «Прослушать» под ответом — браузер не дал включить звук сам.');
+    else if (phone()) return; // Gemini could not (limit, connection): the phone reads it instead of silence
     else note('Не удалось озвучить: ' + e.message, 'err');
   } finally { if (my === speakSeq) { endSpeakBtn(); if (!busy && !rec && !nativeOn) setState('готов'); } }
 }
@@ -1375,7 +1379,11 @@ function renderHistory() {
     }
   }
 }
-$('tasksBtn').onclick = openTasks;
+// 09.12: the board and the wallet are the SAME pages as in Telegram (tasks.html, wallet.html) — one to one, same data;
+// in the app they are signed with the personal /app link. Inside Telegram the page keeps its own sheet.
+const miniPage = page => { const c = creds(); location.href = '../' + page + '?api=' + encodeURIComponent(API.replace(/\/app$/, '')) + '&app=1#c=' + c.chat + '&k=' + c.key; };
+$('tasksBtn').onclick = () => TG || !creds().key ? openTasks() : miniPage('tasks.html');
+$('walletBtn').onclick = () => { closeMenu(); if (!TG && creds().key) miniPage('wallet.html'); };
 $('taskAdd').onclick = () => taskEditor(null, 'month');
 
 // ── «Итоги»: how the work goes — tasks and the team plan, counted by the server's code ──

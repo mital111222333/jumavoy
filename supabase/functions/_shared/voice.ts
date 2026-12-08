@@ -132,9 +132,10 @@ function oggPage(packets: Uint8Array[], granule: number, seq: number, flags: num
 export async function pcmToOpus(pcm: Uint8Array, rate: number, budgetMs = 900, vendorName = 'JUMAVOY') {
   if (![8000, 12000, 16000, 24000, 48000].includes(rate)) throw new Error('Opus: rate ' + rate);
   const O = await opusLib(), t0 = performance.now();
-  // «audio» keeps the voice's breath and tone (TTS is clean studio speech, not a phone line); 32 kbps — no metallic edge
-  const enc = new O.Encoder({ channels: 1, sample_rate: rate, application: 'audio' });
-  enc.bitrate = 32000; enc.complexity = 4; enc.signal = 'voice';
+  // the settings the voice sounded natural with (until 08.12): «voip», 24 kbps, complexity 2. The 08.12 try «audio» /
+  // 32 kbps / complexity 4 made the voice sound robotic (owner, 09.12) — back to these
+  const enc = new O.Encoder({ channels: 1, sample_rate: rate, application: 'voip' });
+  enc.bitrate = 24000; enc.complexity = 2; enc.signal = 'voice';
   const frame = rate / 50 * 2, k48 = 48000 / rate, samples = Math.floor(pcm.length / 2);
   const la = Number(enc.lookahead);
   const pre = Math.round((Number.isFinite(la) && la > 0 ? la : rate / 160) * k48), serial = 0x4a554d56; // «JUMV»

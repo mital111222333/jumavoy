@@ -11,7 +11,8 @@
      Moving a card between horizons changes its date. A phone swipes one column at a time (the tabs on top are drop
      targets too); a computer sees all five columns, and «⛶» opens the board full screen (Telegram 8.0+ or the browser).
      Data goes to <function url>/tasks (passed as ?api=…), signed with Telegram initData. -->
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
+<script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -323,6 +324,17 @@ body.drag,body.drag *{cursor:grabbing!important}
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } } };
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode / full */ } } };
   const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
+  // 09.12, the JUMAVOY Android app: the personal /app link (#c=<chat>&k=<key>) signs the requests instead of Telegram
+  const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
+  const AUTH = () => APP ? { _app: APP } : { ...AUTH() };
+  if (APP && /[?&]app=1\b/.test(location.search)) {
+    document.documentElement.classList.add('in-app');
+    // «‹ JUMAVOY» — back to the assistant (the phone's Back button does the same)
+    const back = document.createElement('a'); back.href = 'jumavoy/'; back.textContent = '‹ JUMAVOY';
+    back.style.cssText = 'display:inline-flex;align-items:center;padding:6px 12px;margin:0 8px 0 0;border-radius:16px;font-weight:600;text-decoration:none;color:inherit;background:rgba(127,127,127,.18);white-space:nowrap';
+    back.onclick = e => { e.preventDefault(); if (history.length > 1) history.back(); else location.href = 'jumavoy/'; };
+    const top = document.querySelector('.top'); if (top) top.prepend(back);
+  }
   $('#toWallet').href = 'wallet.html' + location.search;
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -395,7 +407,7 @@ body.drag,body.drag *{cursor:grabbing!important}
 
   // ── data. A «simple» request (text/plain, the signature in the body) needs no OPTIONS trip first. The last board and
   // the archive are kept on the device and drawn at once next time, then refreshed (per bot and per person)
-  const ME = (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
+  const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
   const CK = 'tk_cache:' + API0 + ':' + ME, HK = 'tk_hist:' + API0 + ':' + ME;
   let tasks = [], hist = new Map(), histReady = false, view = 'board', editing = null, busy = 0, arc = { y: '', m: '' }, aq = '';
   let filter = ls.get('tk_filter') || ''; if (!['', 'rem', ...Object.keys(SPH)].includes(filter)) filter = '';
@@ -404,7 +416,7 @@ body.drag,body.drag *{cursor:grabbing!important}
   const syncHist = () => { for (const t of tasks) t.status === 'done' && t.done_at ? hist.set(t.id, slim(t)) : hist.delete(t.id); };
   const saveHist = () => { if (ME && histReady) ls.set(HK, JSON.stringify([...hist.values()])); };
   async function call(body) {
-    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, _init: INIT }) });
+    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, ...AUTH() }) });
     const j = await r.json().catch(() => ({ error: 'Сервер ответил ' + r.status }));
     if (!r.ok || j.error) throw new Error(j.error || 'Ошибка ' + r.status);
     if (j.today) today = j.today;
@@ -798,7 +810,7 @@ body.drag,body.drag *{cursor:grabbing!important}
   if (cached) render(); // the last board at once; the fresh one replaces it in a moment
   run({ op: 'list' }).then(loadHist);
   // the wallet's data is fetched in the background, so the «Кошелёк» tab opens at once too
-  setTimeout(() => { try { fetch(API0 + '/wallet' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', _init: INIT }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && !j.error && ME) ls.set('wl_cache:' + API0 + ':' + ME, JSON.stringify(j)); }).catch(() => {}); } catch { /* offline */ } }, 2500);
+  setTimeout(() => { try { fetch(API0 + '/wallet' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', ...AUTH() }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && !j.error && ME) ls.set('wl_cache:' + API0 + ':' + ME, JSON.stringify(j)); }).catch(() => {}); } catch { /* offline */ } }, 2500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !drag.on && !sheet.classList.contains('on')) run({ op: 'list' }); });
   addEventListener('resize', () => { cancelAnimationFrame(markTab.f); markTab.f = requestAnimationFrame(markTab); });
 })();

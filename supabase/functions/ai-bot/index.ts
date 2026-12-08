@@ -1764,9 +1764,7 @@ export async function appApi(req: Request) {
   } else {
     const chat = String(req.headers.get('x-app-chat') || ''), key = String(req.headers.get('x-app-key') || '');
     if (!CFG.secret() || !chat || !CFG.allowed().includes(chat)) return out({ error: 'Нет доступа. Откройте приложение по ссылке из бота: /app' }, 401);
-    const want = await appKey(chat);
-    let diff = want.length ^ key.length; for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (key.charCodeAt(i) || 0);
-    if (diff) return out({ error: 'Ссылка устарела. Получите новую в боте: /app' }, 401);
+    if (!await appLinkOk(chat, key)) return out({ error: 'Ссылка устарела. Получите новую в боте: /app' }, 401);
     chatId = Number(chat);
   }
   // a file from the app comes as multipart/form-data: «file» + «json» (the rest of the request: text, stream…)
@@ -1980,11 +1978,22 @@ async function appAnswer(chatId: number, b: any, stage?: (s: string) => void): P
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, x-tg-init', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Max-Age': '86400' };
 // the board / wallet request: its body and who sent it. The Telegram signature comes in the x-tg-init header (the JUMAVOY
 // app, older pages) or in the body as _init — a text/plain POST with no custom header needs no OPTIONS round trip first
+// the personal /app link (chat + key made from TG_SECRET), compared in constant time
+export async function appLinkOk(chat: string, key: string) {
+  if (!CFG.secret() || !chat || !CFG.allowed().includes(chat)) return false;
+  const want = await appKey(chat);
+  let diff = want.length ^ key.length; for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (key.charCodeAt(i) || 0);
+  return !diff;
+}
 export async function miniAuth(req: Request): Promise<{ chatId: number | null; b: any }> {
   const b = await req.json().catch(() => ({}));
   const init = req.headers.get('x-tg-init') || (typeof b?._init === 'string' ? b._init : '');
-  if (b && typeof b === 'object') delete b._init;
-  return { chatId: await webAppUser(init), b: b && typeof b === 'object' ? b : {} };
+  // 09.12: the same board and wallet pages open in the Android app — signed with the personal /app link (chat + key)
+  const app = b && typeof b._app === 'object' ? b._app : null;
+  if (b && typeof b === 'object') { delete b._init; delete b._app; }
+  const body = b && typeof b === 'object' ? b : {};
+  if (!init && app) return { chatId: await appLinkOk(String(app.chat || ''), String(app.key || '')) ? Number(app.chat) : null, b: body };
+  return { chatId: await webAppUser(init), b: body };
 }
 // the board's operations — the same for the Telegram Mini App (tasks.html) and the JUMAVOY app.
 // history = every finished task (nothing is deleted when a card leaves the board after DONE_DAYS)

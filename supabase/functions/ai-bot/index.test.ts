@@ -2094,6 +2094,18 @@ D.test('calls 08.12: the app gets the coming alarms and reminders (no Telegram n
   eq(M.callSpeech('Fozilxonga borish', ''), 'eslatma: Fozilxonga borish', 'a reminder is read as it is');
 });
 
+D.test('app 09.12: the board and the wallet pages answer the Android app signed with the /app link; a wrong key is refused', async () => {
+  await tgPost({ text: '/app' });
+  const k = (lastText().match(/#c=111&k=([0-9a-f]{32})/) || [])[1];
+  const post = async (path: string, body: any) => M.serve(new Request('https://x/functions/v1/ai-bot/' + path, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) }));
+  const ok = await post('tasks', { op: 'list', _app: { chat: '111', key: k } });
+  eq(ok.status, 200, 'board with the app link');
+  assert(Array.isArray((await ok.json()).tasks), 'the same tasks list');
+  eq((await post('wallet', { op: 'list', _app: { chat: '111', key: k } })).status === 401, false, 'wallet with the app link');
+  eq((await post('tasks', { op: 'list', _app: { chat: '111', key: 'f'.repeat(32) } })).status, 401, 'wrong key refused');
+  eq((await post('tasks', { op: 'list', _app: { chat: '222', key: k } })).status, 401, 'another chat refused');
+});
+
 D.test('voice 08.12: the 3.8 TTS daily limit is spent → the 2.5 TTS speaks (its own quota), the voice is not lost', async () => {
   const pcm = new Uint8Array(4800); const dv = new DataView(pcm.buffer); for (let i = 0; i < 2400; i++) dv.setInt16(2 * i, Math.round(8000 * Math.sin(i / 10)), true);
   const asked: string[] = [];

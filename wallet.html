@@ -7,7 +7,8 @@
 <!-- Telegram Mini App: the owner's wallet (ai_wallet) — expenses and income by month, categories, business trips, history.
      Opened by «👛 Hamyon» (under wallet answers, in the pinned plan, /hamyon) or from the board's «👛 Кошелёк» tab.
      Data goes to <function url>/wallet (passed as ?api=…), signed with Telegram initData. -->
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
+<script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 <style>
 :root{--g1:#0c66e4;--g2:#6e5dc6;--bg:#f1f2f4;--card:#fff;--tx:#172b4d;--mut:#626f86;--line:rgba(9,30,66,.12);--shadow:0 1px 2px rgba(9,30,66,.18);
   --in:#1f845a;--out:#e2483d;--acc:#0c66e4}
@@ -109,6 +110,17 @@ h3{margin:0 0 10px;font-size:14px}
   // the signature survives going board ⇄ wallet inside the same Mini App (telegram-web-app.js keeps it too)
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } } };
   const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
+  // 09.12, the JUMAVOY Android app: the personal /app link (#c=<chat>&k=<key>) signs the requests instead of Telegram
+  const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
+  const AUTH = () => APP ? { _app: APP } : { ...AUTH() };
+  if (APP && /[?&]app=1\b/.test(location.search)) {
+    document.documentElement.classList.add('in-app');
+    // «‹ JUMAVOY» — back to the assistant (the phone's Back button does the same)
+    const back = document.createElement('a'); back.href = 'jumavoy/'; back.textContent = '‹ JUMAVOY';
+    back.style.cssText = 'display:inline-flex;align-items:center;padding:6px 12px;margin:0 8px 0 0;border-radius:16px;font-weight:600;text-decoration:none;color:inherit;background:rgba(127,127,127,.18);white-space:nowrap';
+    back.onclick = e => { e.preventDefault(); if (history.length > 1) history.back(); else location.href = 'jumavoy/'; };
+    const top = document.querySelector('.top'); if (top) top.prepend(back);
+  }
   const SPH = { personal: '👤 Личное', work: '💼 Работа', family: '👨‍👩‍👧 Семья', friends: '🤝 Друзья', ideas: '💡 Идеи' };
   const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
   let D = null, month = '', filter = '', editing = null;
@@ -124,11 +136,11 @@ h3{margin:0 0 10px;font-size:14px}
 
   // speed: a «simple» request (text/plain, the signature in the body) — no «may I?» (OPTIONS) trip before it; the
   // current month is kept on the phone and drawn at once on the next opening, then refreshed from the server
-  const ME = (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
+  const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
   const CK = 'wl_cache:' + API0 + ':' + ME;
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
   async function api(body) {
-    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ month, ...body, _init: INIT }) });
+    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ month, ...body, ...AUTH() }) });
     const j = await r.json().catch(() => ({ error: 'Сервер ответил ' + r.status }));
     if (!r.ok || j.error) throw new Error(j.error || 'Ошибка ' + r.status);
     D = j; if (!month) month = j.from.slice(0, 7);
@@ -225,7 +237,7 @@ h3{margin:0 0 10px;font-size:14px}
   } catch { /* no cache */ }
   run({ op: 'list' });
   // the board's data in the background, so «📋 Доска» opens at once too
-  setTimeout(() => { try { fetch(API0 + '/tasks' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', _init: INIT }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && Array.isArray(j.tasks) && ME) ls.set('tk_cache:' + API0 + ':' + ME, JSON.stringify({ tasks: j.tasks, today: j.today })); }).catch(() => {}); } catch { /* offline */ } }, 1500);
+  setTimeout(() => { try { fetch(API0 + '/tasks' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', ...AUTH() }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && Array.isArray(j.tasks) && ME) ls.set('tk_cache:' + API0 + ':' + ME, JSON.stringify({ tasks: j.tasks, today: j.today })); }).catch(() => {}); } catch { /* offline */ } }, 1500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.classList.contains('on')) run({ op: 'list' }); });
 })();
 </script>

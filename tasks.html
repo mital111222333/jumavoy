@@ -52,8 +52,8 @@ input,textarea{caret-color:var(--acc)}
 
 /* ── header: views, filters, today's count, full screen */
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:var(--top) 16px 10px}
-.views{display:flex;gap:2px;background:var(--col);padding:3px;border-radius:12px}
-.views button,.views a{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:7px 11px;border-radius:9px;font-weight:600;font-size:13px;color:var(--mut);text-decoration:none;transition:color .15s,background .15s}
+.views{display:flex;gap:2px;background:var(--col);padding:3px;border-radius:12px;max-width:100%;overflow-x:auto;scrollbar-width:none}.views::-webkit-scrollbar{display:none}
+.views button,.views a{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:7px 11px;border-radius:9px;font-weight:600;font-size:13px;color:var(--mut);text-decoration:none;transition:color .15s,background .15s}
 .views button:hover,.views a:hover{color:var(--tx)}
 .views [aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
 .stat{display:none;margin-left:auto;font-size:13px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -276,6 +276,8 @@ body.drag,body.drag *{cursor:grabbing!important}
       <button data-view="board" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg>Доска</button>
       <button data-view="archive" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Архив</button>
       <a id="toWallet" href="#"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg>Кошелёк</a>
+      <a id="toStats" href="#">📊 Итоги</a>
+      <a id="toMem" href="#">🧠 Память</a>
     </nav>
     <div class="chips" id="chips"></div>
     <span class="stat" id="stat"></span>
@@ -336,6 +338,7 @@ body.drag,body.drag *{cursor:grabbing!important}
     const top = document.querySelector('.top'); if (top) top.prepend(back);
   }
   $('#toWallet').href = 'wallet.html' + location.search;
+  $('#toStats').href = 'hub.html' + location.search; $('#toMem').href = 'hub.html' + location.search + '#memory';
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;

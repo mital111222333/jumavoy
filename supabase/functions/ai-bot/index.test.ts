@@ -2104,6 +2104,12 @@ D.test('app 09.12: the board and the wallet pages answer the Android app signed 
   eq((await post('wallet', { op: 'list', _app: { chat: '111', key: k } })).status === 401, false, 'wallet with the app link');
   eq((await post('tasks', { op: 'list', _app: { chat: '111', key: 'f'.repeat(32) } })).status, 401, 'wrong key refused');
   eq((await post('tasks', { op: 'list', _app: { chat: '222', key: k } })).status, 401, 'another chat refused');
+  // 09.12: «📊 Итоги · 🧠 Память» of the Telegram Mini App (hub.html → /mini)
+  const dash = await (await post('mini', { op: 'dashboard', full: true, _app: { chat: '111', key: k } })).json();
+  assert(dash.tasks && dash.memory && dash.reminders && 'wallet' in dash, 'the full dashboard: ' + Object.keys(dash).join(','));
+  const mem = await (await post('mini', { op: 'memory', _app: { chat: '111', key: k } })).json();
+  assert(Array.isArray(mem.items), 'the memory list');
+  eq((await post('mini', { op: 'memory', _app: { chat: '111', key: 'f'.repeat(32) } })).status, 401, 'mini: wrong key refused');
 });
 
 D.test('voice 08.12: the 3.8 TTS daily limit is spent → the 2.5 TTS speaks (its own quota), the voice is not lost', async () => {

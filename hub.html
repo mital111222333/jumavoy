@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>JUMAVOY — Итоги и Память</title>
+<!-- Telegram Mini App (09.12.2026): «📊 Итоги» — the dashboard of the board (done / left / on time / streak / weeks), the wallet of
+     the month, what is coming, the plan; «🧠 Память» — everything JUMAVOY remembers, by category, with search, edit, delete, add.
+     Opened from the board and the wallet (tabs on top). Data → <function url>/mini (?api=…), signed with Telegram initData
+     (in the JUMAVOY app: the personal /app link). hub.html#memory opens «Память» at once. -->
+<script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f3f4f8;--card:rgba(255,255,255,.82);--solid:#fff;--tx:#17181d;--tx2:#3f4150;--mut:#6a6d7c;--line:rgba(23,24,29,.08);--line2:rgba(23,24,29,.14);
+  --acc:#3346d3;--acc2:#7a5cc7;--acc-soft:rgba(51,70,211,.1);--red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#a05f00;--amber-soft:rgba(214,140,20,.15);
+  --green:#1f7d4c;--green-soft:rgba(34,128,79,.12);
+  --s-work:#2f7fb5;--s-personal:#7a5cc7;--s-family:#c4508f;--s-friends:#5f8a2a;--s-ideas:#c08a12;
+  --sh:0 1px 2px rgba(20,20,40,.05),0 6px 18px -8px rgba(20,20,60,.16);
+  --top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));
+  --bot:calc(18px + var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom,0px));
+  color-scheme:light;
+}
+.dark{
+  --bg:#0d0e14;--card:rgba(30,32,44,.78);--solid:#1d1f2b;--tx:#eceef6;--tx2:#c6c9d8;--mut:#9599ad;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
+  --acc:#8d9bff;--acc2:#b39dff;--acc-soft:rgba(141,155,255,.15);--red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);
+  --green:#62cf93;--green-soft:rgba(92,201,141,.14);
+  --s-work:#5fa8dc;--s-personal:#a58bf0;--s-family:#e57fb6;--s-friends:#93c25a;--s-ideas:#e6b84a;
+  --sh:0 1px 2px rgba(0,0,0,.4),0 10px 24px -10px rgba(0,0,0,.7);color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;color:var(--tx);font:14px/1.45 Onest,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+/* the background: soft colour glows over the page colour (the new look of the Mini Apps, 09.12) */
+body{background:
+  radial-gradient(900px 520px at 110% -10%,color-mix(in srgb,var(--acc2) 26%,transparent),transparent 60%),
+  radial-gradient(800px 480px at -20% 10%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 60%),
+  radial-gradient(700px 500px at 50% 120%,color-mix(in srgb,var(--s-work) 16%,transparent),transparent 60%),var(--bg);background-attachment:fixed}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+.wrap{max-width:860px;margin:0 auto;padding:var(--top) 14px var(--bot)}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.views{display:flex;gap:2px;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:3px;border-radius:13px;box-shadow:var(--sh);overflow-x:auto;scrollbar-width:none;max-width:100%}
+.views::-webkit-scrollbar{display:none}
+.views a,.views button{flex:none;border:0;background:none;padding:8px 12px;border-radius:10px;font-weight:600;font-size:13px;color:var(--mut);text-decoration:none;white-space:nowrap}
+.views [aria-pressed="true"]{background:var(--solid);color:var(--tx);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.card{background:var(--card);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:14px 15px;margin-bottom:12px}
+.card h2{margin:0 0 10px;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.card h2 small{margin-left:auto;font-weight:500;color:var(--mut);font-size:12px}
+.sub{color:var(--mut);font-size:12.5px}
+.empty{color:var(--mut);text-align:center;padding:28px 10px}
+.err{color:var(--red)}
+/* hero */
+.hero{display:flex;gap:16px;align-items:center}
+.ring{position:relative;width:112px;height:112px;flex:none}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-weight:700;font-size:26px;line-height:1}
+.ring .v small{display:block;font-size:11px;font-weight:500;color:var(--mut);margin-top:3px}
+.hero .txt{flex:1;min-width:0}
+.hero .big{font-size:20px;font-weight:700;margin:0 0 4px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tile{background:var(--solid);border:1px solid var(--line);border-radius:14px;padding:10px 11px}
+.tile b{display:block;font-size:22px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.tile span{font-size:12px;color:var(--mut)}
+.tile.red b{color:var(--red)}.tile.green b{color:var(--green)}.tile.amber b{color:var(--amber)}.tile.acc b{color:var(--acc)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:6px}
+.bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;height:100%;justify-content:flex-end}
+.bar .pair{display:flex;gap:2px;align-items:flex-end;width:100%;justify-content:center;flex:1}
+.bar i{display:block;width:42%;max-width:14px;border-radius:5px 5px 2px 2px;background:var(--acc);min-height:2px}
+.bar i.add{background:var(--line2)}
+.bar span{font-size:10.5px;color:var(--mut);white-space:nowrap}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--mut);margin-top:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.hrow{display:flex;align-items:center;gap:10px;margin:7px 0}
+.hrow .nm{width:42%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.hrow .tr{flex:1;height:9px;background:var(--line);border-radius:9px;overflow:hidden}
+.hrow .tr i{display:block;height:100%;border-radius:9px;background:var(--acc)}
+.hrow .vv{width:74px;text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--tx2)}
+.list{margin:0;padding:0;list-style:none}
+.list li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+.list li:first-child{border-top:0}
+.list .when{flex:none;font-size:12px;color:var(--mut);min-width:78px;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;font-size:11px;font-weight:600;border-radius:99px;padding:2px 8px;background:var(--acc-soft);color:var(--acc)}
+.pill.red{background:var(--red-soft);color:var(--red)}
+.spark{width:100%;height:56px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:640px){.grid2{grid-template-columns:1fr}}
+/* memory */
+.search{display:flex;gap:8px;margin-bottom:12px}
+.search input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--solid);border-radius:12px;padding:10px 12px;outline:none}
+.btn{border:0;border-radius:12px;padding:10px 14px;font-weight:600;background:var(--acc);color:#fff;white-space:nowrap}
+.btn.ghost{background:var(--solid);color:var(--tx);border:1px solid var(--line2)}
+.btn.red{background:var(--red-soft);color:var(--red)}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -14px 12px;padding:0 14px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line2);background:var(--card);border-radius:99px;padding:6px 12px;font-size:13px;font-weight:500;white-space:nowrap}
+.chip b{color:var(--mut);font-weight:600;margin-left:4px}
+.chip[aria-pressed="true"]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.chip[aria-pressed="true"] b{color:inherit;opacity:.7}
+.grp h3{margin:16px 2px 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:flex;align-items:center;gap:8px}
+.grp h3 .dot{width:9px;height:9px;border-radius:50%;background:var(--sc)}
+.mem{background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-left:3px solid var(--sc,var(--acc));border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:var(--sh)}
+.mem p{margin:0 0 6px;white-space:pre-wrap;word-break:break-word}
+.mem .meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);flex-wrap:wrap}
+.mem .meta .act{margin-left:auto;display:flex;gap:6px}
+.mem .meta button{border:1px solid var(--line2);background:var(--solid);border-radius:9px;padding:4px 9px;font-size:12px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.42);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+.sheet .box{width:100%;max-width:560px;background:var(--solid);border-radius:20px 20px 0 0;padding:16px 16px var(--bot);box-shadow:0 -10px 40px rgba(0,0,0,.25)}
+.sheet h3{margin:0 0 10px}
+.sheet textarea{width:100%;min-height:110px;border:1px solid var(--line2);border-radius:12px;padding:10px;background:var(--bg);resize:vertical}
+.sheet .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+.sheet select,.sheet input[type=date]{border:1px solid var(--line2);border-radius:10px;padding:8px;background:var(--bg)}
+.toast{position:fixed;left:50%;bottom:calc(20px + var(--bot));transform:translateX(-50%) translateY(20px);opacity:0;background:var(--tx);color:var(--bg);padding:9px 14px;border-radius:12px;font-weight:600;transition:.25s;pointer-events:none;z-index:30}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <nav class="views" aria-label="Разделы">
+      <a id="toBoard" href="#">📋 Доска</a>
+      <a id="toWallet" href="#">👛 Кошелёк</a>
+      <button data-tab="stats" aria-pressed="true">📊 Итоги</button>
+      <button data-tab="memory" aria-pressed="false">🧠 Память</button>
+    </nav>
+  </header>
+  <main id="stats"></main>
+  <main id="memory" hidden></main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(() => {
+  const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s);
+  const API0 = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
+  const REG = '?forceFunctionRegion=ap-southeast-1';
+  const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/mini' + REG : '';
+  const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private */ } } };
+  const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* full */ } } };
+  const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
+  const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search + (location.hash.includes('memory') ? '#memory' : '')); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
+  const AUTH = () => APP ? { _app: APP } : { _init: INIT };
+  const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
+  $('#toBoard').href = 'tasks.html' + location.search; $('#toWallet').href = 'wallet.html' + location.search;
+  if (TG) { TG.ready(); TG.expand(); try { TG.disableVerticalSwipes && TG.disableVerticalSwipes(); } catch { /* old */ } }
+  const dark = TG && TG.colorScheme ? TG.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.classList.toggle('dark', dark);
+  try { if (TG) { TG.setHeaderColor(dark ? '#0d0e14' : '#f3f4f8'); TG.setBackgroundColor(dark ? '#0d0e14' : '#f3f4f8'); } } catch { /* old Telegram */ }
+
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const haptic = k => { try { k === 'ok' ? TG.HapticFeedback.notificationOccurred('success') : TG.HapticFeedback.selectionChanged(); } catch { /* none */ } };
+  const toast = t => { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 1800); };
+  const num = v => Math.round(+v || 0).toLocaleString('ru-RU').replace(/\s/g, ' ');
+  const money = (v, c) => c === 'USD' ? '$' + num(v) : c === 'EUR' ? '€' + num(v) : c === 'RUB' ? num(v) + ' ₽' : num(v) + ' сум';
+  const dm = d => d ? `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : '';
+  const SPH = { work: ['💼 Работа', 'var(--s-work)'], personal: ['👤 Личное', 'var(--s-personal)'], family: ['👨‍👩‍👧 Семья', 'var(--s-family)'], friends: ['🤝 Друзья', 'var(--s-friends)'], ideas: ['💡 Идеи', 'var(--s-ideas)'] };
+  const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+
+  async function call(body) {
+    if (!API) throw new Error('Откройте из бота: 📋 Doska → 📊 Итоги');
+    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, ...AUTH() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || 'Ошибка ' + r.status);
+    return j;
+  }
+
+  // ── tabs ──
+  let tab = location.hash.includes('memory') ? 'memory' : 'stats';
+  function show(t) {
+    tab = t;
+    for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === t));
+    $('#stats').hidden = t !== 'stats'; $('#memory').hidden = t !== 'memory';
+    if (t === 'stats') loadStats(); else loadMemory();
+  }
+  for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { haptic(); show(b.dataset.tab); };
+
+  // ── 📊 Итоги ──
+  const ring = (pct, color) => { const r = 46, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, +pct || 0)); return `<svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="${r}" fill="none" stroke="var(--line)" stroke-width="11"/><circle cx="56" cy="56" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${c * p / 100} ${c}"/></svg>`; };
+  const spark = days => { const mx = Math.max(1, ...days.map(d => d.n)), w = 300, h = 56, st = w / Math.max(1, days.length - 1); const pts = days.map((d, i) => `${(i * st).toFixed(1)},${(h - 4 - (d.n / mx) * (h - 10)).toFixed(1)}`).join(' '); return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--acc-soft)" stroke="none"/><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`; };
+  function renderStats(d, note) {
+    const el = $('#stats');
+    if (!d) { el.innerHTML = `<div class="card empty${note && /Ошиб|доступ|Откройте/.test(note) ? ' err' : ''}">${esc(note || 'Загружаю…')}</div>`; return; }
+    const T = d.tasks || {}, out = [];
+    if (note) out.push(`<div class="card sub">${esc(note)}</div>`);
+    const pct = T.month_pct || 0, col = pct >= 70 ? 'var(--green)' : pct >= 40 ? 'var(--acc)' : 'var(--amber)';
+    const month = d.month ? MON[+d.month.slice(5, 7) - 1] : '';
+    out.push(`<div class="card"><div class="hero"><div class="ring">${ring(pct, col)}<div class="v"><div>${pct}%<small>за ${esc(month || 'месяц')}</small></div></div></div>
+      <div class="txt"><p class="big">${T.done_month || 0} задач сделано в этом месяце</p>
+      <div class="sub">Осталось ${T.open || 0}${T.doing ? `, в процессе ${T.doing}` : ''}${T.overdue ? ` · <span class="pill red">просрочено ${T.overdue}</span>` : ''}</div>
+      <div class="sub" style="margin-top:6px">${T.streak ? `🔥 ${T.streak} ${T.streak === 1 ? 'день' : T.streak < 5 ? 'дня' : 'дней'} подряд с выполненной задачей` : 'Закройте задачу сегодня — начнётся серия 🔥'}</div></div></div></div>`);
+    out.push(`<div class="card"><div class="tiles">
+      <div class="tile green"><b>${T.done_week || 0}</b><span>сделано за 7 дней</span></div>
+      <div class="tile acc"><b>${T.open || 0}</b><span>осталось</span></div>
+      <div class="tile"><b>${T.doing || 0}</b><span>в процессе</span></div>
+      <div class="tile red"><b>${T.overdue || 0}</b><span>просрочено</span></div>
+      <div class="tile amber"><b>${T.urgent || 0}</b><span>срочных</span></div>
+      <div class="tile"><b>${T.on_time_pct == null ? '—' : T.on_time_pct + '%'}</b><span>вовремя</span></div>
+      <div class="tile"><b>${T.done_total || 0}</b><span>сделано всего</span></div>
+      <div class="tile"><b>${d.reminders ? d.reminders.week : '—'}</b><span>напоминаний на неделю</span></div></div></div>`);
+    if (Array.isArray(T.weeks) && T.weeks.length) {
+      const mx = Math.max(1, ...T.weeks.map(w => Math.max(w.done, w.added)));
+      out.push(`<div class="card"><h2>📈 По неделям<small>8 недель</small></h2><div class="bars">${T.weeks.map(w => `<div class="bar" title="${dm(w.from)}: сделано ${w.done}, добавлено ${w.added}"><div class="pair"><i style="height:${w.done / mx * 100}%"></i><i class="add" style="height:${w.added / mx * 100}%"></i></div><span>${dm(w.from)}</span></div>`).join('')}</div>
+        <div class="legend"><span><i style="background:var(--acc)"></i>сделано</span><span><i style="background:var(--line2)"></i>добавлено</span></div></div>`);
+    }
+    const F = d.focus || {};
+    if ((F.overdue || []).length || (F.today || []).length) out.push(`<div class="card"><h2>🎯 Фокус дня</h2><ul class="list">${(F.overdue || []).map(x => `<li><span class="when"><span class="pill red">с ${dm(x.due)}</span></span><span>${esc(x.title)}</span></li>`).join('')}${(F.today || []).map(x => `<li><span class="when">${x.status === 'doing' ? '▶️ в процессе' : 'сегодня'}</span><span>${esc(x.title)}</span></li>`).join('')}</ul></div>`);
+    const side = [];
+    const S = T.by_sphere || {}, sk = Object.keys(S);
+    if (sk.length) { const mx = Math.max(...sk.map(k => S[k])); side.push(`<div class="card"><h2>🧩 Сделано по сферам<small>${esc(month)}</small></h2>${sk.sort((a, b) => S[b] - S[a]).map(k => `<div class="hrow"><span class="nm">${(SPH[k] || [k])[0]}</span><span class="tr"><i style="width:${S[k] / mx * 100}%;background:${(SPH[k] || [0, 'var(--acc)'])[1]}"></i></span><span class="vv">${S[k]}</span></div>`).join('')}</div>`); }
+    const R = d.reminders;
+    if (R && R.next && R.next.length) side.push(`<div class="card"><h2>⏰ Скоро<small>${R.week} на 7 дней</small></h2><ul class="list">${R.next.map(x => `<li><span class="when">${esc(x.at)}${x.repeat ? ' 🔁' : ''}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`);
+    if (side.length) out.push(`<div class="grid2">${side.join('')}</div>`);
+    const W = d.wallet || {}, cur = Object.keys(W);
+    if (cur.length) out.push(`<div class="card"><h2>👛 Кошелёк<small>${esc(month)}</small></h2>${cur.map(c => { const w = W[c], mx = Math.max(1, ...(w.top || []).map(x => x.sum)); return `<div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px"><div class="tile green"><b style="font-size:17px">${money(w.income, c)}</b><span>приход</span></div><div class="tile red"><b style="font-size:17px">${money(w.expense, c)}</b><span>расход</span></div><div class="tile"><b style="font-size:17px">${money(w.income - w.expense, c)}</b><span>итог</span></div></div>${(w.top || []).map(x => `<div class="hrow"><span class="nm">${esc(x.icon)} ${esc(x.cat)}</span><span class="tr"><i style="width:${x.sum / mx * 100}%;background:var(--red)"></i></span><span class="vv">${money(x.sum, c)}</span></div>`).join('')}`; }).join('<hr style="border:0;border-top:1px solid var(--line);margin:10px 0">')}</div>`);
+    const P = d.plan;
+    if (P && P.plan) out.push(`<div class="card"><h2>🎯 План продаж<small>осталось ${P.days_left ?? '—'} раб. дн.</small></h2><div class="hrow"><span class="nm"><b>Команда</b> $${num(P.fact)} из $${num(P.plan)}</span><span class="tr"><i style="width:${Math.min(100, P.pct || 0)}%;background:var(--green)"></i></span><span class="vv">${P.pct ?? 0}% → ${P.forecast_pct ?? '—'}%</span></div>${(P.agents || []).map(a => `<div class="hrow"><span class="nm">${esc(a.name)}</span><span class="tr"><i style="width:${Math.min(100, a.pct || 0)}%"></i></span><span class="vv">${a.pct ?? 0}%</span></div>`).join('')}<div class="sub">процент выполнения → прогноз на конец периода</div></div>`);
+    const Q = d.questions;
+    if (Q && Q.days) out.push(`<div class="card"><h2>💬 Вопросы JUMAVOY<small>${Q.total} за 14 дней</small></h2>${spark(Q.days)}</div>`);
+    const M = d.memory;
+    if (M) out.push(`<div class="card"><h2>🧠 Память<small><a href="#memory" id="goMem" style="color:var(--acc)">открыть →</a></small></h2><div class="sub">${M.facts} фактов, ${M.rules} правил · ${Object.keys(M.by_sphere || {}).map(k => `${(SPH[k] || [k])[0]} ${M.by_sphere[k]}`).join(' · ')}</div></div>`);
+    el.innerHTML = out.join('');
+    const g = $('#goMem'); if (g) g.onclick = e => { e.preventDefault(); show('memory'); };
+  }
+  async function loadStats() {
+    const key = 'hub_dash:' + API0 + ':' + ME, cached = (() => { try { return JSON.parse(ls.get(key) || 'null'); } catch { return null; } })();
+    renderStats(cached, cached ? null : 'Загружаю…');
+    try { const d = await call({ op: 'dashboard', full: true }); ls.set(key, JSON.stringify(d)); renderStats(d); }
+    catch (e) { renderStats(cached, (cached ? 'Нет связи — показываю прошлые итоги. ' : '') + e.message); }
+  }
+
+  // ── 🧠 Память ──
+  let MEMS = [], filter = 'all', query = '';
+  const clean = t => String(t || '').replace(/^(🧠\s*)+/u, '').trim();
+  function groups() {
+    const q = query.toLowerCase(), list = MEMS.filter(m => !q || clean(m.text).toLowerCase().includes(q));
+    const g = [];
+    const now = new Date().toISOString().slice(0, 10);
+    const rules = list.filter(m => m.kind === 'rule'), temp = list.filter(m => m.kind !== 'rule' && m.until);
+    if ((filter === 'all' || filter === 'rule') && rules.length) g.push(['rule', '📐 Правила — как мне работать', 'var(--acc)', rules]);
+    for (const [k, [name, col]] of Object.entries(SPH)) {
+      if (filter !== 'all' && filter !== k) continue;
+      const l = list.filter(m => m.kind !== 'rule' && !m.until && (m.sphere || 'work') === k);
+      if (l.length) g.push([k, name, col, l]);
+    }
+    if ((filter === 'all' || filter === 'temp') && temp.length) g.push(['temp', '⏳ Временное — до даты', 'var(--amber)', temp.map(m => ({ ...m, old: m.until < now }))]);
+    return g;
+  }
+  function renderMemory(note) {
+    const el = $('#memory');
+    const cnt = k => k === 'all' ? MEMS.length : k === 'rule' ? MEMS.filter(m => m.kind === 'rule').length : k === 'temp' ? MEMS.filter(m => m.kind !== 'rule' && m.until).length : MEMS.filter(m => m.kind !== 'rule' && !m.until && (m.sphere || 'work') === k).length;
+    const chips = [['all', 'Все'], ['rule', '📐 Правила'], ...Object.entries(SPH).map(([k, v]) => [k, v[0]]), ['temp', '⏳ Временное']].filter(([k]) => k === 'all' || cnt(k));
+    const G = groups();
+    el.innerHTML = `<div class="search"><input id="mq" type="search" placeholder="Поиск в памяти…" value="${esc(query)}"><button class="btn" id="madd">＋ Запомнить</button></div>
+      <div class="chips">${chips.map(([k, n]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${esc(n)}<b>${cnt(k)}</b></button>`).join('')}</div>
+      ${note ? `<div class="card sub">${esc(note)}</div>` : ''}
+      ${G.length ? G.map(([k, name, col, l]) => `<section class="grp"><h3><span class="dot" style="--sc:${col}"></span>${esc(name)} · ${l.length}</h3>${l.map(m => `<article class="mem" style="--sc:${col}"><p>${esc(clean(m.text))}</p><div class="meta"><span>#${m.id}</span>${m.at ? `<span>${dm(m.at.slice(0, 10))}.${m.at.slice(2, 4)}</span>` : ''}${m.until ? `<span class="pill${m.old ? ' red' : ''}">до ${dm(m.until)}</span>` : ''}<span class="act"><button data-e="${m.id}">✏️</button><button data-d="${m.id}">🗑</button></span></div></article>`).join('')}</section>`).join('')
+        : `<div class="card empty">${MEMS.length ? 'Ничего не нашлось.' : 'Память пока пуста. Скажите JUMAVOY «запомни …» или нажмите «＋ Запомнить».'}</div>`}`;
+    const mq = $('#mq'); mq.oninput = () => { query = mq.value; const pos = mq.selectionStart; renderMemory(); const m2 = $('#mq'); m2.focus(); try { m2.setSelectionRange(pos, pos); } catch { /* type=search */ } };
+    $('#madd').onclick = () => edit(null);
+    for (const b of el.querySelectorAll('[data-f]')) b.onclick = () => { haptic(); filter = b.dataset.f; renderMemory(); };
+    for (const b of el.querySelectorAll('[data-e]')) b.onclick = () => edit(MEMS.find(m => m.id === +b.dataset.e));
+    for (const b of el.querySelectorAll('[data-d]')) b.onclick = () => del(+b.dataset.d);
+  }
+  async function loadMemory() {
+    const key = 'hub_mem:' + API0 + ':' + ME;
+    try { MEMS = JSON.parse(ls.get(key) || '[]'); } catch { MEMS = []; }
+    renderMemory(MEMS.length ? '' : 'Загружаю…');
+    try { const j = await call({ op: 'memory' }); MEMS = j.items || []; ls.set(key, JSON.stringify(MEMS)); renderMemory(); }
+    catch (e) { renderMemory((MEMS.length ? 'Нет связи — показываю сохранённое. ' : '') + e.message); }
+  }
+  function edit(m) {
+    const s = document.createElement('div'); s.className = 'sheet';
+    s.innerHTML = `<div class="box"><h3>${m ? 'Изменить запись #' + m.id : 'Запомнить'}</h3><textarea id="et" placeholder="Что запомнить…">${esc(m ? clean(m.text) : '')}</textarea>
+      <div class="row"><select id="ek"><option value="fact">Факт</option><option value="rule"${m && m.kind === 'rule' ? ' selected' : ''}>Правило (как работать)</option></select>
+      <select id="es">${Object.entries(SPH).map(([k, v]) => `<option value="${k}"${(m ? m.sphere : 'work') === k ? ' selected' : ''}>${v[0]}</option>`).join('')}</select>
+      <label class="sub" style="display:flex;align-items:center;gap:6px">до <input type="date" id="eu" value="${m && m.until ? m.until : ''}"></label></div>
+      <div class="row"><button class="btn" id="eok">Сохранить</button><button class="btn ghost" id="eno">Отмена</button></div></div>`;
+    document.body.append(s);
+    const close = () => s.remove();
+    s.onclick = e => { if (e.target === s) close(); };
+    s.querySelector('#eno').onclick = close;
+    s.querySelector('#eok').onclick = async () => {
+      const text = s.querySelector('#et').value.trim(); if (!text) return;
+      const body = { text, kind: s.querySelector('#ek').value, sphere: s.querySelector('#es').value, until: s.querySelector('#eu').value || null };
+      try { await call(m ? { op: 'memory_edit', id: m.id, ...body } : { op: 'memory_add', ...body }); haptic('ok'); toast(m ? 'Сохранено' : 'Запомнил'); close(); loadMemory(); }
+      catch (e) { toast(e.message); }
+    };
+    setTimeout(() => s.querySelector('#et').focus(), 50);
+  }
+  async function del(id) {
+    const go = async () => { try { await call({ op: 'forget', id }); MEMS = MEMS.filter(m => m.id !== id); haptic('ok'); toast('Удалено'); renderMemory(); } catch (e) { toast(e.message); } };
+    if (TG && TG.showConfirm) TG.showConfirm('Удалить из памяти?', ok => ok && go()); else if (confirm('Удалить из памяти?')) go();
+  }
+  show(tab);
+})();
+</script>
+</body>
+</html>

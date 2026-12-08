@@ -1212,6 +1212,8 @@ export const walletUrl = () => {
   return fn ? `${base}${base.includes('?') ? '&' : '?'}api=${q(fn)}` : base;
 };
 export const walletButton = () => ({ text: '👛 Hamyon', web_app: { url: walletUrl() } });
+// 📊 Итоги · 🧠 Память (hub.html), the same place as the board and the wallet
+export const hubUrl = (memory = false) => walletUrl().replace(/wallet\.html/, 'hub.html') + (memory ? '#memory' : '');
 // a category said in words («benzin», «ovqat», «командировочные») → one of the list; unknown → «Прочее»
 const W_SYN: [RegExp, string][] = [[FX_RE, W_FX], [/бенз|заправ|benzin|yoqilg|metan|propan|gaz quy/i, 'Бензин'], [/еда|обед|ужин|завтрак|кафе|ресторан|ovqat|tushlik|kechki|nonushta|choyxona|osh\b|obed|ujin|uzhin|zavtrak|kafe/i, 'Еда'],
   [/такси|автобус|проезд|поезд|самол|билет|taksi|avtobus|poyezd|chipta|yo.?l haqi/i, 'Транспорт'], [/гостиниц|отел|хостел|ночлег|квартир|mehmonxona|gostinitsa|otel|hotel|hostel|kvartira|yotoq/i, 'Жильё'], [/завсклад|зав\.? ?склад|склад|omborchi|ombor|skladchi|zavsklad/i, 'От завсклада'], [/агент|agent/i, 'От агента'], [/командир|komandir|safar/i, 'Командировка'], [/связь|телефон|интернет|aloqa|paynet|internet|tel/i, 'Связь'],
@@ -1724,7 +1726,45 @@ export function taskStats(rows: any[], today = todayStr()) {
   };
 }
 const monthEnd = (day: string) => { const [y, m] = day.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
-async function dashboard(chatId: number) {
+// «Память» and «Итоги» — the same for the JUMAVOY app (appApi) and the Telegram Mini App (/mini, hub.html)
+export async function meOp(chatId: number, b: any): Promise<{ status: number; body: any } | null> {
+  if (b.op === 'memory') {
+    if (!sbOn()) return { status: 500, body: { error: NO_DB } };
+    MEM.delete(chatId);
+    const rows = await memoryOf(chatId);
+    return { status: 200, body: { items: rows.map((r: any) => ({ id: r.id, kind: r.kind, text: r.text, sphere: r.sphere || 'work', until: r.until || undefined, at: r.created_at })) } };
+  }
+  if (b.op === 'forget') {
+    const r = await TOOLS.forget.run(null, { id: n(b.id) }, { chatId });
+    return { status: r.error ? 404 : 200, body: r };
+  }
+  // the memory screen: add a record by hand, change its text / kind / sphere / end date
+  if (b.op === 'memory_add') {
+    const r = await TOOLS.remember.run(null, { text: b.text, kind: b.kind, sphere: b.sphere, until: b.until }, { chatId });
+    MEM.delete(chatId); return { status: r.error ? 400 : 200, body: r };
+  }
+  if (b.op === 'memory_edit') {
+    const p: any = {};
+    if (b.text != null) { const t = String(b.text).trim().slice(0, 1000); if (!t) return { status: 400, body: { error: 'Пустой текст' } }; p.text = t; }
+    if (b.kind) p.kind = b.kind === 'rule' ? 'rule' : 'fact';
+    if (b.sphere) p.sphere = sphereOf(b.sphere);
+    if (b.until !== undefined) p.until = /^\d{4}-\d{2}-\d{2}$/.test(String(b.until || '')) ? b.until : null;
+    const rows = await sb(`ai_memory?id=eq.${n(b.id)}&chat_id=eq.${chatId}`, { method: 'PATCH', body: p, prefer: 'return=representation' });
+    MEM.delete(chatId);
+    return rows?.length ? { status: 200, body: { item: rows[0] } } : { status: 404, body: { error: 'Записи нет' } };
+  }
+  if (b.op === 'dashboard') return { status: 200, body: await dashboard(chatId, !!b.full) };
+  return null;
+}
+// the Telegram Mini App «📊 Итоги · 🧠 Память» (hub.html) → <function url>/mini, signed like the board (initData or the app link)
+async function miniApi(req: Request) {
+  const out = (v: any, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' } });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'POST' } });
+  const { chatId, b } = await miniAuth(req);
+  if (!chatId) return out({ error: 'Нет доступа: откройте из бота (📋 Doska → 📊 Итоги)' }, 401);
+  try { const r = await meOp(chatId, b); return r ? out(r.body, r.status) : out({ error: 'Неизвестная операция' }, 400); } catch (e) { return out({ error: redact((e as Error).message) }, 500); }
+}
+async function dashboard(chatId: number, full = false) {
   const today = todayStr();
   const [tasks, asked, db] = await Promise.all([
     sb(`ai_tasks?chat_id=eq.${chatId}&select=id,status,priority,due,sphere,created_at,done_at&order=id&limit=3000`).catch(() => []),
@@ -1745,7 +1785,30 @@ async function dashboard(chatId: number) {
     } catch (e) { console.warn('dashboard plan', (e as Error).message); }
   }
   const qList = [...Array(14)].map((_, k) => { const d = addDays(today, k - 13); return { day: d, n: qDays[d] || 0 }; });
-  return { today, tasks: taskStats(tasks, today), plan, questions: { days: qList, total: asked.length } };
+  const base = { today, tasks: taskStats(tasks, today), plan, questions: { days: qList, total: asked.length } };
+  if (!full) return base;
+  // 09.12, the Telegram «📊 Итоги»: the whole picture — the board, the wallet of the month, what is coming, what JUMAVOY knows
+  const m0 = today.slice(0, 8) + '01', soon = new Date(Date.now() + 7 * 864e5).toISOString();
+  const [wal, rem, mem, open] = await Promise.all([
+    sb(`ai_wallet?chat_id=eq.${chatId}&day=gte.${m0}&select=kind,amount,currency,category,sphere,trip&limit=3000`).catch(() => []),
+    sb(`ai_reminders?chat_id=eq.${chatId}&sent_at=is.null&due_at=lte.${q(soon)}&order=due_at&limit=200&select=id,due_at,text,repeat`).catch(() => []),
+    memoryOf(chatId).catch(() => []),
+    sb(`ai_tasks?chat_id=eq.${chatId}&status=neq.done&order=due.asc.nullslast&limit=300&select=id,title,status,priority,due,sphere`).catch(() => []),
+  ]);
+  const wallet: Record<string, any> = {};
+  for (const r of wal || []) {
+    const c = r.currency || 'UZS', w = wallet[c] ||= { income: 0, expense: 0, by_cat: {} as Record<string, number> };
+    const inc = /income|приход/i.test(String(r.kind)), a = n(r.amount);
+    if (inc) w.income += a; else { w.expense += a; w.by_cat[r.category || 'Прочее'] = (w.by_cat[r.category || 'Прочее'] || 0) + a; }
+  }
+  for (const w of Object.values(wallet)) w.top = Object.entries(w.by_cat).sort((x: any, y: any) => y[1] - x[1]).slice(0, 6).map(([cat, sum]) => ({ cat, sum: Math.round(sum as number), icon: W_ICON[cat] || '' }));
+  const memBy: Record<string, number> = {}; let rules = 0;
+  for (const m of mem || []) { if (m.kind === 'rule') rules++; else memBy[m.sphere || 'work'] = (memBy[m.sphere || 'work'] || 0) + 1; }
+  const overdue = (open || []).filter((r: any) => r.due && r.due < today), todays = (open || []).filter((r: any) => r.due === today);
+  return { ...base, wallet, month: m0.slice(0, 7),
+    reminders: { week: (rem || []).filter((r: any) => !/\(yana eslatyapman/.test(String(r.text || ''))).length, next: (rem || []).filter((r: any) => !/\(yana eslatyapman/.test(String(r.text || ''))).slice(0, 5).map((r: any) => ({ at: nowTime(r.due_at), text: String(r.text || '').replace(/^⏰\s*/, '').slice(0, 90), repeat: r.repeat || undefined })) },
+    focus: { overdue: overdue.slice(0, 5).map((r: any) => ({ id: r.id, title: r.title, due: r.due })), today: todays.slice(0, 6).map((r: any) => ({ id: r.id, title: r.title, status: r.status })) },
+    memory: { facts: (mem || []).length - rules, rules, by_sphere: memBy } };
 }
 
 // «Jumavoy, …» — the name said first, like «Окей, Google» — is not part of the question
@@ -1790,35 +1853,10 @@ export async function appApi(req: Request) {
   // the «Память» screen: what JUMAVOY remembers about the owner, and «forget» one record
   try {
     // (inside the try: a Supabase failure here answered without the CORS headers, and the app showed «Нет связи»)
-    if (b.op === 'memory') {
-      if (!sbOn()) return out({ error: NO_DB }, 500);
-      MEM.delete(chatId);
-      const rows = await memoryOf(chatId);
-      return out({ items: rows.map((r: any) => ({ id: r.id, kind: r.kind, text: r.text, sphere: r.sphere || 'work', until: r.until || undefined, at: r.created_at })) });
-    }
-    if (b.op === 'forget') {
-      const r = await TOOLS.forget.run(null, { id: n(b.id) }, { chatId });
-      return r.error ? out(r, 404) : out(r);
-    }
-    // the memory screen: add a record by hand, change its text / kind / sphere / end date
-    if (b.op === 'memory_add') {
-      const r = await TOOLS.remember.run(null, { text: b.text, kind: b.kind, sphere: b.sphere, until: b.until }, { chatId });
-      MEM.delete(chatId); return r.error ? out(r, 400) : out(r);
-    }
-    if (b.op === 'memory_edit') {
-      const p: any = {};
-      if (b.text != null) { const t = String(b.text).trim().slice(0, 1000); if (!t) return out({ error: 'Пустой текст' }, 400); p.text = t; }
-      if (b.kind) p.kind = b.kind === 'rule' ? 'rule' : 'fact';
-      if (b.sphere) p.sphere = sphereOf(b.sphere);
-      if (b.until !== undefined) p.until = /^\d{4}-\d{2}-\d{2}$/.test(String(b.until || '')) ? b.until : null;
-      const rows = await sb(`ai_memory?id=eq.${n(b.id)}&chat_id=eq.${chatId}`, { method: 'PATCH', body: p, prefer: 'return=representation' });
-      MEM.delete(chatId);
-      return rows?.length ? out({ item: rows[0] }) : out({ error: 'Записи нет' }, 404);
-    }
+    { const r = await meOp(chatId, b); if (r) return out(r.body, r.status); } // «Память» and «Итоги» (shared with the Telegram Mini App)
     // the kanban board of the app (the same tasks as /tasks and the Telegram board)
     if (b.tasks) { const r = await tasksOp(chatId, b.tasks); return out(r.body, r.status); }
     // «Итоги»: how the owner works and reaches his goals — counted by code
-    if (b.op === 'dashboard') return out(await dashboard(chatId));
     // 📞 the Android app rings like a phone call for alarms and reminders (08.12): it takes the coming ones, schedules them
     // with the phone's alarm clock and, when he answers, says them aloud; «answered» marks the alarm done (no Telegram nags)
     if (b.op === 'calls') return out({ calls: await appCalls(chatId) });
@@ -7403,7 +7441,7 @@ async function command(text: string, chatId: number): Promise<string | null> {
     lastXSave(chatId, 'wallet_report', args);
     return (await longToExcel(chatId, 'wallet_report', args, r, TPL.wallet_report(r), isUzbek(text))).text;
   }
-  const m = text.match(/^\/(today|dolg|agents|k|sklad|oil|sleep|data|plan|stop|promise|memory|learn|uchis|pings|app|forget|reminders|cancel|brief|evening|my|weather|kurs|news|cal|skills?|tasks|task|baza|база|reja|bugun|pin|hamyon|wallet|кошелек|кошелёк|rutin|rutinalar|routines|fon|bg|xotira|suhbat)(?=[\s@]|$)(?:@\w+)?\s*([\s\S]*)$/i); if (!m) return null;
+  const m = text.match(/^\/(today|dolg|agents|k|sklad|oil|sleep|data|plan|stop|promise|memory|learn|uchis|pings|app|forget|reminders|cancel|brief|evening|my|weather|kurs|news|cal|skills?|tasks|task|baza|база|reja|bugun|pin|hamyon|wallet|кошелек|кошелёк|stats|itog|itoglar|итоги|rutin|rutinalar|routines|fon|bg|xotira|suhbat)(?=[\s@]|$)(?:@\w+)?\s*([\s\S]*)$/i); if (!m) return null;
   const cmd = m[1].toLowerCase(), arg = m[2].trim();
   const ctx = { chatId };
   const loadDB = needData; // every command below needs the CRM data: no data → a clear error, not zeros
@@ -7432,7 +7470,14 @@ async function command(text: string, chatId: number): Promise<string | null> {
     const id = await pinDayPlan(chatId, await loadDB().catch(() => null));
     return id ? '📌 Bugungi reja tepada mahkamlandi — vazifani bosing, bajarildi deb belgilanadi. Har soat o\'zi yangilanadi.' : '⚠️ Rejani mahkamlab bo\'lmadi.';
   }
-  if (cmd === 'memory') return run('memory_list', {});
+  // 🧠 the memory: the list + the button that opens «Память» (by category, search, edit) in the Mini App
+  if (cmd === 'memory') { KB.set(chatId, { inline_keyboard: [[{ text: '🧠 Xotirani ochish', web_app: { url: hubUrl(true) } }]] }); return run('memory_list', {}); }
+  // 📊 the dashboard of the board, the wallet, the plan (Mini App hub.html)
+  if (['stats', 'itog', 'itoglar', 'итоги'].includes(cmd)) {
+    const d: any = await dashboard(chatId).catch(() => null), T = d?.tasks || {};
+    KB.set(chatId, { inline_keyboard: [[{ text: '📊 Itoglar', web_app: { url: hubUrl() } }, { text: '🧠 Xotira', web_app: { url: hubUrl(true) } }]] });
+    return d ? `📊 Itoglar: bu oy ${T.done_month || 0} ta vazifa bajarildi (${T.month_pct || 0}%), qoldi ${T.open || 0}${T.overdue ? `, muddati o'tgan ${T.overdue}` : ''}${T.streak ? ` · 🔥 ${T.streak} kun ketma-ket` : ''}.\nTo'liq dashboard — pastdagi tugmada.` : '📊 Itoglar — pastdagi tugmada.';
+  }
   if (cmd === 'xotira' || cmd === 'suhbat') return convReport(chatId);
   if (cmd === 'rutin' || cmd === 'routines' || cmd === 'rutinalar') return sbOn() ? routinesText(await rtLoad(true)) : NO_DB;
   if (cmd === 'fon' || cmd === 'bg') { const r: any = await bgControl(chatId, n(arg) > 0 ? { id: n(arg), action: 'status' } : { action: 'status' }); return r.error || r.text; }
@@ -8412,7 +8457,7 @@ const HELP = `Я ${CFG.name} — ваш личный AI-помощник: раб
 
 const COMMANDS = [['xotira', 'Suhbat xotirasi: bugun, kecha, ochiq mavzular'], ['rutin', 'Rutinalar: brif vaqti, tinch soatlar, o\'z rutinalarim'], ['fon', 'Fon vazifalar: uzoq tadqiqot holati'], ['brief', 'Утренний план'], ['today', 'Кого дожимать сегодня'], ['dolg', 'Должники'], ['agents', 'Итоги агентов за период'], ['plan', 'Прогноз выполнения плана'],
   ['tasks', 'Задачи: канбан-доска с кнопками'], ['task', 'Новая задача: /task текст'], ['k', 'Карточка клиента: /k имя'], ['baza', 'База клиентов в Excel / /baza имя'], ['promise', 'Обещания оплат'], ['stop', 'Кто перестал брать'], ['sleep', 'Кто давно не брал'], ['sklad', 'Склад: что заканчивается / /sklad товар'], ['oil', 'OilBook: сводка / /oil точка'],
-  ['evening', 'Итог дня'], ['nb', 'Блокнот знаний'], ['notebooklm', 'Файл для Google NotebookLM'], ['memory', 'Что я помню'], ['learn', 'Изучить меня по разговорам за день'], ['pings', 'Сообщения первым: вкл / выкл / сколько в день'], ['reja', '📌 План дня (закреплён наверху)'], ['hamyon', '👛 Кошелёк: расходы и приходы'], ['reminders', 'Напоминания'], ['my', 'Мои личные долги'],
+  ['evening', 'Итог дня'], ['nb', 'Блокнот знаний'], ['notebooklm', 'Файл для Google NotebookLM'], ['memory', 'Что я помню'], ['learn', 'Изучить меня по разговорам за день'], ['pings', 'Сообщения первым: вкл / выкл / сколько в день'], ['reja', '📌 План дня (закреплён наверху)'], ['hamyon', '👛 Кошелёк: расходы и приходы'], ['stats', '📊 Итоги: дашборд задач, кошелька, плана'], ['reminders', 'Напоминания'], ['my', 'Мои личные долги'],
   ['weather', 'Погода: /weather город'], ['kurs', 'Курс ЦБ'], ['news', 'Новости: /news тема'], ['cal', 'Google Календарь: /cal завтра'], ['google', 'Подключить Google'], ['skills', 'Навыки'],
   ['voice', 'Голосовые ответы: авто / on / off'], ['limits', 'Сколько осталось лимитов Gemini'], ['data', 'Свежесть данных'], ['fresh', 'Обновить данные сейчас'], ['new', 'Начать разговор заново'], ['help', 'Что я умею']].map(([command, description]) => ({ command, description }));
 
@@ -8715,6 +8760,8 @@ async function serve(req: Request) {
   if (url.pathname.endsWith('/tasks')) return await tasksApi(req);
   // the wallet Mini App (wallet.html) → <function url>/wallet, signed the same way
   if (url.pathname.endsWith('/wallet')) return await walletApi(req);
+  // 📊 Итоги · 🧠 Память of the Telegram Mini App (hub.html), 09.12
+  if (url.pathname.endsWith('/mini')) return await miniApi(req);
   // the JUMAVOY app (jumavoy/index.html, Android) → <function url>/app
   // any failure still answers with the CORS headers: without them the app sees only «нет связи» and queues the question again
   if (url.pathname.endsWith('/app')) return await appApi(req).catch(e => { console.error('app api', redact((e as Error)?.stack || e)); return new Response(JSON.stringify({ error: redact((e as Error).message) || 'Ошибка' }), { status: 500, headers: { ...APP_CORS, 'Content-Type': 'application/json; charset=utf-8' } }); });

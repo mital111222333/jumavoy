@@ -2128,6 +2128,13 @@ D.test('voice 08.12: the static / click after the last word is cut (no «radio»
   // speech + a final «s» (100 ms of hiss right after the vowel, no pause) — the «s» is part of the word and stays
   const b = mk(1.5, t => t < 1.0 ? vowel(t) : t < 1.1 ? noise() * 6000 : 0);
   const eb = M.speechEndT(b, rate) / rate; assert(eb > 1.07, 'the final «s» is kept: ' + eb);
+  // the REAL shape (Gemini 3.8 TTS, measured 08.12): speech, ~300 ms of near-silence, then a LOUD pitchless burst of 180 ms
+  let w = 0; const brown = () => { w = Math.max(-1, Math.min(1, w * 0.97 + noise() * 0.5)); return w; };
+  const real = mk(2.0, t => t < 1.5 ? vowel(t) : t < 1.82 ? noise() * 40 : brown() * 30000);
+  const er = M.speechEndT(real, rate) / rate; assert(er > 1.45 && er < 1.6, 'the loud burst after the pause is cut: ' + er);
+  // …but a real last word after a pause (it has a pitch) stays
+  const word = mk(2.0, t => t < 1.2 ? vowel(t) : t < 1.45 ? 0 : t < 1.75 ? vowel(t) : 0);
+  const ew = M.speechEndT(word, rate) / rate; assert(ew > 1.7, 'a last word after a pause is kept: ' + ew);
   // full-scale peaks are brought down a little, so the Opus encoder does not clip
   const c = M.smoothPcm(mk(0.5, t => 32767 * Math.sin(2 * Math.PI * 200 * t)), rate), dvc = new DataView(c.buffer);
   let mx = 0; for (let i = 0; i < c.length / 2; i++) mx = Math.max(mx, Math.abs(dvc.getInt16(2 * i, true)));

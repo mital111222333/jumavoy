@@ -54,26 +54,32 @@ export function tailReport(pcm: Uint8Array, rate: number, secs = 1.5) {
   const { list, len } = frames(pcm, rate), k0 = Math.max(0, list.length - Math.round(secs * 1000 / FRAME_MS));
   return list.slice(k0).map((f, j) => [(list.length - k0 - j) * FRAME_MS, Math.round(f.rms), +f.zcr.toFixed(2), +periodicity(pcm, rate, (k0 + j) * len, len * 2).toFixed(2)]);
 }
-// where the speech really ends (in samples): the last voiced frame + its natural decay or a final «s / sh», up to 160 ms,
-// stopping at the first silent frame. What comes after (a pause, then static, a click, breath) is not speech.
+// where the speech really ends (in samples). Measured on real Gemini 3.8 TTS (08.12): after the last word comes ~300 ms of
+// quiet and then a LOUD burst of ~180 ms — the loudest part of the whole recording, low-pitched (zcr 0.1–0.3, so it looked
+// like a vowel to a zcr test) but with no pitch in it (periodicity 0.2–0.4, a vowel has 0.6–0.99). That is the «radio».
+// Rule: the last sound island after a pause of 100+ ms that is short (≤ 800 ms) and either has no pitch or is much louder
+// than the speech is cut — up to 3 such islands; a real last word after a pause has a pitch and stays.
 export function speechEnd(pcm: Uint8Array, rate: number) {
   const { list, len } = frames(pcm, rate), samples = Math.floor(pcm.length / 2);
-  if (list.length < 5) return samples;
-  const peak = Math.max(...list.map(x => x.rms));
-  if (peak < 200) return samples; // (almost) silent — nothing to judge
-  const voiced = (x: { rms: number; zcr: number }) => x.rms >= peak * 0.06 && x.zcr < 0.3;
-  // the last RUN of 3+ voiced frames (60 ms): a vowel lasts longer, a click or the edge of a static burst does not
-  let last = -1;
-  for (let i = list.length - 1; i >= 2; i--) if (voiced(list[i]) && voiced(list[i - 1]) && voiced(list[i - 2])) { last = i; break; }
-  if (last < 0) return samples;
-  const ref = list[last].rms, silent = Math.max(peak * 0.02, 60);
-  let end = last + 1;
-  for (let i = last + 1; i < list.length && i <= last + Math.round(160 / FRAME_MS); i++) {
-    const x = list[i];
-    if (x.rms < silent || x.rms > ref * 2) break; // a pause, or a burst louder than the last word — the tail ends here
-    end = i + 1;
+  if (list.length < 8) return samples;
+  const sorted = list.map(x => x.rms).sort((x, y) => x - y), level = sorted[Math.floor(sorted.length * 0.9)];
+  if (level < 200) return samples; // (almost) silent — nothing to judge
+  const silent = Math.max(60, level * 0.03), quiet = (k: number) => list[k].rms < silent;
+  let last = list.length - 1;
+  for (let round = 0; round < 3; round++) {
+    while (last >= 0 && quiet(last)) last--;
+    if (last < 0) return samples;
+    let s = last; // the island: back to a pause (a single quiet frame inside it does not end it)
+    while (s > 0 && (!quiet(s - 1) || (s > 1 && !quiet(s - 2)))) s--;
+    let gap = 0; for (let k = s - 1; k >= 0 && quiet(k); k--) gap++;
+    const n = last - s + 1;
+    if (gap * FRAME_MS < 100 || n * FRAME_MS > 800 || s === 0) break;
+    const per = list.slice(s, last + 1).map((_, j) => periodicity(pcm, rate, (s + j) * len, len * 2)).sort((x, y) => x - y)[Math.floor(n / 2)];
+    const loud = Math.max(...list.slice(s, last + 1).map(x => x.rms));
+    if (per < 0.55 || loud > level * 1.6) { last = s - 1; continue; } // a burst, not a word
+    break;
   }
-  return Math.min(samples, end * len);
+  return Math.min(samples, (last + 1) * len);
 }
 
 // the whole clean-up: headroom, the tail cut after the speech, a soft start and end, a quiet pause after the last word

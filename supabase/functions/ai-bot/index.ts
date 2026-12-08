@@ -8111,8 +8111,8 @@ async function tts1(text: string, model: string) {
   if (!r.ok) throw Object.assign(new Error(`Gemini TTS ${r.status}: ${d.error?.message || ''}`), { dead: deadAnswer(r.status, d) || (r.status === 400 && /voice/i.test(String(d.error?.message || ''))) });
   const raw = V.ttsRaw(d);
   if (!raw) throw new Error('Gemini не вернул аудио');
-  // the raw end of the last voice (5 s) is kept for checking the clean-up on real speech (08.12: «radio» at the end)
-  if (sbOn()) { const tail = raw.pcm.subarray(Math.max(0, raw.pcm.length - raw.rate * 5)); kvGet('tts_last_raw').then(o => kvPut('tts_last_raw', { at: Date.now(), model, rate: raw.rate, len: raw.pcm.length, end: V.speechEnd(raw.pcm, raw.rate), peak: Math.round(Math.max(...V.frames(raw.pcm, raw.rate).list.map(f => f.rms))), frames: V.tailReport(raw.pcm, raw.rate, 1.6), b64: b64(tail) }, o?.id || 0)).catch(() => {}); }
+  // how much was cut after the last word of the last voice (kv tts_last): a check that the «radio» burst is gone
+  if (sbOn()) { const end = V.speechEnd(raw.pcm, raw.rate); kvGet('tts_last').then(o => kvPut('tts_last', { at: Date.now(), model, ms: Math.round(raw.pcm.length / 2 / raw.rate * 1000), cut_ms: Math.round((raw.pcm.length / 2 - end) / raw.rate * 1000) }, o?.id || 0)).catch(() => {}); }
   return { pcm: V.cleanSpeech(raw.pcm, raw.rate), rate: raw.rate };
 }
 async function sayVoice(chatId: number, text: string) {

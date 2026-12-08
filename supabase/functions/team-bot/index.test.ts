@@ -361,7 +361,7 @@ Deno.test('23.11: settings are hidden from memory; /voice off; the morning plan 
   await M.serve(new Request('https://x/team-bot?cron=1', { method: 'POST', headers: { 'x-team-cron': 'good' } }));
   ok(!state.sent.slice(s0).some((x: any) => String(x.text).startsWith('📋')), 'no plan from the old row');
   await M.handle({ update_id: 912, message: { chat: { id: 100, type: 'private' }, text: '/morning off' } });
-  ok(state.sent.at(-1).text.includes('08:50'), 'the plan always comes at 8:50: ' + state.sent.at(-1).text);
+  ok(state.sent.at(-1).text.includes('08:45'), 'the plan always comes at 8:45: ' + state.sent.at(-1).text);
   await M.handle({ update_id: 913, message: { chat: { id: 100, type: 'private' }, text: '/hisobot' } });
   ok(state.sent.at(-1).text.includes('endi kerak emas'), 'no morning report any more');
   ok(!(await M.TOOLS.reminder_list.run(CAB_A, {}, { chatId: 100 })).rows.some((r: any) => r.text === '§plan'), 'the plan row is not in «my reminders»');
@@ -1263,4 +1263,23 @@ Deno.test('voice 08.12: only the answer goes to the speech model (no «Проч�
 Deno.test('speech 08.12: Turkish letters and a stray Cyrillic letter become Uzbek Latin; Russian stays', () => {
   eq(M.cleanAnswer("Adhamjon marşrutini taşlab ber, o'зining"), "Adhamjon marshrutini tashlab ber, o'zining");
   eq(M.cleanAnswer('Долг клиента в CRMда нет'), 'Долг клиента в CRMда нет');
+});
+
+Deno.test('routes 09.12: THE owner route replaces LINKO / CRM routes: the morning plan is the timetable, my_route gives the times', async () => {
+  const RT = await import('./routes.ts');
+  const H = '0c2d07f2-3c7c-48b1-993c-9e0fe4a28418', A2 = '28d1a694-700b-476e-a673-847678b88f78';
+  // counted from the photos: Hamroxo'ja 47 clients a week, Adhamjon 56
+  const count = (id: string) => Object.values(RT.ROUTES[id].days).reduce((s: number, d: any) => s + d.stops.length, 0);
+  eq([count(H), count(A2)], [47, 56], 'clients per week as in the tables');
+  eq(RT.routeByName('Атхамджон')?.id, A2); eq(RT.routeByName("Xamroxo'ja")?.id, H); eq(RT.routeByName('Fozil'), null);
+  const mon = '2026-12-07', sun = '2026-12-13';
+  const t = RT.routeText(RT.ROUTES[A2], mon);
+  ok(/^🗺 Bugungi marshrut — dushanba, 07\.12/.test(t) && /1\. 09:15 — Namangan Adxamjon Gigant Service · 20 daq/.test(t) && /🍽 18:40/.test(t), t);
+  ok(/dam olish/.test(RT.routeText(RT.ROUTES[A2], sun)), 'Sunday');
+  const cab = RT.applyRoute({ clients: [{ name: 'Xabibulloh Motorist', debt: 500 }, { name: 'Gigant Service Adxamjon', debt: 0 }], route: { 1: { clients: ['OLD LINKO'] } } }, A2);
+  eq(cab.route['1'].clients[0], 'Gigant Service Adxamjon', 'matched to the CRM name');
+  ok(!JSON.stringify(cab.route).includes('OLD LINKO'), 'the old route is gone');
+  eq(RT.plannedOf(cab, A2, mon)!.length, 11); eq(RT.plannedOf(cab, 'x', mon), null, 'an agent without a route keeps LINKO');
+  const d = RT.routeData(RT.ROUTES[H], '2026-12-12');
+  eq([d.clients_count, (d as any).stops[4].client, (d as any).stops[4].new], [5, 'Muhammad Qoraskan', true], 'Saturday of Hamroxo\'ja');
 });

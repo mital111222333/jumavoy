@@ -29,6 +29,7 @@ import * as DY from './day.ts';
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
+import * as RT from './routes.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -66,7 +67,7 @@ const DCFG = {
   report: () => env('TEAM_DAY_REPORT', 'on') !== 'off',
   reportAt: () => R.hhmm(env('TEAM_DAY_REPORT_AT'), '09:00'),
   plan: () => env('TEAM_PLAN', 'on') !== 'off',
-  planAt: () => R.hhmm(env('TEAM_PLAN_AT'), '08:50'),
+  planAt: () => R.hhmm(env('TEAM_PLAN_AT'), '08:45'), // 09.12 (owner): the route comes at 8:45
   planUntil: () => R.hhmm(env('TEAM_PLAN_UNTIL'), '14:00'), // a plan not delivered by then (Telegram down) is not sent any more
   crm: () => `${env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, '')}#/daily`,
 };
@@ -161,7 +162,8 @@ export async function cabinetOf(userId: string): Promise<any | null> {
   if (!/^[0-9a-f-]{36}$/i.test(userId)) return null;
   const c = CAB.get(userId); if (c && Date.now() - c.at < 60e3) return c.v;
   const rows = await sb(`agent_cabinets?agent_id=eq.${userId}&select=data,updated_at`);
-  const v = rows?.[0]?.data && rows[0].data.role !== 'store' ? rows[0].data : null;
+  // 09.12: an agent with THE owner's route (routes.ts) — it replaces the CRM's weekly route everywhere
+  const v0 = rows?.[0]?.data && rows[0].data.role !== 'store' ? rows[0].data : null, v = v0 ? RT.applyRoute(v0, userId) : null;
   CAB.set(userId, { at: Date.now(), v }); return v;
 }
 
@@ -431,6 +433,9 @@ export const TOOLS: Record<string, Tool> = {
       if (/^\d{4}-\d{2}-\d{2}$/.test(k)) k = String(new Date(k + 'T00:00:00Z').getUTCDay());
       if (!k) k = String(WD.indexOf(localParts().wd));
       if (k === '0') return { day: 'yakshanba', note: 'воскресенье — выходной, маршрута нет' };
+      // THE owner's route (09.12): the order, the arrival time, the minutes — the only route there is
+      const fx = RT.routeOfUser(cab.route_id);
+      if (fx) { const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.day || '')) ? String(a.day) : (() => { const t0 = todayStr(), d0 = RT.weekdayOf(t0); return R.addDays(t0, ((+k - d0) + 7) % 7); })(); return RT.routeData(fx, date); }
       const r = cab.route?.[k]; const by = new Map(clientsOf(cab).map(c => [c.name, c]));
       return { weekday: WD_UZ[WD[+k]] || k, zone: r?.zone || '', clients: (r?.clients || []).map((c: string) => ({ name: c, debt: by.get(c)?.debt ?? null, phone: by.get(c)?.phone ?? null, landmark: by.get(c)?.landmark ?? null })) };
     },
@@ -620,6 +625,7 @@ export function systemPrompt(cab: any, mem: any[]) {
 • ЖИВОЙ УЗБЕКСКИЙ: пиши как узбек пишет коллеге в Telegram («Xo'p, aka», «Bo'ldi, eslatib qo'yaman», «Hozircha yo'q»), без книжных оборотов и кальки с русского, без орфографических ошибок; слова: dona, karobka, narxi, jami, qarz, to'lov. Понимай разговорное: «necht puldi / nechpul» — сколько стоит, «eslatvor» — напомни, «kere» — нужно, «tashlab yubor» — пришли, «tuzumisiz / qalaysiz» — как дела.
 • ЧЕСТНО: «eslatib qo'yaman / ko'chirdim / qo'shdim / yozib qo'ydim» пиши только ПОСЛЕ ответа функции, с номером из него. Несколько напоминаний («10 daqiqadan keyin va yana 5 daqiqadan keyin») — отдельный reminder_add на каждое; перенос — reminder_move.
 • СЧЁТ — ТОЛЬКО calc: итого, разница, процент, «4 karobka × …» — функция calc, в уме не считай.
+• МАРШРУТ («marshrut», «bugun qayerga», «kimga boraman», «qaysi mijoz keyin») — только my_route: это маршрут руководителя с порядком и временем приезда, другого маршрута нет (ни LINKO, ни старые списки, ни история чата). Называй время приезда и порядок как в нём.
 • ГОЛОС: ты умеешь отвечать голосом — бот сам озвучивает ответ (на голосовое — голосом, на «ovoz bilan / овоз блан» — тоже; /voice on — всегда). Не говори, что голосом не можешь.
 Сегодня ${p.date} (${WD_UZ[p.wd]}), ${p.time} по Ташкенту. Период плана: ${cab.period?.from} — ${cab.period?.to}${cab.period?.days_left != null ? `, осталось ${cab.period.days_left} дн.` : ''}.
 Правила:
@@ -926,7 +932,8 @@ export async function planExtra(userId: string, cab: any): Promise<PL.Extra> {
   const [tv, prev, vprev] = await Promise.all([linkoVisits(day).catch(() => null),
     sb(`team_reports?user_id=eq.${userId}&day=gte.${R.addDays(day, -30)}&day=lt.${day}&select=day,about,data`).catch(() => []),
     sb(`team_visit_reports?user_id=eq.${userId}&day=gte.${R.addDays(day, -60)}&status=eq.done&select=day,client,crm_client,data`).catch(() => [])]);
-  const planned = tv ? R.plannedOf(tv, agent) : [];
+  // THE owner's route first (09.12); LINKO's plan only for an agent without one
+  const planned = RT.plannedOf(cab, userId, day) ?? (tv ? R.plannedOf(tv, agent) : []);
   const route = PL.routeOf(cab, { planned }, day);
   const steps = R.nextSteps([...(prev || []), ...(vprev || []).filter((r: any) => r.day >= R.addDays(day, -30)).map((r: any) => ({ day: r.day, about: r.day, data: { visits: [{ client: r.crm_client || r.client, next: r.data?.next, next_date: r.data?.next_date }] } }))], route, day);
   const rivals: PL.Rival[] = [];
@@ -947,9 +954,19 @@ export async function planExtra(userId: string, cab: any): Promise<PL.Extra> {
 export async function planFor(userId: string, cab: any) {
   const day = todayStr();
   const x: any = await planExtra(userId, cab).catch(e => { console.warn('plan: extra', redact((e as Error).message)); return {}; });
-  const text = PL.checklistText(cab, x, day);
+  const check = PL.checklistText(cab, x, day);
   const L = PL.planLines(cab, x, day), info = x.info || {};
   const details = DY.chunks('📇 Mijozlar haqida — nimani bilish kerak:', DY.detailsBlocks(L.route, info));
+  // 09.12: an agent with THE owner's route gets that timetable as the pinned message (order, arrival times), the day's
+  // advice (whom to ask for payment, what to offer) comes right after it
+  const fx = RT.routeOfUser(userId);
+  let text = check;
+  if (fx) {
+    const by = new Map<string, number>(), names = (Array.isArray(cab?.clients) ? cab.clients : []);
+    for (const s of RT.dayOf(fx, day)?.stops || []) { const c = RT.crmName(s[0], names.map((x: any) => x?.name).filter(Boolean)); const d = c ? n(names.find((x: any) => x?.name === c)?.debt) : 0; if (d) by.set(s[0], d); }
+    text = RT.routeText(fx, day, by);
+    if (RT.dayOf(fx, day)) details.unshift(check.replace(/^/, '💡 Bugungi maslahatlar\n\n'));
+  }
   const data = { day, src: L.src, kpi: cab?.kpi || null, target: cab?.day || null, days_left: cab?.period?.days_left ?? null, top: L.top.map(l => ({ client: l.client, why: l.first })),
     lines: L.lines.map(l => ({ ...l, info: info[l.client] || null })) };
   return { text, details, data };
@@ -1327,7 +1344,7 @@ export async function askReport(chatId: number) {
     sb(`team_visit_reports?user_id=eq.${who.user_id}&day=gte.${R.addDays(p.date, -30)}&status=eq.done&select=day,client,crm_client,data`).catch(() => [])]);
   // what he promised a client — in a morning report or in a report right after a visit
   const steps = [...(prev || []), ...(vprev || []).map((r: any) => ({ day: r.day, about: r.day, data: { visits: [{ client: r.crm_client || r.client, next: r.data?.next, next_date: r.data?.next_date }] } }))];
-  const planned = R.plannedOf(tv, agent), route0 = R.dayFacts(cab, about, p.date, { planned }).route_today;
+  const planned = RT.plannedOf(cab, who.user_id, p.date) ?? R.plannedOf(tv, agent), route0 = R.dayFacts(cab, about, p.date, { planned }).route_today;
   const facts = R.dayFacts(cab, about, p.date, { visited: R.visitedOf(yv, agent), planned, steps: R.nextSteps(steps, route0, p.date) });
   const row = await sb('team_reports?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { user_id: who.user_id, chat_id: chatId, supervisor_id: who.supervisor_id || null, agent, day: p.date, about, facts } }).catch(e => { console.warn('report: insert', redact(e.message)); return null; });
   if (!row?.length) return false;
@@ -1954,7 +1971,7 @@ export async function buildDayReports(day: string, opt: { users?: string[]; repl
   for (const a of agents) {
     const cab = await cabinetOf(a.user_id); if (!cab) continue;
     const agent = cab.agent || a.name;
-    const data = DY.dayReport({ day, agent, cab, visits: (visits || []).filter((v: any) => v.user_id === a.user_id), linko: R.visitedOf(file, agent), planned: R.plannedOf(file, agent), hm: (iso: string) => localParts(new Date(iso)).time });
+    const data = DY.dayReport({ day, agent, cab, visits: (visits || []).filter((v: any) => v.user_id === a.user_id), linko: R.visitedOf(file, agent), planned: RT.plannedOf(cab, a.user_id, day) ?? R.plannedOf(file, agent), hm: (iso: string) => localParts(new Date(iso)).time });
     rows.push({ user_id: a.user_id, supervisor_id: a.supervisor_id, owner_id: a.owner, agent, day, data, built_at: nowIso() });
   }
   if (!rows.length) return { rows, inserted: 0, visits: visits || [] };

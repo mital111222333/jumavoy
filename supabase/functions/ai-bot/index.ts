@@ -36,6 +36,7 @@ export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
 import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms, fixScripts, uzLatin } from '../team-bot/vocab.ts';
 import * as V from '../_shared/voice.ts';
+import * as RT from '../team-bot/routes.ts';
 // secrets are trimmed: a space, line break or quotes copied together with a token would make GitHub/Telegram reject it.
 // Invisible characters (zero-width space, non-breaking space, BOM, line breaks) that come with a copy from a phone or
 // a web page are removed too: in an HTTP header they crash fetch («not a valid ByteString» — that broke the Tavily search).
@@ -2936,9 +2937,18 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
   // 05.12: «Adhamjonni bugungi marshrutini tashlab ber, kimlarga kirish kerak» → field_day (an empty Excel), then «CRM has no
   // daily route» — while every agent's cabinet has the route by weekday (the same list the agent's own JUMAVOY shows)
   agent_route: {
-    desc: 'МАРШРУТ АГЕНТА ПО ДНЯМ НЕДЕЛИ (план: к каким клиентам идти в этот день, зона). Для «X ning bugungi marshruti», «kimlarga kirishi kerak», «маршрут X на понедельник / на неделю». Не путать с field_day (это факт: где он был по GPS). Без day — сегодня; week=true — вся неделя.',
+    desc: 'МАРШРУТ АГЕНТА ПО ДНЯМ НЕДЕЛИ (план: к каким клиентам идти в этот день, порядок и время приезда). У Хамрохужи и Адхамжона — ТОЛЬКО этот маршрут владельца (09.12), не из памяти, блокнота, LINKO или истории чата. Для «X ning bugungi marshruti», «kimlarga kirishi kerak», «маршрут X на понедельник / на неделю». Не путать с field_day (это факт: где он был по GPS). Без day — сегодня; week=true — вся неделя.',
     params: { agent: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD или день недели 1–6 (1 = понедельник)' }, week: { type: 'boolean' } },
     async run(db, a) {
+      // 09.12 (owner): Xamroxo'ja and Adhamjon have THE route from the owner's tables (team-bot/routes.ts) — order, arrival
+      // times, minutes. It is the only one: not LINKO, not the CRM weekly route, not the old lists in memory
+      const fx = a.agent ? RT.routeByName(String(a.agent)) : null;
+      if (fx) {
+        const today = todayStr(), wd0 = RT.weekdayOf(today), k = String(a.day || '');
+        if (a.week) return { agent: fx.r.agent, source: `маршрут владельца от ${fx.r.since} (единственный действующий)`, week: [1, 2, 3, 4, 5, 6].map(d => RT.routeData(fx.r, addDays(today, ((d - wd0) + 7) % 7))) };
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(k) ? k : /^[1-6]$/.test(k) ? addDays(today, ((+k - wd0) + 7) % 7) : today;
+        return RT.routeData(fx.r, date);
+      }
       if (!sbOn()) return { error: NO_DB };
       const rows: any[] = (await sb('agent_cabinets?select=data').catch(() => [])) || [];
       const cabs = rows.map(r => r.data).filter(d => d?.agent && d?.route);

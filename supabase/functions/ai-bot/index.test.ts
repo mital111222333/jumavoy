@@ -2061,7 +2061,7 @@ D.test('voice: only the answer is sent to the speech model (no instruction read 
   const rate = 24000, pcm = new Uint8Array(rate * 2), dv0 = new DataView(pcm.buffer);
   for (let i = 0; i < rate; i++) dv0.setInt16(2 * i, 9000, true); // a loud sound right up to the last sample
   const out = M.smoothPcm(pcm, rate), dv = new DataView(out.buffer);
-  eq(out.length, pcm.length + Math.round(rate * 0.35) * 2, '350 ms of quiet at the end');
+  eq(out.length, pcm.length + Math.round(rate * 0.3) * 2, '300 ms of quiet at the end');
   eq([dv.getInt16(0, true), dv.getInt16(2 * (rate - 1), true), dv.getInt16(out.length - 2, true)], [0, 0, 0], 'fades in and out, no click');
   eq(dv.getInt16(2 * (rate / 2), true), 9000, 'the middle is untouched');
   let ttsBody: any = null;
@@ -2070,6 +2070,46 @@ D.test('voice: only the answer is sent to the speech model (no instruction read 
     await tgPost({ text: 'ответь голосом: долг Fozilxon' });
     eq(ttsBody?.contents?.[0]?.parts?.[0]?.text, 'Fozilxonning qarzi 800 dollar.', 'only the answer text, nothing to read aloud before it');
   } finally { GEM = () => say('ok'); }
+});
+
+D.test('voice 08.12: the 3.8 TTS daily limit is spent → the 2.5 TTS speaks (its own quota), the voice is not lost', async () => {
+  const pcm = new Uint8Array(4800); const dv = new DataView(pcm.buffer); for (let i = 0; i < 2400; i++) dv.setInt16(2 * i, Math.round(8000 * Math.sin(i / 10)), true);
+  const asked: string[] = [];
+  GEM = (b: any, url: string) => {
+    if (!b.generationConfig?.responseModalities) return say('Bugun 3 ta zakaz.');
+    asked.push(String(url).match(/models\/([^:]+)/)?.[1] || '');
+    if (/3\.8-flash-tts/.test(url)) return { __status: 429, body: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, Generate content requests per day limit exceeded' } } };
+    return { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: btoa(String.fromCharCode(...pcm)) } }] } }] };
+  };
+  SENT.length = 0;
+  try {
+    await tgPost({ text: 'голосом ответь: сколько заказов сегодня?' });
+    assert(asked.some(m => /3\.8/.test(m)) && asked.some(m => /2\.5-flash-preview-tts/.test(m)), 'both TTS models asked: ' + asked.join(','));
+    assert(SENT.some(s => s.method === 'sendVoice' || s.method === 'sendAudio'), 'the voice went out');
+  } finally { GEM = () => say('ok'); }
+});
+
+D.test('voice 08.12: the static / click after the last word is cut (no «radio» at the end), a final «s» stays, loud peaks get headroom', () => {
+  const rate = 24000, mk = (secs: number, f: (t: number, i: number) => number) => {
+    const pcm = new Uint8Array(Math.round(rate * secs) * 2), dv = new DataView(pcm.buffer);
+    for (let i = 0; i < pcm.length / 2; i++) dv.setInt16(2 * i, Math.max(-32768, Math.min(32767, Math.round(f(i / rate, i)))), true);
+    return pcm;
+  };
+  let s = 7; const noise = () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; };
+  const vowel = (t: number) => 9000 * Math.sin(2 * Math.PI * 180 * t) + 3000 * Math.sin(2 * Math.PI * 360 * t);
+  // 1.2 s of speech, 150 ms pause, 300 ms of static
+  const a = mk(1.65, t => t < 1.2 ? vowel(t) : t > 1.35 ? noise() * 12000 : 0);
+  const ea = M.speechEndT(a, rate) / rate; assert(ea > 1.15 && ea < 1.25, 'speech ends at 1.2 s, not after the static: ' + ea);
+  const ca = M.smoothPcm(a, rate), dva = new DataView(ca.buffer);
+  let tailMax = 0; for (let i = Math.round(rate * 1.21); i < ca.length / 2; i++) tailMax = Math.max(tailMax, Math.abs(dva.getInt16(2 * i, true)));
+  eq(tailMax, 0, 'nothing is heard after the last word');
+  // speech + a final «s» (100 ms of hiss right after the vowel, no pause) — the «s» is part of the word and stays
+  const b = mk(1.5, t => t < 1.0 ? vowel(t) : t < 1.1 ? noise() * 6000 : 0);
+  const eb = M.speechEndT(b, rate) / rate; assert(eb > 1.07, 'the final «s» is kept: ' + eb);
+  // full-scale peaks are brought down a little, so the Opus encoder does not clip
+  const c = M.smoothPcm(mk(0.5, t => 32767 * Math.sin(2 * Math.PI * 200 * t)), rate), dvc = new DataView(c.buffer);
+  let mx = 0; for (let i = 0; i < c.length / 2; i++) mx = Math.max(mx, Math.abs(dvc.getInt16(2 * i, true)));
+  assert(mx <= 29000, 'headroom: ' + mx);
 });
 
 D.test('audit 24.11: chat_recall finds an older talk; the history is re-read (another copy of the function); a repeated question (qid) is answered once', async () => {

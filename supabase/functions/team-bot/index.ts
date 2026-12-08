@@ -28,6 +28,7 @@ import * as DY from './day.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
+import * as VO from '../_shared/voice.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -705,7 +706,7 @@ export async function gemini(body: any, opts: { models?: string[]; think?: strin
   if (other && !busy && !overloaded) throw other;
   throw Object.assign(new Error('limit'), { user: overloaded ? OVERLOADED : busy ? BUSY : ALL_SPENT });
 }
-export function cleanAnswer(t: string) { return t.replace(/\*\*|__|^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').trim(); }
+export function cleanAnswer(t: string) { return VOC.fixScripts(t).replace(/\*\*|__|^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').trim(); }
 
 // functions that DO something: an answer that says «done» needs one of them in this answer
 const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'morning_plan']);
@@ -835,73 +836,17 @@ async function transcribe(chatId: number, media: any, cab: any, max = 2000, extr
 
 // ───────────────────────────── voice out: Gemini TTS → a real Telegram voice message (OGG/Opus) ─────────────────────────────
 // the same as the owner's JUMAVOY (ai-bot): libopus in WebAssembly, a CPU guard, WAV if anything goes wrong
-export function spokenText(t: string, max = 900) {
-  let s = String(t || '').replace(/^🎤\s*«[^»]*»\s*/, '')
-    .replace(/https?:\/\/\S+/g, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}️‍⃣]/gu, '')
-    .replace(/^[ \t]*[•\-–—*]+[ \t]*/gm, '').replace(/[ \t]·[ \t]/g, ', ').replace(/[*_`#]/g, '')
-    .split('\n').map(x => x.trim()).filter(Boolean).join('\n');
-  if (s.length > max) { const nl = s.lastIndexOf('\n', max); s = s.slice(0, nl > max * 0.5 ? nl : max).trim(); }
-  return s;
-}
-export function pcmToWav(pcm: Uint8Array, rate: number) {
-  const h = new DataView(new ArrayBuffer(44)), w = (o: number, s: string) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
-  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length, true);
-  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h.buffer)); out.set(pcm, 44); return out;
-}
-let OPUS_LIB: Promise<any> | null = null;
-const opusLib = () => OPUS_LIB ??= import('npm:@evan/wasm@0.0.95/target/opus/deno.js').catch(e => { OPUS_LIB = null; throw e; });
-const OGG_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let r = i << 24; for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; t[i] = r >>> 0; } return t; })();
-export function oggCrc(b: Uint8Array) { let c = 0; for (let i = 0; i < b.length; i++) c = ((c << 8) ^ OGG_TABLE[((c >>> 24) ^ b[i]) & 0xff]) >>> 0; return c; }
-const cat = (list: Uint8Array[]) => { const out = new Uint8Array(list.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of list) { out.set(x, p); p += x.length; } return out; };
-function oggPage(packets: Uint8Array[], granule: number, seq: number, flags: number, serial: number) {
-  const lacing: number[] = [];
-  for (const p of packets) { let l = p.length; while (l >= 255) { lacing.push(255); l -= 255; } lacing.push(l); }
-  const h = new Uint8Array(27 + lacing.length), dv = new DataView(h.buffer);
-  h.set([0x4f, 0x67, 0x67, 0x53]); h[4] = 0; h[5] = flags;
-  dv.setUint32(6, granule % 0x100000000, true); dv.setUint32(10, Math.floor(granule / 0x100000000), true);
-  dv.setUint32(14, serial, true); dv.setUint32(18, seq, true); h[26] = lacing.length; h.set(lacing, 27);
-  const page = cat([h, ...packets]); new DataView(page.buffer).setUint32(22, oggCrc(page), true);
-  return page;
-}
-export async function pcmToOpus(pcm: Uint8Array, rate: number, budgetMs = 900) {
-  if (![8000, 12000, 16000, 24000, 48000].includes(rate)) throw new Error('Opus: rate ' + rate);
-  const O = await opusLib(), t0 = performance.now();
-  const enc = new O.Encoder({ channels: 1, sample_rate: rate, application: 'voip' });
-  enc.bitrate = 24000; enc.complexity = 2; enc.signal = 'voice';
-  const frame = rate / 50 * 2, k48 = 48000 / rate, samples = Math.floor(pcm.length / 2);
-  const pre = Math.round((n(enc.lookahead) || rate / 160) * k48), serial = 0x4a554d54; // «JUMT»
-  const packets: Uint8Array[] = [];
-  for (let o = 0; o < samples * 2; o += frame) {
-    let f = pcm.subarray(o, o + frame);
-    if (f.length < frame) { const pad = new Uint8Array(frame); pad.set(f); f = pad; }
-    packets.push(new Uint8Array(enc.encode(f)));
-    if (packets.length % 25 === 0 && performance.now() - t0 > budgetMs) throw new Error(`Opus: over ${budgetMs} ms`);
-  }
-  const head = new Uint8Array(19), hv = new DataView(head.buffer);
-  head.set(new TextEncoder().encode('OpusHead')); head[8] = 1; head[9] = 1; hv.setUint16(10, pre, true); hv.setUint32(12, rate, true); hv.setInt16(16, 0, true); head[18] = 0;
-  const vendor = new TextEncoder().encode('JUMAVOY'), tags = new Uint8Array(8 + 4 + vendor.length + 4), tv = new DataView(tags.buffer);
-  tags.set(new TextEncoder().encode('OpusTags')); tv.setUint32(8, vendor.length, true); tags.set(vendor, 12); tv.setUint32(12 + vendor.length, 0, true);
-  const pages = [oggPage([head], 0, 0, 2, serial), oggPage([tags], 0, 1, 0, serial)], end = pre + samples * k48;
-  for (let i = 0, seq = 2; i < packets.length; seq++) {
-    const group: Uint8Array[] = []; let lace = 0;
-    while (i < packets.length && group.length < 50 && lace + Math.floor(packets[i].length / 255) + 1 <= 255) { lace += Math.floor(packets[i].length / 255) + 1; group.push(packets[i++]); }
-    pages.push(oggPage(group, i >= packets.length ? end : pre + i * 960, seq, i >= packets.length ? 4 : 0, serial));
-  }
-  return { ogg: cat(pages), seconds: samples / rate };
-}
-const unb64 = (s: string): Uint8Array => {
-  const F = (Uint8Array as any).fromBase64; if (typeof F === 'function') { try { return F(s); } catch { /* below */ } }
-  const bin = atob(s), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
-};
-async function tts(text: string) {
-  const d = await gemini({
-    contents: [{ parts: [{ text: `Прочитай спокойно, дружелюбно и чётко, как личный ассистент; язык текста не меняй:\n${text}` }] }],
-    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CFG.voiceName() } } } },
-  }, { models: CFG.tts() });
-  const part = d.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
-  if (!part) throw new Error('TTS: no audio');
-  return { pcm: unb64(part.inlineData.data), rate: parseInt((String(part.inlineData.mimeType).match(/rate=(\d+)/) || [])[1] || '24000', 10) };
+// ONE shared copy with the owner's bot (_shared/voice.ts): only the answer goes to the speech model (the old
+// «Прочитай спокойно, дружелюбно…» in front of it was read aloud to the agents before every answer, 08.12),
+// the static / click after the last word is cut, the end fades out softly
+export const spokenText = (t: string, max = 900) => VO.spokenText(t, max);
+export const pcmToWav = VO.pcmToWav, oggCrc = VO.oggCrc, cleanSpeech = VO.cleanSpeech;
+export const pcmToOpus = (pcm: Uint8Array, rate: number, budgetMs = 900) => VO.pcmToOpus(pcm, rate, budgetMs, 'JUMAVOY');
+export async function tts(text: string) {
+  // the chain (3.8 Flash TTS → 2.5 preview): each model has its own daily quota, gemini() moves on when one is spent
+  const a = VO.ttsAudio(await gemini(VO.ttsBody(text, CFG.voiceName()), { models: CFG.tts(), ms: 45000 }));
+  if (!a) throw new Error('TTS: no audio');
+  return a;
 }
 // voice answers: «auto» (default) — a voice question gets a voice answer too; «on» — every answer; «off» — never
 const VOICE_ASK = VOICE_ASK_ALL; // «ovoz bilan», «овоз блан жовоб бер», «голосом» — any spelling

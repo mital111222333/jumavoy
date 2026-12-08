@@ -34,7 +34,8 @@ import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, r
 import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace } from '../_shared/life.ts';
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
-import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms } from '../team-bot/vocab.ts';
+import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms, fixScripts, uzLatin } from '../team-bot/vocab.ts';
+import * as V from '../_shared/voice.ts';
 // secrets are trimmed: a space, line break or quotes copied together with a token would make GitHub/Telegram reject it.
 // Invisible characters (zero-width space, non-breaking space, BOM, line breaks) that come with a copy from a phone or
 // a web page are removed too: in an HTTP header they crash fetch («not a valid ByteString» — that broke the Tavily search).
@@ -5829,6 +5830,13 @@ export function tripReport(r: any) {
 const per = (r: any) => String(r.period || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3.$2');
 const warn = (r: any) => r.warning ? `\n⚠️ ${r.warning}` : '';
 const uzs = (v: any) => Math.round(n(v)).toLocaleString('ru-RU').replace(/ /g, ' ') + ' сум';
+const MONTH_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const W_UZ: Record<string, string> = { 'Еда': 'Ovqat', 'Бензин': 'Benzin', 'Транспорт': 'Transport', 'Жильё': 'Joy (mehmonxona)', 'Командировка': 'Xizmat safari', 'От агента': 'Agentdan', 'От завсклада': 'Zavskladdan',
+  'Командировочные': 'Safar puli', 'Дом': 'Uy', 'Семья': 'Oila', 'Связь': 'Aloqa', 'Здоровье': "Sog'liq", 'Одежда': 'Kiyim', 'Подарки': "Sovg'alar", 'Работа': 'Ish', 'Покупки': 'Xaridlar',
+  'Развлечения': "Ko'ngilochar", 'Прочее': 'Boshqa', 'Зарплата': 'Oylik', 'Бонус': 'Bonus', 'Бизнес': 'Biznes', 'OilBook': 'OilBook', 'Подарок': "Sovg'a", 'Возврат': 'Qaytarish', 'Обмен': 'Almashtirish' };
+const SPH_UZ: Record<string, string> = { personal: '👤', family: '👨‍👩‍👧', friends: '🤝', ideas: '💡' };
+const sphTagUz = (s: any) => SPH_UZ[s] ? ' ' + SPH_UZ[s] : '';
+const moneyUz = (v: number, cur = 'USD') => money(v, cur).replace(/ сум$/, " so'm");
 const MONTH_RU = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const lines = (rows: any[], f: (x: any, i: number) => string, max = 15) => rows.slice(0, max).map(f).join('\n');
 const num = (v: any) => String(r2(n(v)));
@@ -5839,6 +5847,21 @@ const UZ_TPL = new Set(['conv_forget', 'routine_list', 'routine_set', 'routine_a
 // templates written in Uzbek for the most frequent answers: no translation request (1–5 s and the misspellings of the
 // machine translation — «Esalatib qo'yaman», «$26,40 tishidan») — for prices, reminders, memory, files
 export const TPL_UZ: Record<string, (r: any) => string> = {
+  // 08.12: the wallet is dictated many times a day — each receipt was translated by one more Gemini request (0.9–2 s)
+  wallet_add: r => {
+    const sign = r.kind === 'income' ? '+' : '−', mon = r.month ? MONTH_UZ[+r.month.slice(5, 7) - 1] : '', cat = W_UZ[r.category] || r.category;
+    const head = `✍️ Yozib qo'ydim #${r.saved}: ${sign}${moneyUz(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${cat}${r.note ? ` («${r.note}»)` : ''}${r.day !== todayStr() ? ` · ${dm(r.day)}` : ''}${r.trip ? '' : sphTagUz(r.sphere)}`;
+    if (r.trip) {
+      const cur = Object.keys(r.trip_totals || {}), tt = r.trip_totals || {};
+      return [head, `🧳 Xizmat safari: ${String(r.trip).replace(/ · \d{2}\.\d{2}$/, '')}${r.city && !String(r.trip).includes(r.city) ? ` · ${r.city}` : ''} (${r.trip_from === r.trip_to ? dm(r.trip_from) : `${dm(r.trip_from)}–${dm(r.trip_to)}`}${r.trip_live ? ', davom etyapti' : ''}) · 💼 ish`,
+        `Safar: 🟢 ${cur.map(c => moneyUz(tt[c].income, c)).join(' · ')} · 🔴 ${cur.map(c => moneyUz(tt[c].expense, c)).join(' · ')} · qo'lda ${cur.map(c => (tt[c].balance < 0 ? '−' : '+') + moneyUz(tt[c].balance, c)).join(' · ')}`,
+        r.trip_auto ? "Safarga tegishli bo'lmasa — «🏠 Safar emas»." : ''].filter(Boolean).join('\n');
+    }
+    return [head, `${W_ICON[r.category] || ''} ${cat} — ${mon}: ${moneyUz(r.month_category, r.currency)}`,
+      `${mon[0]?.toUpperCase() + mon.slice(1)}: xarajat ${moneyUz(r.month_expense, r.currency)} · kirim ${moneyUz(r.month_income, r.currency)}`].join('\n');
+  },
+  wallet_edit: r => `✏️ #${r.edited} ni to'g'riladim: ${r.kind === 'income' ? '+' : '−'}${moneyUz(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${W_UZ[r.category] || r.category}${r.trip ? ` · 🧳 ${r.trip}` : ''}${r.note ? ` («${r.note}»)` : ''} · ${dm(r.day)}${sphTagUz(r.sphere)}`,
+  wallet_delete: r => `🗑 #${r.deleted} o'chirildi: ${r.kind === 'income' ? '+' : '−'}${moneyUz(r.amount, r.currency)} · ${W_UZ[r.category] || r.category}`,
   price_list: r => {
     if (r.error) return '⚠️ ' + r.error;
     const head = `💲 Narxlar — prays${r.date ? ' ' + r.date : ''} [${r.source}]`;
@@ -8015,110 +8038,45 @@ export async function wantsVoice(chatId: number, isVoice: boolean, text: string)
   return m === 'on' || (m === 'auto' && isVoice);
 }
 // what to say aloud: no «heard» line, emojis, links, bullets; a long answer is cut on a line break
-export function spokenText(t: string, max = 1100) {
-  let s = String(t || '').replace(/^🎤\s*«[^»]*»\s*/, '').replace(/\n\n[🔋🪫] Лимит:[\s\S]*$/u, '')
-    .replace(/https?:\/\/\S+/g, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}️‍⃣]/gu, '')
-    .replace(/^[ \t]*[•\-–—*]+[ \t]*/gm, '').replace(/[ \t]·[ \t]/g, ', ').replace(/[*_`#]/g, '')
-    .split('\n').map(x => x.trim()).filter(Boolean).join('\n');
-  if (s.length > max) { const nl = s.lastIndexOf('\n', max); s = s.slice(0, nl > max * 0.5 ? nl : max).trim() + '\nОстальное — в сообщении.'; }
-  return s;
-}
-export function pcmToWav(pcm: Uint8Array, rate: number) {
-  const h = new DataView(new ArrayBuffer(44)), w = (o: number, s: string) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
-  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length, true);
-  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h.buffer)); out.set(pcm, 44); return out;
-}
-// ── a REAL Telegram voice message (round play button, waveform, speed ×1.5/×2): OGG with Opus inside ──
-// libopus compiled to WebAssembly (npm @evan/wasm, the Deno build carries the WASM inside — no extra files), loaded only when
-// a voice answer is needed. Measured on 40 s of speech: ~0.3 s of CPU (complexity 2), MP3 in plain JS took 0.8–2 s.
-// A CPU guard stops the encoder after VOICE_BUDGET_MS (900) and the old WAV is sent instead, so the ~2 s limit is never hit.
-let OPUS_LIB: Promise<any> | null = null;
-const opusLib = () => OPUS_LIB ??= import('npm:@evan/wasm@0.0.95/target/opus/deno.js').catch(e => { OPUS_LIB = null; throw e; });
-const OGG_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let r = i << 24; for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; t[i] = r >>> 0; } return t; })();
-export function oggCrc(b: Uint8Array) { let c = 0; for (let i = 0; i < b.length; i++) c = ((c << 8) ^ OGG_TABLE[((c >>> 24) ^ b[i]) & 0xff]) >>> 0; return c; }
-const cat = (list: Uint8Array[]) => { const out = new Uint8Array(list.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of list) { out.set(x, p); p += x.length; } return out; };
-// one Ogg page: «OggS», flags (2 = first page, 4 = last), granule = 48 kHz samples played by the end of the page, CRC over the page
-function oggPage(packets: Uint8Array[], granule: number, seq: number, flags: number, serial: number) {
-  const lacing: number[] = [];
-  for (const p of packets) { let l = p.length; while (l >= 255) { lacing.push(255); l -= 255; } lacing.push(l); }
-  const h = new Uint8Array(27 + lacing.length), dv = new DataView(h.buffer);
-  h.set([0x4f, 0x67, 0x67, 0x53]); h[4] = 0; h[5] = flags;
-  dv.setUint32(6, granule % 0x100000000, true); dv.setUint32(10, Math.floor(granule / 0x100000000), true);
-  dv.setUint32(14, serial, true); dv.setUint32(18, seq, true); h[26] = lacing.length; h.set(lacing, 27);
-  const page = cat([h, ...packets]); new DataView(page.buffer).setUint32(22, oggCrc(page), true);
-  return page;
-}
-// 16-bit mono PCM (what Gemini TTS returns, 24 kHz) → OGG/Opus bytes for sendVoice
-export async function pcmToOpus(pcm: Uint8Array, rate: number, budgetMs = n(env('VOICE_BUDGET_MS')) || 900) {
-  if (![8000, 12000, 16000, 24000, 48000].includes(rate)) throw new Error('Opus: частота ' + rate + ' не поддерживается');
-  const O = await opusLib(), t0 = performance.now();
-  const enc = new O.Encoder({ channels: 1, sample_rate: rate, application: 'voip' });
-  enc.bitrate = 24000; enc.complexity = 2; enc.signal = 'voice';
-  const frame = rate / 50 * 2, k48 = 48000 / rate, samples = Math.floor(pcm.length / 2);
-  const pre = Math.round((n(enc.lookahead) || rate / 160) * k48), serial = 0x4a554d56; // «JUMV»
-  const packets: Uint8Array[] = [];
-  for (let o = 0; o < samples * 2; o += frame) {
-    let f = pcm.subarray(o, o + frame);
-    if (f.length < frame) { const pad = new Uint8Array(frame); pad.set(f); f = pad; } // the last frame is filled with silence
-    packets.push(new Uint8Array(enc.encode(f)));
-    if (packets.length % 25 === 0 && performance.now() - t0 > budgetMs) throw new Error(`Opus: дольше ${budgetMs} мс — отправляю WAV`);
-  }
-  const head = new Uint8Array(19), hv = new DataView(head.buffer);
-  head.set(new TextEncoder().encode('OpusHead')); head[8] = 1; head[9] = 1; hv.setUint16(10, pre, true); hv.setUint32(12, rate, true); hv.setInt16(16, 0, true); head[18] = 0;
-  const vendor = new TextEncoder().encode(CFG.name), tags = new Uint8Array(8 + 4 + vendor.length + 4), tv = new DataView(tags.buffer);
-  tags.set(new TextEncoder().encode('OpusTags')); tv.setUint32(8, vendor.length, true); tags.set(vendor, 12); tv.setUint32(12 + vendor.length, 0, true);
-  const pages = [oggPage([head], 0, 0, 2, serial), oggPage([tags], 0, 1, 0, serial)], end = pre + samples * k48;
-  for (let i = 0, seq = 2; i < packets.length; seq++) {
-    const group: Uint8Array[] = []; let lace = 0;
-    while (i < packets.length && group.length < 50 && lace + Math.floor(packets[i].length / 255) + 1 <= 255) { lace += Math.floor(packets[i].length / 255) + 1; group.push(packets[i++]); }
-    pages.push(oggPage(group, i >= packets.length ? end : pre + i * 960, seq, i >= packets.length ? 4 : 0, serial));
-  }
-  return { ogg: cat(pages), seconds: samples / rate, packets: packets.length, ms: Math.round(performance.now() - t0) };
-}
-const unb64 = (s: string): Uint8Array => {
-  const F = (Uint8Array as any).fromBase64; if (typeof F === 'function') { try { return F(s); } catch { /* padding or alphabet issue → the loop below */ } }
-  const bin = atob(s), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
-};
-// GEMINI_TTS_MODEL can be a chain too: the current 3.8 Flash TTS first, the old 2.5 preview if this key may not use it
+// the voice itself (text clean-up, the tail cut after the last word, Opus) is ONE shared copy with the agents' bot: _shared/voice.ts
+export const spokenText = (t: string, max = 1100) => V.spokenText(t, max, 'Остальное — в сообщении.');
+export const pcmToWav = V.pcmToWav, oggCrc = V.oggCrc, smoothPcm = V.cleanSpeech, speechEndT = V.speechEnd;
+export const pcmToOpus = (pcm: Uint8Array, rate: number, budgetMs = n(env('VOICE_BUDGET_MS')) || 900) => V.pcmToOpus(pcm, rate, budgetMs, CFG.name);
+const unb64 = V.unb64;
+// GEMINI_TTS_MODEL is a chain: the current 3.8 Flash TTS first, then the 2.5 preview. Each model has its OWN free daily
+// quota (3.8 ≈ 10 answers a day): when one is spent the next one speaks (08.12: 11 voice answers were lost in one day
+// because the spent 3.8 ended the chain). A spent model rests until Google's reset (SPENT), so it is not asked again and again.
 async function tts(text: string) {
   const chain = env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts').split(/[,\s]+/).filter(Boolean);
-  const live = chain.filter(m => !isDead(m));
+  const live = chain.filter(m => !isDead(m) && !((TTS_SPENT.get(m) || '') === quotaDay()));
   let last: Error | null = null;
   for (const model of live.length ? live : chain) {
     try { return await tts1(text, model); } catch (e) {
-      last = e as Error; if ((e as any).limit) throw e;
+      last = e as Error;
+      if ((e as any).limit) { TTS_SPENT.set(model, quotaDay()); continue; }
       if ((e as any).dead) { DEAD.set(model, quotaDay()); continue; }
+      if ((e as any).busy) continue; // per-minute limit or overload: the next model, the voice is not lost
       throw e;
     }
   }
   throw last || new Error('Нет модели озвучки');
 }
+const TTS_SPENT = new Map<string, string>();
 async function tts1(text: string, model: string) {
-  const r = await geminiFetch(model, 'generateContent', JSON.stringify({
-      // ONLY the text: an instruction in front of it («Прочитай спокойно, дружелюбно…») was sometimes read aloud
-      // before the answer — and before every part in the app, which voices a long answer in parts
-      contents: [{ parts: [{ text }] }],
-      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: env('GEMINI_TTS_VOICE', 'Charon') } } } },
-    }), 60000);
+  // ONLY the text (V.ttsBody): an instruction in front of it was sometimes read aloud before the answer
+  const r = await geminiFetch(model, 'generateContent', JSON.stringify(V.ttsBody(text, env('GEMINI_TTS_VOICE', 'Charon'))), 60000);
   const d = await r.json().catch(() => ({}));
   await trackUsage(model, r.status === 429, d.usageMetadata);
-  if (r.status === 429) throw Object.assign(new Error('дневной лимит озвучки Gemini исчерпан — до сброса отвечаю текстом'), { limit: true });
+  if (r.status === 429) {
+    const daily = perDayLimit(d);
+    console.warn('tts 429', model, daily ? 'daily' : 'per minute', String(d.error?.message || '').slice(0, 160));
+    throw Object.assign(new Error('дневной лимит озвучки Gemini исчерпан — до сброса отвечаю текстом'), daily ? { limit: true } : { busy: true });
+  }
+  if (r.status === 500 || r.status === 503) throw Object.assign(new Error(`Gemini TTS ${r.status}`), { busy: true });
   if (!r.ok) throw Object.assign(new Error(`Gemini TTS ${r.status}: ${d.error?.message || ''}`), { dead: deadAnswer(r.status, d) || (r.status === 400 && /voice/i.test(String(d.error?.message || ''))) });
-  const part = d.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
-  if (!part) throw new Error('Gemini не вернул аудио');
-  const rate = parseInt((String(part.inlineData.mimeType).match(/rate=(\d+)/) || [])[1] || '24000', 10);
-  return { pcm: smoothPcm(unb64(part.inlineData.data), rate), rate };
-}
-// Gemini's speech stops on the last sound: the player cut it off with a click, «like a radio». A short fade in and out
-// and a quiet pause at the end (16-bit mono PCM) — the last word ends softly and is heard whole.
-export function smoothPcm(pcm: Uint8Array, rate: number, fadeInMs = 8, fadeOutMs = 40, tailMs = 350) {
-  const samples = Math.floor(pcm.length / 2), tail = Math.round(rate * tailMs / 1000) * 2;
-  const out = new Uint8Array(samples * 2 + tail); out.set(pcm.subarray(0, samples * 2));
-  const dv = new DataView(out.buffer), fi = Math.min(samples, Math.round(rate * fadeInMs / 1000)), fo = Math.min(samples, Math.round(rate * fadeOutMs / 1000));
-  for (let i = 0; i < fi; i++) dv.setInt16(2 * i, Math.round(dv.getInt16(2 * i, true) * i / fi), true);
-  for (let i = 0; i < fo; i++) { const k = samples - 1 - i; dv.setInt16(2 * k, Math.round(dv.getInt16(2 * k, true) * i / fo), true); }
-  return out;
+  const a = V.ttsAudio(d);
+  if (!a) throw new Error('Gemini не вернул аудио');
+  return a;
 }
 async function sayVoice(chatId: number, text: string) {
   const s = spokenText(text); if (s.length < 2) return;
@@ -8180,12 +8138,18 @@ export const sttModel = () => env('GEMINI_STT_MODEL', 'gemini-3.5-transcribe');
 const sttLlm = () => env('GEMINI_STT_LLM', 'gemini-3.6-flash');
 const STT_WORDS = ['Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'Delpin', 'ECO FILTER', 'X-Force', 'Dexron', 'Captiva', 'Spark', 'Matiz', 'Nexia', 'Cobalt', 'Damas', 'Gentra', 'Lacetti',
   '5W-30', '5W-40', '10W-40', '0W-20', '15W-40', '20W-50', 'ATF', 'qizil', 'binafsha', 'karobka', 'dona', 'litr', 'aksiya', 'prays-list', 'narxi', 'chegirma', 'bonus', 'qarz', "to'lov", 'qoldiq',
-  'ombor', 'sklad', 'zakaz', 'mijoz', 'agent', 'reja', 'oylik', 'hisobla', 'yubor', 'ayt', "ko'rsat", 'eslat', 'Valvoline', 'Lukoil', 'LINKO', 'MitalCRM', 'Fargona', 'Namangan', 'Andijon', 'Qo\'qon', 'Marg\'ilon'];
+  'ombor', 'sklad', 'zakaz', 'mijoz', 'agent', 'reja', 'oylik', 'hisobla', 'yubor', 'ayt', "ko'rsat", 'eslat',
+  // 08.12: the wallet and the trips are dictated every day — «otel» was heard as «atelye»
+  'otel', 'mehmonxona', 'obed', 'uzhin', 'rasxod', 'prixod', 'komandirovka', 'hamyon', 'marshrut', 'shartnoma', 'zavsklad', 'Valvoline', 'Lukoil', 'LINKO', 'MitalCRM', 'Fargona', 'Namangan', 'Andijon', 'Qo\'qon', 'Marg\'ilon'];
 // the vocabulary: the fixed words + agents + clients with the most orders in the last 60 days (≈100 terms work best)
 export function sttVocabulary(db: any) {
   // brands first (own lines + the main Fergana competitors, 03.12), then the fixed words, agents, active clients
   const out = new Set<string>([...STT_TERMS.slice(0, 55), ...STT_WORDS]);
-  for (const a of (db?.agents || []) as string[]) if (a) out.add(String(a));
+  // agents by name in both scripts: «Адхамжон» in the CRM is said and written as «Adhamjon» (07.12 heard «akamjon»)
+  for (const a of (db?.agents || []) as string[]) if (a) {
+    out.add(String(a)); const lat = uzLatin(String(a));
+    if (lat !== a) { out.add(lat); if (/x/i.test(lat)) out.add(lat.replace(/x/g, 'h')); }
+  }
   if (db?.orders?.values) {
     const since = addDays(todayStr(), -60), cnt = new Map<string, number>();
     for (const o of db.orders.values()) if (o.client && String(o.date || '') >= since) cnt.set(o.client, (cnt.get(o.client) || 0) + 1);
@@ -8660,6 +8624,7 @@ async function handle(u: any) {
     const fileInfo = photo ? { file_id: photo.file_id, mime: 'image/jpeg' } : doc ? { file_id: doc.file_id, mime: doc.mime_type || '' } : undefined;
     const res = await ask(db, chatId, parts, qText, fileInfo, false, showStage, convP);
     if (savedNote) res.text = `${savedNote}\n\n${res.text}`;
+    res.text = fixScripts(res.text); // «o'зining»: a Cyrillic letter slipped into an Uzbek Latin word (08.12)
     if (heard) res.text = `🎤 «${heard0}»\n\n` + res.text.replace(/^🎤\s*«[^»]*»\s*/, '');
     // where the time went: the AI steps, the functions, the rest (database, Telegram, voice); the region — to compare
     // Singapore (next to the database) with the nearest region (FN_REGION) on real answers

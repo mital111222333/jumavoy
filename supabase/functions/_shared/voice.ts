@@ -1,0 +1,147 @@
+// deno-lint-ignore-file no-explicit-any
+// The voice of JUMAVOY — ONE copy for the owner's bot (ai-bot) and the agents' bot (team-bot), so both always sound the same.
+//  • ttsBody — what goes to Gemini TTS: ONLY the text. An instruction in front of it («Прочитай спокойно, дружелюбно…»)
+//    was read aloud before the answer (the agents heard it on every voice reply until 08.12.2026).
+//  • cleanSpeech — Gemini's speech often ends with a short burst of static / a click after the last word («like a radio»,
+//    08.12). The tail after the last spoken sound is cut, the end fades out softly, a quiet pause follows; the level gets
+//    a little headroom so the Opus encoder does not clip loud syllables.
+//  • pcmToOpus — 16-bit mono PCM → OGG/Opus for Telegram's sendVoice; pcmToWav — the fallback.
+
+export const ttsBody = (text: string, voiceName: string) => ({
+  contents: [{ parts: [{ text: String(text || '') }] }],
+  generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } },
+});
+
+// what to say aloud: no «heard» line, no limit line, emojis, links, bullets, markdown; a long answer is cut on a line break
+export function spokenText(t: string, max = 1100, more = '') {
+  let s = String(t || '').replace(/^🎤\s*«[^»]*»\s*/, '').replace(/\n\n[🔋🪫] (Лимит|Limit):[\s\S]*$/u, '')
+    .replace(/https?:\/\/\S+/g, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
+    .replace(/^[ \t]*[•\-–—*]+[ \t]*/gm, '').replace(/[ \t]·[ \t]/g, ', ').replace(/[*_`#]/g, '')
+    .split('\n').map(x => x.trim()).filter(Boolean).join('\n');
+  if (s.length > max) { const nl = s.lastIndexOf('\n', max); s = s.slice(0, nl > max * 0.5 ? nl : max).trim() + (more ? '\n' + more : ''); }
+  return s;
+}
+
+const FRAME_MS = 20;
+// frame features of 16-bit mono PCM: loudness (RMS) and how noisy it is (zero-crossing rate: hiss / static ≈ 0.4–0.5,
+// voiced speech ≈ 0.02–0.2, «s / sh» ≈ 0.3–0.5)
+export function frames(pcm: Uint8Array, rate: number) {
+  const dv = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength), samples = Math.floor(pcm.length / 2);
+  const len = Math.max(1, Math.round(rate * FRAME_MS / 1000)), out: { rms: number; zcr: number }[] = [];
+  for (let f = 0; f * len < samples; f++) {
+    let sq = 0, zc = 0, prev = 0; const a = f * len, b = Math.min(samples, a + len);
+    for (let i = a; i < b; i++) { const v = dv.getInt16(2 * i, true); sq += v * v; if (i > a && (v >= 0) !== (prev >= 0)) zc++; prev = v; }
+    out.push({ rms: Math.sqrt(sq / Math.max(1, b - a)), zcr: zc / Math.max(1, b - a - 1) });
+  }
+  return { list: out, len };
+}
+
+// where the speech really ends (in samples): the last voiced frame + its natural decay or a final «s / sh», up to 160 ms,
+// stopping at the first silent frame. What comes after (a pause, then static, a click, breath) is not speech.
+export function speechEnd(pcm: Uint8Array, rate: number) {
+  const { list, len } = frames(pcm, rate), samples = Math.floor(pcm.length / 2);
+  if (list.length < 5) return samples;
+  const peak = Math.max(...list.map(x => x.rms));
+  if (peak < 200) return samples; // (almost) silent — nothing to judge
+  const voiced = (x: { rms: number; zcr: number }) => x.rms >= peak * 0.06 && x.zcr < 0.3;
+  // the last RUN of 3+ voiced frames (60 ms): a vowel lasts longer, a click or the edge of a static burst does not
+  let last = -1;
+  for (let i = list.length - 1; i >= 2; i--) if (voiced(list[i]) && voiced(list[i - 1]) && voiced(list[i - 2])) { last = i; break; }
+  if (last < 0) return samples;
+  const ref = list[last].rms, silent = Math.max(peak * 0.02, 60);
+  let end = last + 1;
+  for (let i = last + 1; i < list.length && i <= last + Math.round(160 / FRAME_MS); i++) {
+    const x = list[i];
+    if (x.rms < silent || x.rms > ref * 2) break; // a pause, or a burst louder than the last word — the tail ends here
+    end = i + 1;
+  }
+  return Math.min(samples, end * len);
+}
+
+// the whole clean-up: headroom, the tail cut after the speech, a soft start and end, a quiet pause after the last word
+export function cleanSpeech(pcm: Uint8Array, rate: number, o: { fadeInMs?: number; fadeOutMs?: number; tailMs?: number; trim?: boolean } = {}) {
+  const fadeInMs = o.fadeInMs ?? 10, fadeOutMs = o.fadeOutMs ?? 70, tailMs = o.tailMs ?? 300;
+  const all = Math.floor(pcm.length / 2);
+  const keep = o.trim === false ? all : Math.max(Math.min(all, Math.round(rate * 0.3)), speechEnd(pcm, rate));
+  const tail = Math.round(rate * tailMs / 1000);
+  const out = new Uint8Array((keep + tail) * 2);
+  out.set(pcm.subarray(0, keep * 2));
+  const dv = new DataView(out.buffer);
+  let mx = 0;
+  for (let i = 0; i < keep; i++) { const v = Math.abs(dv.getInt16(2 * i, true)); if (v > mx) mx = v; }
+  const gain = mx > 29000 ? 29000 / mx : 1; // ≈ −1 dB of headroom: Opus overshoots on full-scale peaks and crackles
+  const fi = Math.min(keep, Math.round(rate * fadeInMs / 1000)), fo = Math.min(keep, Math.round(rate * fadeOutMs / 1000));
+  for (let i = 0; i < keep; i++) {
+    let g = gain;
+    if (i < fi) g *= 0.5 - 0.5 * Math.cos(Math.PI * i / fi);
+    const k = keep - 1 - i;
+    if (k < fo) g *= 0.5 - 0.5 * Math.cos(Math.PI * k / fo); // raised cosine: no edge, no click
+    if (g !== 1) dv.setInt16(2 * i, Math.round(dv.getInt16(2 * i, true) * g), true);
+  }
+  return out; // the rest (the pause) is already zeros
+}
+
+export function pcmToWav(pcm: Uint8Array, rate: number) {
+  const h = new DataView(new ArrayBuffer(44)), w = (o: number, s: string) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h.buffer)); out.set(pcm, 44); return out;
+}
+
+// ── a REAL Telegram voice message: OGG with Opus inside. libopus in WebAssembly (npm @evan/wasm), loaded only when needed.
+// A CPU guard stops the encoder after budgetMs and the caller sends WAV instead (Supabase stops a function after ~2 s of CPU).
+let OPUS_LIB: Promise<any> | null = null;
+const opusLib = () => OPUS_LIB ??= import('npm:@evan/wasm@0.0.95/target/opus/deno.js').catch(e => { OPUS_LIB = null; throw e; });
+const OGG_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let r = i << 24; for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; t[i] = r >>> 0; } return t; })();
+export function oggCrc(b: Uint8Array) { let c = 0; for (let i = 0; i < b.length; i++) c = ((c << 8) ^ OGG_TABLE[((c >>> 24) ^ b[i]) & 0xff]) >>> 0; return c; }
+const cat = (list: Uint8Array[]) => { const out = new Uint8Array(list.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of list) { out.set(x, p); p += x.length; } return out; };
+function oggPage(packets: Uint8Array[], granule: number, seq: number, flags: number, serial: number) {
+  const lacing: number[] = [];
+  for (const p of packets) { let l = p.length; while (l >= 255) { lacing.push(255); l -= 255; } lacing.push(l); }
+  const h = new Uint8Array(27 + lacing.length), dv = new DataView(h.buffer);
+  h.set([0x4f, 0x67, 0x67, 0x53]); h[4] = 0; h[5] = flags;
+  dv.setUint32(6, granule % 0x100000000, true); dv.setUint32(10, Math.floor(granule / 0x100000000), true);
+  dv.setUint32(14, serial, true); dv.setUint32(18, seq, true); h[26] = lacing.length; h.set(lacing, 27);
+  const page = cat([h, ...packets]); new DataView(page.buffer).setUint32(22, oggCrc(page), true);
+  return page;
+}
+export async function pcmToOpus(pcm: Uint8Array, rate: number, budgetMs = 900, vendorName = 'JUMAVOY') {
+  if (![8000, 12000, 16000, 24000, 48000].includes(rate)) throw new Error('Opus: rate ' + rate);
+  const O = await opusLib(), t0 = performance.now();
+  // «audio» keeps the voice's breath and tone (TTS is clean studio speech, not a phone line); 32 kbps — no metallic edge
+  const enc = new O.Encoder({ channels: 1, sample_rate: rate, application: 'audio' });
+  enc.bitrate = 32000; enc.complexity = 4; enc.signal = 'voice';
+  const frame = rate / 50 * 2, k48 = 48000 / rate, samples = Math.floor(pcm.length / 2);
+  const la = Number(enc.lookahead);
+  const pre = Math.round((Number.isFinite(la) && la > 0 ? la : rate / 160) * k48), serial = 0x4a554d56; // «JUMV»
+  const packets: Uint8Array[] = [];
+  for (let o = 0; o < samples * 2; o += frame) {
+    let f = pcm.subarray(o, o + frame);
+    if (f.length < frame) { const pad = new Uint8Array(frame); pad.set(f); f = pad; }
+    packets.push(new Uint8Array(enc.encode(f)));
+    if (packets.length % 25 === 0 && performance.now() - t0 > budgetMs) throw new Error(`Opus: over ${budgetMs} ms — sending WAV`);
+  }
+  const head = new Uint8Array(19), hv = new DataView(head.buffer);
+  head.set(new TextEncoder().encode('OpusHead')); head[8] = 1; head[9] = 1; hv.setUint16(10, pre, true); hv.setUint32(12, rate, true); hv.setInt16(16, 0, true); head[18] = 0;
+  const vendor = new TextEncoder().encode(vendorName), tags = new Uint8Array(8 + 4 + vendor.length + 4), tv = new DataView(tags.buffer);
+  tags.set(new TextEncoder().encode('OpusTags')); tv.setUint32(8, vendor.length, true); tags.set(vendor, 12); tv.setUint32(12 + vendor.length, 0, true);
+  const pages = [oggPage([head], 0, 0, 2, serial), oggPage([tags], 0, 1, 0, serial)], end = pre + samples * k48;
+  for (let i = 0, seq = 2; i < packets.length; seq++) {
+    const group: Uint8Array[] = []; let lace = 0;
+    while (i < packets.length && group.length < 50 && lace + Math.floor(packets[i].length / 255) + 1 <= 255) { lace += Math.floor(packets[i].length / 255) + 1; group.push(packets[i++]); }
+    pages.push(oggPage(group, i >= packets.length ? end : pre + i * 960, seq, i >= packets.length ? 4 : 0, serial));
+  }
+  return { ogg: cat(pages), seconds: samples / rate, packets: packets.length, ms: Math.round(performance.now() - t0) };
+}
+
+export const unb64 = (s: string): Uint8Array => {
+  const F = (Uint8Array as any).fromBase64; if (typeof F === 'function') { try { return F(s); } catch { /* below */ } }
+  const bin = atob(s), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
+};
+// Gemini TTS answer → { pcm (cleaned), rate }
+export function ttsAudio(d: any) {
+  const part = d?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
+  if (!part) return null;
+  const rate = parseInt((String(part.inlineData.mimeType).match(/rate=(\d+)/) || [])[1] || '24000', 10);
+  return { pcm: cleanSpeech(unb64(part.inlineData.data), rate), rate };
+}

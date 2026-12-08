@@ -132,8 +132,23 @@ const ALIASES: [RegExp, string][] = [
 // 5W30 / 5 w 30 / 5в30 / 10-v-40 → 5W-30, 10W-40 (only the real grades: 0/5/10/15/20/75 W 16…90)
 const VISC = /(?<![\p{L}\d])(0|5|10|15|20|75)\s*-?\s*(?:w|в|v)\s*-?\s*(16|20|30|40|50|60|80|90)(?![\p{L}\d])/giu;
 
+// Turkish / Azeri letters the speech model sometimes writes in Uzbek words («marşrutini taşlab ber», 07.12) → Uzbek Latin
+const TR: Record<string, string> = { 'ş': 'sh', 'Ş': 'Sh', 'ç': 'ch', 'Ç': 'Ch', 'ğ': "g'", 'Ğ': "G'", 'ı': 'i', 'İ': 'I', 'ö': "o'", 'Ö': "O'", 'ü': 'u', 'Ü': 'U', 'ə': 'a', 'Ə': 'A' };
+// Cyrillic (Uzbek) → Latin, for one letter inside a Latin word («o'зining») and for names (Адхамжон → Adhamjon)
+const CL: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+  п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'x', ц: 's', ч: 'ch', ш: 'sh', щ: 'sh', ъ: "'", ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  ў: "o'", қ: 'q', ғ: "g'", ҳ: 'h' };
+export function uzLatin(w: string) {
+  return [...String(w || '')].map(ch => { const lo = ch.toLowerCase(), m = CL[lo]; if (m === undefined) return ch; return ch !== lo && m ? m[0].toUpperCase() + m.slice(1) : m; }).join('');
+}
+// one or two Cyrillic letters inside a mostly Latin word (a slip of the model, «o'зining») → Latin; real Russian words stay
+export function fixScripts(t: string) {
+  return String(t || '').replace(/[ŞşÇçĞğıİÖöÜüƏə]/g, ch => TR[ch] || ch)
+    .replace(/[\p{L}'’]+/gu, w => { const cyr = (w.match(/\p{Script=Cyrillic}/gu) || []).length, lat = (w.match(/[A-Za-z]/g) || []).length;
+      return cyr && cyr <= 2 && lat >= 3 && /[A-Za-z'][\p{Script=Cyrillic}]{1,2}[A-Za-z]/u.test(w) ? uzLatin(w) : w; }); // inside the word only: «CRMда» stays
+}
 export function fixTerms(t: string) {
-  let s = String(t || '');
+  let s = fixScripts(String(t || ''));
   for (const [re, to] of ALIASES) s = s.replace(re, to);
   return s.replace(VISC, (_m, a, b) => `${a}W-${b}`);
 }

@@ -1246,3 +1246,21 @@ Deno.test('05.12 👔 hiring: a candidate by the link is interviewed (text, cont
     eq(c.intern_log[0].answer, '3 ta doʻkonga kirdim', 'the diary');
   }
 });
+
+Deno.test('voice 08.12: only the answer goes to the speech model (no «Прочитай спокойно…» read aloud), the static at the end is cut', async () => {
+  reset();
+  const rate = 24000, pcm = new Uint8Array(rate * 2 * 2), dv = new DataView(pcm.buffer); let s = 3;
+  for (let i = 0; i < rate * 2; i++) { const t = i / rate; s = (s * 16807) % 2147483647; dv.setInt16(2 * i, t < 1.2 ? Math.round(9000 * Math.sin(2 * Math.PI * 190 * t)) : t > 1.4 ? Math.round((s / 2147483647 - 0.5) * 14000) : 0, true); }
+  let b64 = ''; for (let i = 0; i < pcm.length; i += 8192) b64 += String.fromCharCode(...pcm.subarray(i, i + 8192));
+  state.gemini.push({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: btoa(b64) } }] } }] });
+  const a = await M.tts('Fozil aka, bugun 3 ta mijoz.');
+  eq(state.lastGeminiBody.contents[0].parts[0].text, 'Fozil aka, bugun 3 ta mijoz.', 'only the answer text');
+  ok(a.pcm.length / 2 / rate < 1.6, 'cut after the last word (1.2 s + a quiet pause), not 2 s with static: ' + a.pcm.length / 2 / rate);
+  const out = new DataView(a.pcm.buffer); let tail = 0; for (let i = Math.round(rate * 1.21); i < a.pcm.length / 2; i++) tail = Math.max(tail, Math.abs(out.getInt16(2 * i, true)));
+  eq(tail, 0, 'silence after the last word');
+});
+
+Deno.test('speech 08.12: Turkish letters and a stray Cyrillic letter become Uzbek Latin; Russian stays', () => {
+  eq(M.cleanAnswer("Adhamjon marşrutini taşlab ber, o'зining"), "Adhamjon marshrutini tashlab ber, o'zining");
+  eq(M.cleanAnswer('Долг клиента в CRMда нет'), 'Долг клиента в CRMда нет');
+});

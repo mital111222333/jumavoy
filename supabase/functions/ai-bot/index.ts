@@ -8112,7 +8112,7 @@ async function tts1(text: string, model: string) {
   const raw = V.ttsRaw(d);
   if (!raw) throw new Error('Gemini не вернул аудио');
   // the raw end of the last voice (5 s) is kept for checking the clean-up on real speech (08.12: «radio» at the end)
-  if (sbOn()) { const tail = raw.pcm.subarray(Math.max(0, raw.pcm.length - raw.rate * 5)); kvGet('tts_last_raw').then(o => kvPut('tts_last_raw', { at: Date.now(), model, rate: raw.rate, len: raw.pcm.length, b64: b64(tail) }, o?.id || 0)).catch(() => {}); }
+  if (sbOn()) { const tail = raw.pcm.subarray(Math.max(0, raw.pcm.length - raw.rate * 5)); kvGet('tts_last_raw').then(o => kvPut('tts_last_raw', { at: Date.now(), model, rate: raw.rate, len: raw.pcm.length, end: V.speechEnd(raw.pcm, raw.rate), peak: Math.round(Math.max(...V.frames(raw.pcm, raw.rate).list.map(f => f.rms))), frames: V.tailReport(raw.pcm, raw.rate, 1.6), b64: b64(tail) }, o?.id || 0)).catch(() => {}); }
   return { pcm: V.cleanSpeech(raw.pcm, raw.rate), rate: raw.rate };
 }
 async function sayVoice(chatId: number, text: string) {

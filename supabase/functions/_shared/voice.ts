@@ -36,6 +36,24 @@ export function frames(pcm: Uint8Array, rate: number) {
   return { list: out, len };
 }
 
+// voiced speech repeats itself (the pitch, 70–400 Hz); static does not: the best normalized autocorrelation in that range
+export function periodicity(pcm: Uint8Array, rate: number, from: number, len: number) {
+  const dv = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength), samples = Math.floor(pcm.length / 2);
+  const x: number[] = []; for (let i = from; i < Math.min(samples, from + len); i++) x.push(dv.getInt16(2 * i, true));
+  if (x.length < 64) return 0;
+  let e0 = 0; for (const v of x) e0 += v * v; if (e0 < 1) return 0;
+  let best = 0; const lo = Math.floor(rate / 400), hi = Math.min(x.length - 16, Math.floor(rate / 70));
+  for (let lag = lo; lag <= hi; lag += 1) {
+    let s = 0, e1 = 0, e2 = 0; for (let i = 0; i + lag < x.length; i++) { s += x[i] * x[i + lag]; e1 += x[i] * x[i]; e2 += x[i + lag] * x[i + lag]; }
+    const r = s / Math.sqrt(e1 * e2 + 1); if (r > best) best = r;
+  }
+  return best;
+}
+// the last secs of speech as frames (for the logs / checking): [ms from the end, rms, zcr, periodicity]
+export function tailReport(pcm: Uint8Array, rate: number, secs = 1.5) {
+  const { list, len } = frames(pcm, rate), k0 = Math.max(0, list.length - Math.round(secs * 1000 / FRAME_MS));
+  return list.slice(k0).map((f, j) => [(list.length - k0 - j) * FRAME_MS, Math.round(f.rms), +f.zcr.toFixed(2), +periodicity(pcm, rate, (k0 + j) * len, len * 2).toFixed(2)]);
+}
 // where the speech really ends (in samples): the last voiced frame + its natural decay or a final «s / sh», up to 160 ms,
 // stopping at the first silent frame. What comes after (a pause, then static, a click, breath) is not speech.
 export function speechEnd(pcm: Uint8Array, rate: number) {

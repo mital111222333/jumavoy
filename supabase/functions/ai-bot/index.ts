@@ -7914,6 +7914,9 @@ async function tick() {
   await ensureWebhook().catch(e => console.warn('webhook', e));
   if (!sbOn()) return { ...res, skipped: NO_DB };
   res.wallet_fix = await walletFixOnce().catch(e => { console.warn('wallet fix', e); return 0; });
+  // a one-off speech sample for checking the voice clean-up: a kv row «tts_probe» with the text → one TTS, raw end kept
+  const probe = await kvGet('tts_probe').catch(() => null);
+  if (probe?.v?.text) { await kvDelId(probe.id).catch(() => {}); await tts(String(probe.v.text)).then(() => { res.tts_probe = 1; }).catch(e => console.warn('tts probe', (e as Error).message)); }
   // 1) reminders that are due. The row is claimed by a conditional update first, so two overlapping ticks never send it twice
   const nowIso = new Date().toISOString();
   const due = await sb(`ai_reminders?sent_at=is.null&due_at=lte.${q(nowIso)}&order=due_at&limit=25`);
@@ -8106,9 +8109,11 @@ async function tts1(text: string, model: string) {
   }
   if (r.status === 500 || r.status === 503) throw Object.assign(new Error(`Gemini TTS ${r.status}`), { busy: true });
   if (!r.ok) throw Object.assign(new Error(`Gemini TTS ${r.status}: ${d.error?.message || ''}`), { dead: deadAnswer(r.status, d) || (r.status === 400 && /voice/i.test(String(d.error?.message || ''))) });
-  const a = V.ttsAudio(d);
-  if (!a) throw new Error('Gemini не вернул аудио');
-  return a;
+  const raw = V.ttsRaw(d);
+  if (!raw) throw new Error('Gemini не вернул аудио');
+  // the raw end of the last voice (5 s) is kept for checking the clean-up on real speech (08.12: «radio» at the end)
+  if (sbOn()) { const tail = raw.pcm.subarray(Math.max(0, raw.pcm.length - raw.rate * 5)); kvGet('tts_last_raw').then(o => kvPut('tts_last_raw', { at: Date.now(), model, rate: raw.rate, len: raw.pcm.length, b64: b64(tail) }, o?.id || 0)).catch(() => {}); }
+  return { pcm: V.cleanSpeech(raw.pcm, raw.rate), rate: raw.rate };
 }
 async function sayVoice(chatId: number, text: string) {
   const s = spokenText(text); if (s.length < 2) return;

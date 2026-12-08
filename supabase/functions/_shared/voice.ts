@@ -139,9 +139,13 @@ export const unb64 = (s: string): Uint8Array => {
   const bin = atob(s), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
 };
 // Gemini TTS answer → { pcm (cleaned), rate }
-export function ttsAudio(d: any) {
+export function ttsRaw(d: any) {
   const part = d?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
   if (!part) return null;
   const rate = parseInt((String(part.inlineData.mimeType).match(/rate=(\d+)/) || [])[1] || '24000', 10);
-  return { pcm: cleanSpeech(unb64(part.inlineData.data), rate), rate };
+  return { pcm: unb64(part.inlineData.data), rate };
+}
+export function ttsAudio(d: any) {
+  const r = ttsRaw(d);
+  return r ? { pcm: cleanSpeech(r.pcm, r.rate), rate: r.rate } : null;
 }

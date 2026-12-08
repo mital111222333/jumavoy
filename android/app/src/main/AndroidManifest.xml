@@ -7,6 +7,15 @@
   <!-- online / offline: the page queues questions without the internet (WebView needs it for navigator.onLine too) -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+  <!-- 📞 calls for alarms and reminders (Calls.java): the alarm clock, the call screen over the lock screen, after a restart -->
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <!-- Android 11+: to find the phone's speech recognizer and text-to-speech engine -->
   <queries>
     <intent><action android:name="android.speech.RecognitionService" /></intent>
@@ -67,6 +76,20 @@
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
       <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
     </service>
+    <!-- 📞 JUMAVOY calls: the incoming-call screen, the alarm / restart receiver, «decline» on the notification, the 15-minute sync -->
+    <activity android:name=".CallActivity" android:exported="false" android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true"
+        android:excludeFromRecents="true" android:taskAffinity="uz.mital.jumavoy.call" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode"
+        tools:targetApi="27" />
+    <receiver android:name=".CallReceiver" android:exported="false" />
+    <receiver android:name=".CallReceiver$Boot" android:exported="true" tools:ignore="ExportedReceiver">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".CallActivity$Decline" android:exported="false" />
+    <service android:name=".SyncJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     <!-- the system binds it as the assistant's recognizer: it must be open to the system (it only passes speech on) -->
     <service android:name=".Recognizer" android:exported="true" tools:ignore="ExportedService">
       <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>

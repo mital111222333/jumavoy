@@ -429,7 +429,7 @@
 </div>
 
 <script>
-const WEB_VERSION = '2026.11.24-1';
+const WEB_VERSION = '2026.12.08-1';
 const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/ai-bot/app';
 const $ = id => document.getElementById(id);
 const store = {
@@ -467,6 +467,9 @@ const TGW = () => (TG && window.Telegram && window.Telegram.WebApp) || null;
 const ASSIST = params.has('assist');            // opened by the Android assistant gesture / app → listen at once
 const N = window.JumavoyNative || null;         // the Android app (Voice.java); null in a browser
 const D = window.JumavoyDevice || null;         // alarm, timer, calendar, call, SMS, route, apps (Device.java)
+const C = window.JumavoyCalls || null;          // 📞 alarms and reminders ring like a phone call (Calls.java, APK 08.12+)
+// the app takes the coming alarms / reminders from the bot and puts them on the phone's alarm clock
+const callSync = () => { try { const c = creds(); if (C && !TG && c.key) C.setLink(String(c.chat), String(c.key)); } catch {} };
 const ICON = {
   speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
   muted: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>',
@@ -673,7 +676,9 @@ async function ask(body, shown, voiced) {
     if (!await idle()) { setState('готов'); note('Не дождался прошлого ответа. Спросите ещё раз.', 'err'); return; }
   }
   // an alarm or a timer is set by the phone at once — no internet needed, no waiting for the AI
-  if (body.text && !body.audio) { const la = localAction(body.text, online()); if (la) return doLocal(la, shown || body.text, voiced); }
+  // 📞 a one-time «uyg'ot 6:30» with the internet goes to the bot: it becomes a JUMAVOY call (offline — the phone's clock, as before)
+  if (C) body.calls = 1;
+  if (body.text && !body.audio) { const la = localAction(body.text, online()); if (la && !(C && online() && la.act && la.act.action === 'alarm' && !(la.act.days || []).length)) return doLocal(la, shown || body.text, voiced); }
   const meText = shown || (body.audio ? 'Голосовое сообщение' : '');
   const onScreen = withScreen(body, body.text);
   if (!online()) { delete body.screen; return queueQ(body, meText, voiced || !!body.audio, null); }
@@ -689,6 +694,7 @@ async function ask(body, shown, voiced) {
     bubble({ who: 'bot', text: j.text || '…', ms });
     buzz(8);
     afterAnswer(j);
+    callSync(); // a reminder or an alarm made by this answer goes on the phone's alarm clock at once
     busy = false; setState('готов');
     if (voiceOn && (body.audio || body.voice || ASSIST) && j.text) speak(j.text);
   } catch (e) {
@@ -1525,6 +1531,7 @@ async function openDiag() {
   const recog = l => !N || !phoneVoice ? ['как в Telegram (сервер)', 'ok'] : nativeOff[l] === APPV ? ['через сервер', 'bad'] : Date.now() < nativeBadUntil ? ['через сервер (10 мин)', 'bad'] : ['телефон, сразу', 'ok'];
   const tts = v => !N ? ['Gemini', 'bad'] : v ? ['телефон, сразу', 'ok'] : ['Gemini, 2–4 с', 'bad'];
   const T = lastTiming;
+  let cs = null; try { cs = C && C.status ? JSON.parse(C.status()) : null; } catch {}
   const rows = [
     ['Версия', `${d.apk ? 'APK ' + d.apk : 'браузер'}, веб ${WEB_VERSION}`, ''],
     ['Интернет', ...yes(online(), 'есть', 'нет', 'bad')],
@@ -1536,6 +1543,9 @@ async function openDiag() {
     ['Голос ответа UZ', ...tts(d.ttsUz)],
     ['Последний ответ', T ? `${sec(T.client)}: данные ${T.data != null ? sec(T.data) : '—'}, ИИ ${T.ai != null ? sec(T.ai) : '—'}${T.transcribe ? ', расшифровка ' + sec(T.transcribe) : ''}` : '—', ''],
     ['Ждут интернета', outbox.length ? outbox.length + ' шт.' : 'нет', outbox.length ? 'bad' : 'ok'],
+    ...(cs ? [['📞 Звонки', `${cs.count} в будильнике${cs.synced ? ', обновлено ' + new Date(cs.synced).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''}`, cs.count != null ? 'ok' : 'bad'],
+      ['Экран звонка поверх блокировки', ...yes(cs.fullScreen, 'разрешён', 'запрещён')], ['Уведомления', ...yes(cs.notify, 'разрешены', 'запрещены')],
+      ['Точное время будильника', ...yes(cs.exact, 'да', 'нет', 'bad')], ['Без экономии батареи', ...yes(cs.battery, 'да', 'нет', 'bad')]] : []),
   ];
   b.innerHTML = '';
   const g = document.createElement('div'); g.className = 'group'; b.append(g);
@@ -1570,6 +1580,8 @@ async function openDiag() {
   if (N && d.assistant === false) btn('Сделать JUMAVOY помощником', () => N.openAssistantSettings());
   if (N) btn(phoneVoice ? 'Голос: распознавать как в Telegram (надёжнее)' : 'Голос: пробовать распознавание телефона (быстрее, но хуже)', () => { phoneVoice = !phoneVoice; store.set('phoneVoice', phoneVoice); paintLang(); openDiag(); });
   if (N && phoneVoice && (Object.keys(nativeOff).length || nativeBadUntil)) btn('Снова пробовать распознавание телефона', () => { nativeOff = {}; nativeBadUntil = 0; store.set('nativeOff2', {}); openDiag(); });
+  if (C && cs && (!cs.fullScreen || !cs.notify || !cs.exact || !cs.battery)) btn('📞 Разрешить звонки (по одному разрешению)', () => { C.fixSettings(); setTimeout(openDiag, 1500); });
+  if (C) btn('📞 Пробный звонок через 10 секунд', () => { C.test(); note('Через 10 секунд JUMAVOY позвонит. Можно заблокировать экран.'); closeSheets(); });
   if (outbox.length && online()) btn('Отправить отложенные сейчас', () => { closeSheets(); flush(); });
   const rep = JSON.stringify({ web: WEB_VERSION, ...d, nativeOff, lastFail, timing: T, outbox: outbox.length, ua: navigator.userAgent });
   const cp = btn('Скопировать отчёт для разработчика', async () => {
@@ -1636,7 +1648,7 @@ function start() {
   log.innerHTML = ''; hint.textContent = HINT;
   if (PANEL) { greet(); readScreen(); } // the panel starts a fresh conversation, like Gemini (the history stays in the app)
   else { for (const m of history_.slice(-30)) bubble(m, false); if (!history_.length) greet(); }
-  checkAssistant(); paintNet(); warm();
+  checkAssistant(); paintNet(); warm(); callSync();
   const q = params.get('ask');
   if (q) { history.replaceState(null, '', location.pathname); setTimeout(() => window.jumavoyAsk(q), 300); }
   else if (ASSIST || autoListen) setTimeout(() => listen(), 250);

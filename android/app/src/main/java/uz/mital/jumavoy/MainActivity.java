@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
  */
 public class MainActivity extends Activity {
   static final String BASE = "https://mital111222333.github.io/jumavoy/jumavoy/";
-  static final int MIC = 1, MIC_NATIVE = 2, PICK = 3, MIC_ASK = 4;
+  static final int MIC = 1, MIC_NATIVE = 2, PICK = 3, MIC_ASK = 4, NOTIF = 5;
   ValueCallback<Uri[]> fileCb; // the page waits for the chosen files
   Uri cameraUri;               // where the camera puts a new photo
   WebView web;
@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
     }
     web.addJavascriptInterface(voice, "JumavoyNative"); // the phone's speech recognition and voice (Voice.java)
     web.addJavascriptInterface(new Device(this), "JumavoyDevice"); // alarm, timer, calendar, call, SMS, route, apps (Device.java)
+    web.addJavascriptInterface(new Calls(this), "JumavoyCalls"); // 📞 alarms and reminders ring like a phone call (Calls.java)
     FrameLayout root = new FrameLayout(this);
     root.setBackgroundColor(Color.BLACK);
     root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -141,6 +142,12 @@ public class MainActivity extends Activity {
       sp.edit().putLong("micAsked", WebFiles.apkVersion(this)).apply();
       requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, MIC_ASK);
     }
+    // 📞 the calls need notifications (Android 13+): asked once per version, after the microphone
+    else if (b == null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && sp.getLong("notifAsked", -1) != WebFiles.apkVersion(this)) {
+      sp.edit().putLong("notifAsked", WebFiles.apkVersion(this)).apply();
+      requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIF);
+    }
+    Calls.restore(this); // the saved calls are on the alarm clock and the 15-minute sync runs, even before the page loads
   }
 
   // a newer page from GitHub, in the background, at most every 30 minutes; used at the next opening
@@ -222,6 +229,7 @@ public class MainActivity extends Activity {
   }
 
   @Override public void onRequestPermissionsResult(int code, String[] p, int[] res) {
+    if (code == NOTIF) return;
     if (code == MIC_ASK) {
       boolean ok = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
       // «Don't ask again» earlier: Android shows no dialog any more → the app's settings, where «Микрофон» is switched on
@@ -229,6 +237,10 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
       }
       if (web != null) web.evaluateJavascript("window.jvNative && window.jvNative.onMic && window.jvNative.onMic('" + (ok ? 1 : 0) + "')", null);
+      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        getSharedPreferences("app", MODE_PRIVATE).edit().putLong("notifAsked", WebFiles.apkVersion(this)).apply();
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIF); // 📞 the calls, right after the microphone
+      }
       return;
     }
     if (code == MIC_NATIVE) { voice.permissionResult(res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED); return; }

@@ -2072,6 +2072,28 @@ D.test('voice: only the answer is sent to the speech model (no instruction read 
   } finally { GEM = () => say('ok'); }
 });
 
+D.test('calls 08.12: the app gets the coming alarms and reminders (no Telegram nags), a one-time alarm in the app becomes a call, «answered» closes it', async () => {
+  await tgPost({ text: '/app' });
+  const k = (lastText().match(/#c=111&k=([0-9a-f]{32})/) || [])[1];
+  const call = async (body: any) => (await M.serve(new Request('https://x/functions/v1/ai-bot/app', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-chat': '111', 'x-app-key': k }, body: JSON.stringify(body) }))).json();
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  const r = await M.TOOLS.phone_action.run(null, { action: 'alarm', hour: 6, minute: 30 }, { chatId: 111, app: 'calls', actions: [] });
+  assert(r.wake && r.call, 'a JUMAVOY call, not the phone clock: ' + JSON.stringify(r));
+  assert(/Разбужу звонком/.test(M.TPL.phone_action(r)), M.TPL.phone_action(r));
+  const rep = await M.TOOLS.phone_action.run(null, { action: 'alarm', hour: 7, minute: 0, days: ['mon'] }, { chatId: 111, app: 'calls', actions: [] });
+  assert(!rep.wake, 'a repeating alarm stays the phone clock');
+  await M.TOOLS.reminder_add.run(null, { text: 'Fozilxonga qo\'ng\'iroq', at: new Date(Date.now() + 3600e3).toISOString().slice(0, 16) }, { chatId: 111 }).catch(() => null);
+  const c = await call({ op: 'calls' });
+  const wake = c.calls.filter((x: any) => x.wake);
+  eq(wake.length, 1, 'the alarm once, without its two Telegram nags');
+  assert(/uyg'oning! Soat 06:30/.test(wake[0].say) && /^Said aka/.test(wake[0].say), wake[0].say);
+  const d = await call({ op: 'call_done', id: wake[0].id });
+  assert(d.ok, JSON.stringify(d));
+  const card = DB.ai_tasks.find((x: any) => x.id === DB.ai_reminders.find((y: any) => y.id === wake[0].id).task_id);
+  eq(card?.status, 'done', 'answered → the card is done, Telegram stops nagging');
+  eq(M.callSpeech('Fozilxonga borish', ''), 'eslatma: Fozilxonga borish', 'a reminder is read as it is');
+});
+
 D.test('voice 08.12: the 3.8 TTS daily limit is spent → the 2.5 TTS speaks (its own quota), the voice is not lost', async () => {
   const pcm = new Uint8Array(4800); const dv = new DataView(pcm.buffer); for (let i = 0; i < 2400; i++) dv.setInt16(2 * i, Math.round(8000 * Math.sin(i / 10)), true);
   const asked: string[] = [];

@@ -112,7 +112,7 @@ h3{margin:0 0 10px;font-size:14px}
   const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
   // 09.12, the JUMAVOY Android app: the personal /app link (#c=<chat>&k=<key>) signs the requests instead of Telegram
   const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
-  const AUTH = () => APP ? { _app: APP } : { ...AUTH() };
+  const AUTH = () => APP ? { _app: APP } : { _init: INIT };
   if (APP && /[?&]app=1\b/.test(location.search)) {
     document.documentElement.classList.add('in-app');
     // «‹ JUMAVOY» — back to the assistant (the phone's Back button does the same)

@@ -3125,3 +3125,28 @@ D.test('05.12 ✍️ content for MITAL Academy: material of the real week, 3 ano
   assert(M.builtinDue(cfg, { date: '2026-12-06', time: '11:05' }).some((x: any) => x.key === 'content:2026-12-06'), 'Sunday 11:00');
   GEM = () => say('ok'); NB_RESET();
 });
+
+D.test('10.12 «obedga 50 000 yozib qo\'y» → «yozildi» without wallet_add is not let out: the next request is FORCED; app edits are seen', async () => {
+  DB.ai_wallet = []; M.lifeForget(111); SENT.length = 0;
+  const reqs: any[] = [];
+  GEM = (b: any) => {
+    reqs.push(b);
+    if (reqs.length === 1) return say("Said aka, hammasi o'z joyida yozildi! Qoldiq: 65 000 so'm va 100 $");
+    if (reqs.length === 2) return call0('wallet_add', { kind: 'expense', amount: 50000, category: 'Еда', note: 'obed' });
+    return say('ok');
+  };
+  await tgPost({ text: "O'betga rasxod 50 000 so'm yozib qo'y." });
+  eq(reqs[1]?.toolConfig?.functionCallingConfig?.mode, 'ANY', 'the second request must call a function');
+  assert(reqs[1].toolConfig.functionCallingConfig.allowedFunctionNames.includes('wallet_add'), JSON.stringify(reqs[1].toolConfig));
+  assert(!reqs[2]?.toolConfig, 'only one forced request');
+  eq(DB.ai_wallet.filter((r: any) => r.chat_id === 111 && Number(r.amount) === 50000).length, 1, 'written');
+  // he deletes a row himself in the wallet app → the AI's block says so, the row is gone from the last entries
+  const add = await M.walletOp(111, { op: 'add', kind: 'income', amount: 100, currency: 'USD', category: 'Обмен', note: 'ayirboshlash' });
+  eq(add.status, 200, 'added in the app');
+  const id = DB.ai_wallet.find((r: any) => r.currency === 'USD' && r.chat_id === 111).id;
+  await M.walletOp(111, { op: 'del', id });
+  const block = M.lifeBlock(await M.lifeData(111, true));
+  assert(new RegExp(`УДАЛИЛ запись #${id}: \\+\\$100`).test(block), block);
+  assert(/Последние записи кошелька/.test(block) && !new RegExp(`- #${id} `).test(block) && /ЭТО ПРАВДА НА СЕЙЧАС/.test(block), block);
+  GEM = () => say('ok');
+});

@@ -105,7 +105,7 @@ export const CALC_TOOL = {
 // «done» in words while no function did it: the AI copies the look of earlier answers («⏰ Eslatib qo'yaman … (#25)»)
 // 03.12 (real chats 30.11–03.12): «Esalatib qo'yaman» (a typo the AI copied), «har kuni … tayyorlab tashlab turaman», «o'zim eslatma
 // qo'yib qo'yaman», «ovozli xabarni boshqatdan eshitdim» (it cannot)
-const ACTION_RE = /^\s*⏰|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
+const ACTION_RE = /^\s*⏰|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|yozildi|yozib qo'?yildi|qo'?shildi|kiritildi|kiritib qo'?ydim|joyida yozil|hammasi to'?g'?ri qayd|qayd etildi|записано|внесено|внес(ла)?(?=[\s.,!]|$)|учёл|учел|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
 const normQ = (s: string) => String(s || '').replace(/[ʻ’‘`]/g, "'");
 /** an action is claimed («eslatib qo'yaman», «ko'chirdim», «⏰ … (#25)») but no function that does it was called */
 export function actionClaim(text: string, used: string[], writes: Set<string>) {
@@ -128,6 +128,29 @@ export function requestClaim(qText: string, text: string, used: string[]) {
   if (ASK_REMIND.test(q) && !sched)
     return 'Он просит НАПОМНИТЬ (или спрашивает про напоминания), а ни одна функция напоминаний не вызвана — ничего не создано. Вызови reminder_add (каждое напоминание отдельным вызовом; «завтра» без времени — 09:00) или reminder_list, если он спрашивает, что стоит, и ответь по результату. Не хватает даты — коротко спроси.';
   return '';
+}
+// 10.12 (real chat): «O'betga rasxod 50 000 so'm yozib qo'y» → «Hammasi o'z joyida yozildi!» with no wallet_add, and the
+// balance in that answer came from old messages (with a $100 row he had already deleted in the wallet). One «check
+// yourself» was not enough: the AI repeated the same text. So a request to WRITE money gets the functions FORCED
+// (functionCallingConfig ANY) on the second pass — the AI cannot answer in words until a function has run.
+const W_AMOUNT = /\d[\d\s.,]*\s*(ming|минг|мин(?=[\s.,]|$)|тысяч|тыс(?=[\s.,]|$)|k\b|mln|млн|million|миллион|so'?m|сум|сўм|сом|\$|dollar|доллар|usd)|\$\s?\d|\d{4,}|\d{1,3}([\s.,]\d{3})+/i;
+const W_VERB = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|потрат|заплат|купил|ушло|ушл[оа]|sarfla|сарфла|to'?ladim|тўладим|толадим|ketdi|кетди|ayirib|айириб|ayir|qo'?sh|қўш|almash|алмаш|ayirboshla|обмен|поменял|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|записать|внеси|hamyon|ҳамён|хамён|кошел[её]к|obed|обед|o'?bet|ужин|uzhin|ujin|tushlik|кечки|kechki|otel|отел|гостиниц|mehmonxona|taksi|такси|benzin|бензин)/i;
+export function walletAsk(qText: string) {
+  const q = normQ(qText);
+  if (/\?\s*$/.test(q.trim()) || /(qancha|сколько|нечта|nechta|канча|қанча|отч[её]т|hisobot|итог|report|ko'?rsat|покажи)/i.test(q)) return false;
+  return W_AMOUNT.test(q) && W_VERB.test(q);
+}
+/** the functions the second pass is FORCED to call (empty = no forcing): money to write, a reminder to make */
+export function forceFor(qText: string, text: string, used: string[], wallet: string[], remind: string[]) {
+  if (/\?\s*$/.test(String(text || '').trim())) return [];
+  if (walletAsk(qText) && !used.some(u => /^(wallet_|trip_)/.test(u))) return wallet;
+  if (ASK_REMIND.test(normQ(qText)) && !used.some(u => /^(reminder_|routine_)/.test(u))) return remind;
+  return [];
+}
+export function walletClaim(qText: string, text: string, used: string[]) {
+  if (/\?\s*$/.test(String(text || '').trim())) return '';
+  if (!walletAsk(qText) || used.some(u => /^(wallet_|trip_)/.test(u))) return '';
+  return 'Он просит ЗАПИСАТЬ деньги в кошелёк (расход / приход / обмен), а wallet_add не вызван — запись НЕ появилась, и он её не увидит в 👛 Hamyon. Вызови wallet_add СЕЙЧАС (по одному вызову на каждую сумму; «obed / o\'bet / обед» → Еда; обмен валюты — два вызова: расход в одной валюте и приход в другой) и ответь по результату функции: номер #… и остаток бери только из него. Остатки и суммы из прошлых сообщений НЕ бери — записи он мог удалить или исправить сам в приложении.';
 }
 // «I can't» about what the bot CAN do: files from the notebook, voice answers
 const CANT_FILE = /(fayl|pdf|hujjat|prays\S*|файл|пдф|документ|прайс\S*)[^.\n]{0,60}(yubora olmayman|jo'?nata olmayman|tashlay olmayman|yuborolmayman|imkoni(yatim)? yo'?q|не могу (отправ|присл|скин)|не умею (отправ|присл))|(yubora olmayman|jo'?nata olmayman|не могу (отправить|прислать)|не умею (отправлять|присылать))[^.\n]{0,60}(fayl|pdf|hujjat|prays|файл|пдф|документ|прайс)/i;

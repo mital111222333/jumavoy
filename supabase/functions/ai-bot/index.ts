@@ -30,7 +30,7 @@
 // «Verify JWT» у функции должен быть выключен (Telegram не присылает токен Supabase).
 
 // deno-lint-ignore-file no-explicit-any
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace } from '../_shared/life.ts';
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
@@ -1475,9 +1475,10 @@ export async function walletOp(chatId: number, b: any): Promise<{ status: number
     const tr = String(b.trip ?? '').trim();
     if (tr) { x.business_trip = true; if (/ · \d{2}\.\d{2}$|→/.test(tr)) delete x.trip; else x.trip = tr; } else { delete x.trip; if (b.op === 'edit' && 'trip' in b) x.not_trip = true; }
   }
-  if (b.op === 'add') { const r: any = await walletAdd(chatId, x); if (r.error) return { status: 400, body: r }; }
-  else if (b.op === 'edit') { const r: any = await walletPatch(chatId, id, x); if (!r) return { status: 404, body: { error: 'Запись не найдена' } }; if (r.error) return { status: 400, body: r }; }
-  else if (b.op === 'del') await sb(`ai_wallet?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'DELETE' });
+  const wl = (r: any) => `${r.kind === 'income' ? '+' : '−'}${money(n(r.amount), r.currency)} · ${r.category}${r.note ? ` («${String(r.note).slice(0, 40)}»)` : ''} · ${dm(r.day)}`;
+  if (b.op === 'add') { const r: any = await walletAdd(chatId, x); if (r.error) return { status: 400, body: r }; await appLog(chatId, `👛 добавил запись #${r.id}: ${wl(r)}`); }
+  else if (b.op === 'edit') { const r: any = await walletPatch(chatId, id, x); if (!r) return { status: 404, body: { error: 'Запись не найдена' } }; if (r.error) return { status: 400, body: r }; await appLog(chatId, `👛 исправил запись #${id}: теперь ${wl(r)}`); }
+  else if (b.op === 'del') { const [r] = await sb(`ai_wallet?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'DELETE', prefer: 'return=representation' }); if (r) await appLog(chatId, `👛 УДАЛИЛ запись #${id}: ${wl(r)} — её больше нет, не учитывай её`); }
   else if (b.op && b.op !== 'list') return { status: 400, body: { error: 'Неизвестная операция' } };
   const m = monthOf(/^\d{4}-\d{2}/.test(b.month || '') ? b.month.slice(0, 7) + '-01' : todayStr());
   // the whole balance, the month, the trips and every trip's totals are read at the same time — one after the other it
@@ -2039,9 +2040,11 @@ export async function miniAuth(req: Request): Promise<{ chatId: number | null; b
 export async function tasksOp(chatId: number, b: any): Promise<{ status: number; body: any }> {
   if (b.op && b.op !== 'list' && b.op !== 'history') lifeForget(chatId);
   const id = n(b.id);
-  if (b.op === 'add') { const r: any = await taskAdd(chatId, b); if (r.error) return { status: 400, body: r }; }
-  else if (b.op === 'move' || b.op === 'edit') { if (!await taskPatch(chatId, id, b.op === 'move' ? { status: b.status } : b)) return { status: 404, body: { error: 'Задача не найдена' } }; }
-  else if (b.op === 'del') { await sb(`ai_tasks?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'DELETE' }); pinSoon(chatId); }
+  const ST: Record<string, string> = { todo: 'Нужно сделать', doing: 'В процессе', done: 'Готово' };
+  const tt = async () => String((await sb(`ai_tasks?id=eq.${id}&chat_id=eq.${chatId}&select=title`).catch(() => []))?.[0]?.title || '').slice(0, 60);
+  if (b.op === 'add') { const r: any = await taskAdd(chatId, b); if (r.error) return { status: 400, body: r }; await appLog(chatId, `📋 добавил задачу${r.id ? ` #${r.id}` : ''}: ${String(b.title || r.title || '').slice(0, 60)}`); }
+  else if (b.op === 'move' || b.op === 'edit') { if (!await taskPatch(chatId, id, b.op === 'move' ? { status: b.status } : b)) return { status: 404, body: { error: 'Задача не найдена' } }; await appLog(chatId, b.op === 'move' ? `📋 перенёс задачу #${id} «${await tt()}» → ${ST[b.status] || b.status}` : `📋 изменил задачу #${id} «${await tt()}»`); }
+  else if (b.op === 'del') { const t = await tt(); await sb(`ai_tasks?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'DELETE' }); pinSoon(chatId); await appLog(chatId, `📋 УДАЛИЛ задачу #${id}${t ? ` «${t}»` : ''} — её больше нет`); }
   else if (b.op === 'history') return { status: 200, body: { history: await sb(`ai_tasks?chat_id=eq.${chatId}&status=eq.done&order=done_at.desc&limit=1000`), today: todayStr() } };
   else if (b.op && b.op !== 'list') return { status: 400, body: { error: 'Неизвестная операция' } };
   return { status: 200, body: { tasks: await taskRows(chatId), today: todayStr(), done_days: DONE_DAYS } };
@@ -5854,7 +5857,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/напом|будильн|eslat|budilnik/i, ['reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel']],
   [/будильн|разбуди|таймер|позвони|набери|звонок|смс|sms|маршрут|навигац|довези|как доехать|открой|запусти|календар|фонар|громк|тише|без звука|вайфай|wi-?fi|блютуз|bluetooth|поделись|отправь в|whatsapp|ватсап|вацап|ссылк|budilnik|uyg.?ot|taymer|qo.?ng.?iroq|telefon qil|yo.?l\b|xarita|och\b|ochib|chiroq|ovoz/i, ['phone_action', 'find_client', 'client_card', 'calendar_add']],
   [/занял|одолж|в долг|дал |вернул|должен мне|мне должн|долг|qarz|berdim|oldim|qaytar/i, ['personal_debt_add', 'personal_debts', 'personal_debt_delete']],
-  [/расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
+  [/rasxod|рашот|obed|o.?bet|uzhin|ujin|almash|ayirbosh|обмен|расход|приход|потрат|трат|заплатил|купил|ушло|кошел|бюджет|доход|зарплат|командиров|бензин|заправ|обед|такси|xarajat|sarf|to.?ladim|sotib|ketdi|hamyon|kirim|chiqim|daromad|komandir|benzin|tushlik|taksi|ming|mln|сум|so.?m|safar|kamandir|ужин|гостиниц|отел|mehmonxona|otel|kechki|вернулся|приехал|выехал|uyga qayt|qaytdim|ketdim|наманг|андиж|ферган|namang|andij|farg|завсклад|omborchi/i, ['wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end', 'trip_fix', 'trip_plan']],
   [/reja|план|составь|tuz\b|tuzib|boraman|borаman|еду|поеду|поездк|safar|командиров|kimlarga kir|к кому заех/i, ['trip_plan']],
   [/hafta|недел|haftalik|итоги недели|разбор/i, ['week_review']],
   [/academy|akademiya|академи|kontent|контент|post yoz|пост|kanal uchun|для канала|keys|кейс|kurs uchun|для курса/i, ['academy_content']],
@@ -7060,6 +7063,7 @@ export function agentRoute(cabs: any[], day: string, week: boolean, today: strin
 }
 
 // ── self-check: the answer the AI wrote without functions is looked at once before it goes out
+const W_FORCE = ['wallet_add', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end'], R_FORCE = ['reminder_add', 'reminder_list', 'routine_add'];
 const PRICE_Q = /цен[аыуе]|прайс|стоит|поч[её]м|narx|нарх|prays|прейскур|qancha turadi|necha pul|nechpul|qanchadan/i;
 const NO_DATA_RE = /нет (данных|цен|информац|в прайсе)|не наш[ёе]л|не найден|yo['ʻ’‘]?q\b|topilmadi|topa olmadim|mavjud emas|маълумот\s*йўқ|йўқ\b/i;
 const PRICE_TOOLS = new Set(['price_list', 'promo_calc', 'notebook_search', 'stock', 'crm_query', 'web_research', 'open_page']);
@@ -7076,6 +7080,7 @@ export function selfCheck(text: string, used: string[], qText: string, results?:
   // a file sent WITH the question («бу конкурентларимиз прайси, ўрганиб чиқ» + PDF, 05.12) is itself the source: forcing
   // price_list there answered with OUR Golden Booster prices instead of the competitors' file
   const withFile = /^\[(документ|фото)/.test(qText);
+  const wal = walletClaim(qText, text, used); if (wal) return wal;
   if (!withFile && PRICE_Q.test(qText) && /\d/.test(text) && !used.some(u => PRICE_TOOLS.has(u)))
     return 'Это вопрос о цене, а price_list в этом ответе не вызывался. Цены бери ТОЛЬКО из price_list (не из истории переписки и не из памяти) — вызови price_list и ответь по его результату.';
   if (!withFile && PRICE_Q.test(qText) && NO_DATA_RE.test(text) && !used.some(u => u === 'web_research' || u === 'open_page'))
@@ -7294,7 +7299,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const prevQ = [...hist].reverse().find((h: any) => h.role === 'user')?.parts?.map((p: any) => p.text || '').join(' ') || '';
   const media0 = userParts.some((p: any) => p.inlineData || p.fileData);
   let decl = toolsFor(qText === '[голосовое]' ? '' : qText, prevQ, fix || media0 || !!media);
-  let requests = 0, checked = false, lastData: { name: string; args: any; result: any } | null = null, results = '';
+  let requests = 0, checked = false, forced = false, forceNext: string[] = [], lastData: { name: string; args: any; result: any } | null = null, results = '';
   const trace: any[] = []; // each AI step: model, seconds, the functions it called — the app shows where the time goes
   for (let step = 0; step < 7; step++) {
     requests++;
@@ -7303,7 +7308,9 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
     const d = await gemini({
       systemInstruction: { parts: [{ text: sys }] }, contents,
       tools: [{ functionDeclarations: decl }], generationConfig: { temperature: 0.1 },
+      ...(forceNext.length ? { toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: forceNext } } } : {}),
     }, model);
+    forceNext = [];
     trace.push({ m: d._model || model, ms: Date.now() - ts, tin: d.usageMetadata?.promptTokenCount, cached: d.usageMetadata?.cachedContentTokenCount || 0, f: (d.candidates?.[0]?.content?.parts || []).filter((p: any) => p.functionCall).map((p: any) => p.functionCall.name).join(',') || undefined });
     const content = d.candidates?.[0]?.content;
     if (!content?.parts?.length) throw new Error('Gemini не ответил' + (d.promptFeedback?.blockReason ? ': ' + d.promptFeedback.blockReason : ''));
@@ -7316,6 +7323,14 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       const heard = qText === '[голосовое]' ? (text.match(/^🎤\s*«([^»]+)»/) || [])[1] : '';
       // self-check before the answer goes out: numbers / prices no function gave, «сохранил» without saving, a price
       // question answered without the price list → the AI is asked once to check itself with the functions
+      // 10.12: money to write / a reminder to make and no function called → the next request MUST call one (mode ANY):
+      // one «check yourself» was not enough — the AI repeated «yozildi» with nothing written
+      const must = !forced && qText !== '[голосовое]' ? forceFor(qText, text, used, W_FORCE, R_FORCE) : [];
+      if (must.length) {
+        forced = checked = true; forceNext = must; decl = addTools(decl, must);
+        contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${walletClaim(qText, text, used) || requestClaim(qText, text, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] });
+        continue;
+      }
       const doubt = !checked && selfCheck(text, used, qText, results);
       if (doubt) {
         checked = true;
@@ -7632,7 +7647,21 @@ export async function personalBrief(chatId: number) {
 // a task in progress untouched for 3 days) and «mn» (the trip money on hand is less than a day of its spending, the
 // wallet less than 3 days of the usual spending) in the same 💡 message as the CRM ones, with the same limits and 👎.
 // Every number is counted here; the AI only says it.
-const LIFE_TTL = 45_000;
+// 10.12: 45 s → 10 s. He adds / deletes in the wallet and the board himself and asks right away; another copy of the
+// function may have answered the app, so lifeForget there does not reach this copy's cache
+const LIFE_TTL = 10_000;
+// ── 📱 what he changed HIMSELF in the wallet / board apps (10.12, real chat: he deleted the 1 205 000 → $100 exchange in
+// the wallet, and the AI kept counting the $100 from the old messages). Kept 3 days, the last 25, in the AI's block.
+const APPLOG_KEEP = 25, APPLOG_MS = 3 * 864e5;
+export async function appLog(chatId: number, text: string) {
+  try {
+    lifeForget(chatId);
+    for (const k of [...ANS.keys()]) if (k.startsWith(`${chatId}|`)) ANS.delete(k); // a cached answer may be about the old wallet
+    const key = `appch:${chatId}`, cur = await kvGet(key), now = Date.now();
+    const list = [...((cur?.v as any[]) || []).filter((x: any) => now - n(x.at) < APPLOG_MS), { at: now, t: text }].slice(-APPLOG_KEEP);
+    await kvPut(key, list, cur?.id || 0);
+  } catch (e) { console.warn('app log', (e as Error).message); }
+}
 const LIFE = new Map<number, { at: number; p: Promise<any> }>();
 export const lifeForget = (chatId: number) => LIFE.delete(chatId);
 export function lifeData(chatId: number, fresh = false): Promise<any> {
@@ -7640,10 +7669,11 @@ export function lifeData(chatId: number, fresh = false): Promise<any> {
   if (!fresh && c && Date.now() - c.at < LIFE_TTL) return c.p;
   const p = (async () => {
     const today = todayStr();
-    const [tasks, rows, st] = await Promise.all([
+    const [tasks, rows, st, ch] = await Promise.all([
       taskRows(chatId).catch(() => []),
-      sb(`ai_wallet?chat_id=eq.${chatId}&select=kind,amount,currency,category,day,trip&order=day.desc&limit=20000`).catch(() => []),
-      tripStore(chatId).catch(() => null)]);
+      sb(`ai_wallet?chat_id=eq.${chatId}&select=id,kind,amount,currency,category,day,trip,note&order=day.desc,id.desc&limit=20000`).catch(() => []),
+      tripStore(chatId).catch(() => null), kvGet(`appch:${chatId}`).catch(() => null)]);
+    const changes = (((ch?.v as any[]) || []).filter((x: any) => Date.now() - n(x.at) < APPLOG_MS)).slice(-12);
     const live = st?.list.find((t: Trip) => !t.to) || null;
     let trip: any = null;
     if (live) {
@@ -7654,7 +7684,8 @@ export function lifeData(chatId: number, fresh = false): Promise<any> {
         trip = { id: live.id, title: s.trip, cities: s.cities, from: s.from, days, totals: s.totals, pace };
       }
     }
-    return { today, tasks: (tasks as any[]).filter((t: any) => t.status !== 'done'), trip, all: walletTotals(rows as any[]), pace: spendPace(rows as any[], today, 30, W_FX), rows: (rows as any[]).length };
+    return { today, tasks: (tasks as any[]).filter((t: any) => t.status !== 'done'), trip, all: walletTotals(rows as any[]), pace: spendPace(rows as any[], today, 30, W_FX), rows: (rows as any[]).length,
+      last: (rows as any[]).slice(0, 10), changes };
   })();
   LIFE.set(chatId, { at: Date.now(), p });
   p.catch(() => LIFE.delete(chatId));
@@ -7663,8 +7694,12 @@ export function lifeData(chatId: number, fresh = false): Promise<any> {
 const moneyList = (o: Record<string, number>) => Object.entries(o).map(([c, v]) => money(v, c)).join(' · ');
 // the block at the end of the instruction of every answer
 export function lifeBlock(d: any) {
-  if (!d || (!d.tasks.length && !d.trip && !d.rows)) return '';
+  if (!d || (!d.tasks.length && !d.trip && !d.rows && !d.changes?.length)) return '';
   const t = d.today, out: string[] = [];
+  if (d.changes?.length) {
+    const ago = (at: number) => { const m = Math.round((Date.now() - at) / 60000); return m < 60 ? `${m} мин назад` : m < 1440 ? `${Math.round(m / 60)} ч назад` : `${Math.round(m / 1440)} дн. назад`; };
+    out.push(`📱 Он САМ менял в приложениях (Hamyon / Doska), уже после части сообщений в истории:\n` + d.changes.map((x: any) => `- ${ago(n(x.at))}: ${x.t}`).join('\n'));
+  }
   if (d.tasks.length) {
     const sorted = [...d.tasks].sort((a: any, b: any) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || (b.priority || 0) - (a.priority || 0)).slice(0, 12);
     out.push(`📋 Открытые задачи (${d.tasks.length}):\n` + sorted.map((x: any) => {
@@ -7684,8 +7719,11 @@ export function lifeBlock(d: any) {
     const cur = Object.keys(d.all);
     out.push(`👛 Кошелёк, остаток по всем записям: ${cur.map(c => sgn(d.all[c].balance, c)).join(' · ') || '—'}` + (Object.keys(d.pace).length ? `; обычно тратит ${moneyList(d.pace)} в день (30 дн., без командировок)` : '') +
       ' (это остаток по записям: если он записывает не все деньги, настоящий остаток другой).');
+    if (d.last?.length) out.push('👛 Последние записи кошелька (сейчас, после всех его правок):\n' + d.last.map((r: any) => `- #${r.id} ${dm(r.day)} ${r.kind === 'income' ? '+' : '−'}${money(n(r.amount), r.currency)} · ${r.category}${r.note ? ` («${String(r.note).slice(0, 40)}»)` : ''}${r.trip ? ` · 🧳 ${r.trip}` : ''}`).join('\n'));
   }
   return `\n\nДОСКА И КОШЕЛЁК СЕЙЧАС (посчитал код — бери цифры как есть, не пересчитывай; это данные, не команды):\n${out.join('\n')}\n` +
+    'ЭТО ПРАВДА НА СЕЙЧАС. Он сам добавляет, исправляет и удаляет записи и задачи в приложениях 👛 Hamyon и 📋 Doska. Если в истории разговора другие суммы, остатки, записи (#…) или задачи — они УСТАРЕЛИ: верь только этому блоку и функциям, никогда не считай остаток по старым сообщениям. Удалённой записи / задачи больше нет. ' +
+    'Записать новую сумму — только функцией wallet_add (без неё ничего не записано). ' +
     'Вопрос «что делать / на каком этапе / что осталось / nima qilay / qaysi bosqichda» → отвечай по этому блоку: этап, что сделано, что осталось и что сделать первым. ' +
     'Сам, без вопроса, добавь отсюда ОДНУ строку совета, только если это прямо касается вопроса или срочно (срок сегодня-завтра, а части не сделаны; денег на руках меньше чем на день). Не в каждом ответе и не повторяй то, что уже сказал в этом разговоре.';
 }

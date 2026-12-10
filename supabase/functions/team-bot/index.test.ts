@@ -954,6 +954,19 @@ Deno.test('03.12 off-report messages, other client, voice mode, a reminder asked
   eq(H.requestClaim('ertaga eslat', 'Soat nechada eslatay?', []), '');
   ok(H.requestClaim('Хар куни соат 13:00 да манга хотиним учун тайёр текст берасан', 'Kelishdik, aka!', []).includes('routine_add'), 'a daily job asked, none scheduled');
   eq(H.requestClaim('har kuni qancha sotyapmiz', 'Kuniga $2 000', ['agents_overview']), '', 'a question about daily numbers is no schedule');
+  // 10.12 (real chat): money to write, nothing written → the second pass is FORCED to call wallet_add
+  const WF = ['wallet_add'], RF = ['reminder_add'];
+  ok(H.walletClaim("O'betga rasxod 50 000 so'm yozib qo'y.", "Hammasi o'z joyida yozildi!", []), 'wallet write asked, nothing written');
+  eq(H.forceFor("O'betga rasxod 50 000 so'm yozib qo'y.", "Hammasi o'z joyida yozildi!", [], WF, RF), WF);
+  eq(H.forceFor('Rasxod obedga 50 000', 'Yozdim', [], WF, RF), WF);
+  eq(H.forceFor('Расход на отель 300000 сум', '✍️ Записал #36', ['wallet_add'], WF, RF), []);
+  eq(H.forceFor("Juma kassa hisobini so'm bilan 1 205 000 ni ayirasan, dollarga qo'shib qo'yasasan 100 dollar", 'Bajarildi', [], WF, RF), WF);
+  eq(H.forceFor("hamyonda qancha qoldi?", 'Qoldiq 65 000', [], WF, RF), [], 'a question is no write');
+  eq(H.forceFor("bu oy qancha sarfladim", 'Jami 2 435 000', [], WF, RF), [], 'a report is no write');
+  eq(H.forceFor('obedga 50 ming', 'Qaysi bo\'limga yozay?', [], WF, RF), [], 'a question back is fine');
+  eq(H.forceFor('Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.', "Xo'p, eslatma qo'shib qo'ydim.", [], WF, RF), RF);
+  ok(H.actionClaim('Hammasi o\'z joyida yozildi!', [], new Set(['wallet_add'])), '«yozildi» is a claim');
+  eq(H.actionClaim('Hamma ishlarimiz o\'z joyida, Said aka.', [], new Set(['wallet_add'])), '', 'small talk is no claim');
   ok(H.actionClaim("⏰ Esalatib qo'yaman 30.11, 15:28: aksiya (#25)", [], new Set(['reminder_add'])), 'the copied typo is a claim too');
   ok(H.actionClaim('Har kuni 13:00 da yangi matn tayyorlab tashlab turaman.', [], new Set(['routine_add'])), 'a promise of a daily job');
 });

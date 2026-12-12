@@ -222,8 +222,31 @@ async function loadDBNow() {
   // everything the platform holds, as it is — crm_explore / crm_query read any section from here
   (db as any).raw = { crm: crm?.state || null, snap: ws?.snap || null, linko_fast: fast?.data || null, linko_extra: extra?.data || null, inst: inst || null };
   DBC = { at: Date.now(), db };
+  saveDbMeta(db);
   return db;
 }
+// ── a cold start no longer waits for the CRM data (12.12.2026). Real answers: a fresh function instance (the first
+// question after a pause, often only 2 minutes) waited ~2,4 s for GitHub before the AI even started — also for the
+// wallet, reminders and tasks, which never read the CRM. The system prompt needs only the agents and three dates: they
+// are kept in kv «db_meta» after every load. quickDB() returns that light copy at once (the full load goes on in the
+// background); ask() waits for the full data only when the AI calls a function that reads it (see needsCrm).
+let META_SAVED = '';
+function saveDbMeta(db: any) {
+  if (!sbOn() || db?.meta?.data_error) return;
+  const m = { agents: db.agents || [], meta: { orders_history_from: db.meta?.orders_history_from || null, orders_history_to: db.meta?.orders_history_to || null, linko_updated: db.meta?.linko_updated || null } };
+  const s = JSON.stringify(m); if (s === META_SAVED) return; META_SAVED = s;
+  const p = kvGet('db_meta').then(r => kvPut('db_meta', m, r?.id || 0)).catch(e => console.warn('db_meta', (e as Error).message));
+  const rt = (globalThis as any).EdgeRuntime; if (rt?.waitUntil) rt.waitUntil(p);
+}
+export async function quickDB(): Promise<any> {
+  if (DBC || DB_LOADING || !sbOn() || env('QUICK_DB') === 'off') return loadDB();
+  const full = refreshDB();
+  const m = await Promise.race([kvGet('db_meta').catch(() => null), full.then(() => null)]);
+  if (DBC || !m?.v?.meta) return full; // the full data came first, or no light copy yet
+  return { agents: m.v.agents || [], meta: { ...m.v.meta }, _lazy: full };
+}
+// a function that never reads the CRM data (declared as run(_db, …)) runs with the light copy; every other one waits
+export const needsCrm = (name: string) => !NO_CRM.has(name) || !/^(async\s+)?run\s*\(\s*_/.test(String(TOOLS[name]?.run || ''));
 // when the data cannot be read: ask GitHub whose token it is, whether the repo is visible and whether files can be read
 async function tokenDiagnosis() {
   try {
@@ -4229,6 +4252,10 @@ Object.assign(TOOLS, {
       // shown, but marked as not the exact product
       const missing = a.product ? priceMissing(pl.rows, String(a.product)) : [];
       if (missing.length && rows.length && priceLines(nb, String(a.product)).length) rows = [];
+      // another brand (12.12 control test: «Valvoline 5W-30» showed nine MITAL 5W-30 rows): no word of the question is a brand
+      // of our price list and a word is missing from it → not our product; a misheard series («mitanol icx fors») still has our brand
+      const ours = new Set(pl.rows.flatMap((r: any) => [priceKey(r.name)[0], ...priceKey(r.section || '')]).filter((w: string) => w && /^[a-z]{3,}$/.test(w)));
+      if (missing.length && rows.length && !priceKey(String(a.product)).some(w => ours.has(w))) rows = [];
       // with several price lists the answer names the file (and date) each shown row came from, not just the newest one
       const src = [...new Set(rows.slice(0, 40).map((r: any) => r.source).filter(Boolean))], dts = [...new Set(rows.slice(0, 40).map((r: any) => r.date).filter(Boolean))];
       if (rows.length || !a.product) return { source: src.join(', ') || pl.source, date: dts.length === 1 ? dts[0] : rows.length ? undefined : pl.date, product: a.product || undefined, found: rows.length, rows: rows.slice(0, 40), not_in_price: missing.length && rows.length ? missing : undefined };
@@ -4372,9 +4399,9 @@ export function priceKey(s: any) {
     .replace(/(\d+(?:[.,]\d+)?)\s*(?:l|ltr|lt|litr\w*)\b\.?/g, '$1l');
   // brands and series as they are said or misheard: «метанол» = Mitanol, «икс форс» = X-Force, «декстрон» = Dexron
   t = t.replace(/\b(m[ie]t[ao]n[ao]l\w*|mitonol\w*|mytanol\w*)\b/g, 'mitanol')
-    .replace(/\b(x|iks|eks|s|es|m|em)\s*-?\s*(force|fors|fors\w*)\b/g, (_m, a) => (({ iks: 'x', eks: 'x', es: 's', em: 'm' } as any)[a] ?? a) + 'force')
+    .replace(/\b(x|iks|icx|ix|eks|s|es|m|em)\s*-?\s*(force|fors|fors\w*)\b/g, (_m, a) => (({ iks: 'x', icx: 'x', ix: 'x', eks: 'x', es: 's', em: 'm' } as any)[a] ?? a) + 'force')
     .replace(/\b(d[ei]k?str?on|dekstron|deksron|dexron)\b/g, 'dexron').replace(/\b(antifri[sz]\w*|antifreeze)\b/g, 'antifreeze')
-    .replace(/\b(sin|syn)\s*-?\s*(gear|gir)\b/g, 'syngear').replace(/\bturbo\w*\b/g, 'turbo');
+    .replace(/\b(sin|syn)\s*-?\s*(gear|gir)\b/g, 'syngear').replace(/\bturbo\w*\b/g, 'turbo').replace(/\b(dizel\w*|dizil\w*|diesel)\b/g, 'diesel');
   t = t.replace(/\bgb\b/g, 'golden booster').replace(/\bleman\b/g, 'liman').replace(/\bdelfin\b/g, 'delpin').replace(/\bbu+ster\b/g, 'booster')
     .replace(/\b(qizil|kizil|krasn\w*|red)\b/g, 'red').replace(/\b(binafsha\w*|siyox\w*|siyoh\w*|fiolet\w*|purpur\w*|purple)\b/g, 'purple')
     .replace(/\b(gibrid\w*|hybrid)\b/g, 'hybrid').replace(/\b(yashil|zelen\w*)\b/g, 'green');
@@ -7358,6 +7385,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       let result: any;
       const tf = Date.now();
       try {
+        if (db?._lazy && TOOLS[name] && needsCrm(name)) { progress?.('Загружаю данные CRM'); db = await db._lazy; }
         result = !TOOLS[name] ? { error: 'нет такой функции' }
           : db.meta.data_error && !NO_CRM.has(name) ? { error: db.meta.data_error } // no CRM data → say so, never answer with zeros
           : await TOOLS[name].run(db, args, { chatId, media, app, actions });
@@ -8761,7 +8789,7 @@ async function handle(u: any) {
     const convP = voice ? heardP.then(h => h ? convContext(chatId, stripWake(h)) : '') : !doc && !photo && text ? convContext(chatId, text) : undefined;
     convP?.catch(() => {});
     const tw = Date.now();
-    const [db, media] = await Promise.all([loadDB(), mediaP, getHistory(chatId), memoryOf(chatId), skillsOf(chatId), placed]);
+    const [db, media] = await Promise.all([quickDB(), mediaP, getHistory(chatId), memoryOf(chatId), skillsOf(chatId), placed]);
     const waitMs = Date.now() - tw;
     const heard0 = await heardP;
     if (voice && heard0 === '') return await finish('🎤 Не расслышал. Повторите, пожалуйста, или напишите текстом.');

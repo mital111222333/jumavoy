@@ -227,6 +227,13 @@
   .sheet-btn { display: block; width: 100%; height: 48px; margin-top: 12px; border: 0; border-radius: 12px; background: #2c2c2e; color: var(--blue); font-size: 16px; }
   .empty { padding: 28px 8px; text-align: center; color: var(--text2); }
 
+  /* 📞 the APK is only for calls now (12.12.2026): the chat lives in Telegram */
+  .calls { position: fixed; inset: 0; z-index: 60; overflow-y: auto; background: #000; padding: calc(var(--top) + 18px) 16px calc(var(--bot) + 28px); }
+  .calls h1 { margin: 0 4px 4px; font: 700 32px/1.15 "SF Pro Display", -apple-system, "Google Sans", Roboto, system-ui, sans-serif; letter-spacing: -.01em; }
+  .calls .lead { margin: 0 4px 6px; color: var(--text2); font-size: 15px; line-height: 1.4; }
+  .calls .sheet-btn.main { background: var(--blue); color: #fff; font-weight: 600; }
+  .calls .quiet { display: block; margin: 22px auto 0; border: 0; background: none; color: var(--text3); font-size: 14px; }
+
 
   /* small sheets: editors */
   .sheet.small .sheet-card { height: auto; max-height: calc(100% - var(--top) - 40px); }
@@ -430,7 +437,7 @@
 </div>
 
 <script>
-const WEB_VERSION = '2026.12.09-1';
+const WEB_VERSION = '2026.12.12-1';
 const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/ai-bot/app';
 const $ = id => document.getElementById(id);
 const store = {
@@ -509,7 +516,7 @@ function showApp(on) {
   for (const id of ['head', 'log', 'foot']) $(id).classList.toggle('hidden', !on);
 }
 $('linkBtn').onclick = () => {
-  if (takeLink($('link').value)) { $('setupErr').textContent = ''; showApp(true); start(); }
+  if (takeLink($('link').value)) { $('setupErr').textContent = ''; enterApp(); }
   else $('setupErr').textContent = 'Это не та ссылка. Скопируйте всю ссылку из ответа бота на /app.';
 };
 $('link').addEventListener('keydown', e => { if (e.key === 'Enter') $('linkBtn').click(); });
@@ -517,7 +524,7 @@ $('link').addEventListener('keydown', e => { if (e.key === 'Enter') $('linkBtn')
 addEventListener('hashchange', () => {
   if (!takeLink(location.hash)) return;
   history.replaceState(null, '', location.pathname + location.search);
-  showApp(true); start();
+  enterApp();
 });
 
 // ── chat log (kept on the phone) ──
@@ -1703,9 +1710,60 @@ function tgSetup() {
   });
 }
 tgSetup();
-if (creds().key) { showApp(true); start(); } else showApp(false);
+// ── 📞 the APK is only for calls (12.12.2026). Two clients meant twice the work and twice the bugs, and the answers in
+// the APK were not faster: the time is spent on the server, the same as in Telegram. So the chat is Telegram only and
+// the app keeps what Telegram cannot do — alarms and reminders that ring like a phone call. Reminders are still set in
+// Telegram («напомни в 15:00 …», «uyg'ot 6:30»): the app takes them from the server (Calls.java) and rings.
+// «Старый чат» below is kept only for a day when Telegram does not open.
+const BOT_URL = 'https://t.me/MitalAI_bot';
+const CALLS_ONLY = !!(C && N && !TG && !PANEL) && sessionStorage.getItem('oldChat') !== '1';
+const openTelegram = () => { location.href = BOT_URL; };
+function callsView() {
+  showApp(false); $('setup').classList.add('hidden');
+  let v = $('callsView');
+  if (!v) { v = el('div', 'calls'); v.id = 'callsView'; document.body.append(v); }
+  let cs = null, list = [];
+  try { cs = JSON.parse(C.status()); } catch {}
+  try { list = C.upcoming ? JSON.parse(C.upcoming() || '[]') : []; } catch {}
+  const now = Date.now(), soon = list.filter(x => x && x.at > now - 60e3).sort((a, b) => a.at - b.at).slice(0, 5);
+  const hm = ms => new Date(ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  v.innerHTML = '';
+  const h = el('h1', '', 'JUMAVOY · Звонки'); const lead = el('p', 'lead', 'Здесь только будильники и напоминания звонком. Спрашивать и ставить напоминания — в Telegram: «напомни в 15:00 …», «uyg\'ot 6:30».');
+  v.append(h, lead);
+  const rows = [];
+  if (cs) {
+    const ok = (b, y, n) => [b ? y : n, b ? 'ok' : 'no'];
+    rows.push(['📞 В будильнике', `${cs.count} шт.${cs.synced ? ', обновлено ' + new Date(cs.synced).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''}`, 'ok'],
+      ['Экран звонка поверх блокировки', ...ok(cs.fullScreen, 'разрешён', 'запрещён')], ['Уведомления', ...ok(cs.notify, 'разрешены', 'запрещены')],
+      ['Точное время', ...ok(cs.exact, 'да', 'нет')], ['Без экономии батареи', ...ok(cs.battery, 'да', 'нет')]);
+  }
+  const g = el('div', 'group');
+  for (const [k, val, cls] of rows) { const r = el('div', 'row'); r.append(el('div', 'main', k), el('div', 'val ' + cls, val)); g.append(r); }
+  if (rows.length) { v.append(el('div', 'group-title', 'Состояние'), g); }
+  if (soon.length) {
+    const s = el('div', 'group');
+    for (const x of soon) { const r = el('div', 'row'); r.append(el('div', 'main', (x.wake ? '⏰ ' : '🔔 ') + (x.text || 'Напоминание')), el('div', 'val', hm(x.at))); s.append(r); }
+    v.append(el('div', 'group-title', 'Ближайшие звонки'), s);
+  } else if (C.upcoming) v.append(el('div', 'group-title', 'Ближайших звонков нет'));
+  const btn = (text, fn, cls = '') => { const b = el('button', 'sheet-btn ' + cls, text); b.onclick = fn; v.append(b); return b; };
+  btn('💬 Открыть JUMAVOY в Telegram', openTelegram, 'main');
+  if (cs && (!cs.fullScreen || !cs.notify || !cs.exact || !cs.battery)) btn('📞 Разрешить звонки (по одному)', () => { C.fixSettings(); setTimeout(callsView, 1500); });
+  const tb = btn('🔔 Пробный звонок через 10 секунд', () => { C.test(); tb.textContent = 'Через 10 секунд позвонит — можно заблокировать экран'; });
+  btn('🔄 Обновить напоминания', () => { C.sync(); setTimeout(callsView, 3000); });
+  const old = el('button', 'quiet', 'Старый чат в приложении (если Telegram не открывается)');
+  old.onclick = () => { sessionStorage.setItem('oldChat', '1'); v.remove(); showApp(true); start(); };
+  v.append(old);
+}
+if (CALLS_ONLY) {
+  window.jumavoyAssist = openTelegram; // the assistant gesture / tile / icon menu → the Telegram chat
+  window.jumavoyAsk = () => openTelegram();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && $('callsView')) callsView(); });
+}
+function enterApp() { if (CALLS_ONLY) { callSync(); callsView(); setTimeout(callsView, 3000); } else { showApp(true); start(); } }
+if (creds().key && CALLS_ONLY) { callSync(); if (ASSIST || params.get('ask')) { history.replaceState(null, '', location.pathname); openTelegram(); } callsView(); setTimeout(callsView, 3000); }
+else if (creds().key) { showApp(true); start(); } else showApp(false);
 // the Android app calls this when the assistant gesture opens an already running app
-window.jumavoyAssist = () => { closeSheets(); if (!rec && !nativeOn) listen(); };
+if (!CALLS_ONLY) window.jumavoyAssist = () => { closeSheets(); if (!rec && !nativeOn) listen(); };
 // in the Android app the page comes from the phone itself (it opens without the internet) — no service worker there
 if ('serviceWorker' in navigator) {
   if (N) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});

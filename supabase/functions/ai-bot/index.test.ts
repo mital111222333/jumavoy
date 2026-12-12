@@ -1499,7 +1499,8 @@ D.test('price list: another brand is never shown as the asked one', async () => 
   const m = await M.TOOLS.price_list.run(null, { product: 'Mitanol ATF' }, ctx);
   assert(m.retry && m.raw_lines[0].line.startsWith('Mitanol ATF'), 'Mitanol ATF from its own file, not GB ATF: ' + JSON.stringify(m));
   const o = await M.TOOLS.price_list.run(null, { product: 'Mobil ATF' }, ctx);
-  eq(o.not_in_price, ['mobil'], 'marked'); assert(M.TPL.price_list(o).includes('Точно «Mobil ATF» в прайсе нет'), 'warned: ' + M.TPL.price_list(o));
+  // 12.12: a competitor's oil gets no MITAL rows at all (before: our ATF rows with «Точно … нет»), it goes to its market price
+  eq([o.found, o.rows.length, o.next], [0, 0, 'web_research'], 'Mobil ATF is not ours');
 });
 
 D.test('client base: facts from the chat, CRM link, replacement with history, search, delete, Excel via /baza', async () => {
@@ -3195,4 +3196,31 @@ D.test('12.12 real voice chat: «…Yana biror topshiriq bormi?» does not hide 
   await tgPost({ text: "Rasxod yozib qo'y, obedga 50 000 so'm, uzhinga 50 000 so'm." });
   assert(!reqs.some(r => r.toolConfig), 'nothing forced when every sum is written');
   GEM = () => say('ok');
+});
+
+Deno.test('12.12 cold start: the wallet, tasks and reminders do not wait for the CRM data; CRM functions do', () => {
+  for (const t of ['wallet_add', 'wallet_edit', 'task_add', 'reminder_add', 'price_list', 'remember']) eq(M.needsCrm(t), false, t + ' runs with the light copy');
+  for (const t of ['debtors', 'client_card', 'collect_today', 'agent_route', 'client_info']) eq(M.needsCrm(t), true, t + ' waits for the full data');
+});
+
+// the control test of prices (12.12.2026): the owner's real price lists from the bot's notebook (MITANOL 23.10 and
+// MITAL 30.10, saved 21.11) and the questions he really asks. Every price comes from the table by code, never from the AI.
+Deno.test('12.12 control test: real price lists, real questions', async () => {
+  const nb = JSON.parse(D.readTextFileSync(new URL('./fixtures/real_prices_2026-11-21.json', import.meta.url)));
+  const pl = async (q: string) => await M.TOOLS.price_list.run(null, { product: q }, { notebook: nb });
+  const pcs = async (q: string) => ((await pl(q)).rows || []).map((r: any) => r.piece);
+  eq(await pcs('Mitanol 5W-30'), [56.26, 45.95, 2118.81, 61.6, 49.77], 'Mitanol 5W-30: S-Force and X-Force, every volume');
+  eq(await pcs('mitanol 5w30 4 litr'), [45.95, 49.77], '4 litres only');
+  eq(await pcs('метанол 5 на 30'), [56.26, 45.95, 2118.81, 61.6, 49.77], 'spoken «метанол 5 на 30»');
+  eq(await pcs('Mitanol X-Force 5W30'), [61.6, 49.77], 'X-Force only');
+  const icx = await pl('mitanol icx fors 5w40');
+  eq(icx.rows.map((r: any) => r.piece), [59.39, 48.01], 'misheard «icx fors» = X-Force'); eq(icx.not_in_price, undefined, 'no «not in price» note for a misheard series');
+  eq(await pcs('Mitanol dizel 15w40'), [194.74], 'dizel = the DIESEL OIL section');
+  eq(await pcs('GB qizil 5w30'), [31.81], 'GB red 5W-30');
+  eq(await pcs('Liman ATF'), [32.34], 'Liman ATF');
+  eq(await pcs('ECO FILTER Nexia'), [1.53], 'a filter');
+  const v = await pl('Valvoline 5W-30');
+  eq([v.found, v.next], [0, 'web_research'], 'a competitor is never answered with MITAL prices');
+  const f = await pl('Mitanol 5W-50');
+  assert(f.found === 0 && f.same_brand, 'our brand, no such oil → «нет в прайсе» with similar ones, no web search');
 });

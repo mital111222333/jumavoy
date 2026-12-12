@@ -74,6 +74,8 @@ public class Calls {
       return o.toString();
     } catch (Exception e) { return "{}"; }
   }
+  /** the calls screen (12.12): the coming calls as the server gave them [{id, at, text, say, wake}] */
+  @JavascriptInterface public String upcoming() { return prefs(ctx).getString("list", "[]"); }
   @JavascriptInterface public void fixSettings() { // the page's button: the next missing permission
     if (!CallReceiver.canFullScreen(ctx) && Build.VERSION.SDK_INT >= 34) open(ctx, new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.getPackageName())));
     else if (!canExact(ctx) && Build.VERSION.SDK_INT >= 31) open(ctx, new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.getPackageName())));

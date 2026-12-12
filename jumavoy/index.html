@@ -437,7 +437,7 @@
 </div>
 
 <script>
-const WEB_VERSION = '2026.12.12-3';
+const WEB_VERSION = '2026.12.12-4';
 const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/ai-bot/app';
 const $ = id => document.getElementById(id);
 const store = {
@@ -1736,6 +1736,7 @@ function callsView() {
     rows.push(['📞 В будильнике', `${cs.count} шт.${cs.synced ? ', обновлено ' + new Date(cs.synced).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''}`, 'ok'],
       ['Экран звонка поверх блокировки', ...ok(cs.fullScreen, 'разрешён', 'запрещён')], ['Уведомления', ...ok(cs.notify, 'разрешены', 'запрещены')],
       ['Точное время', ...ok(cs.exact, 'да', 'нет')], ['Без экономии батареи', ...ok(cs.battery, 'да', 'нет')]);
+    if (cs.live) rows.push(['На связи с сервером', 'каждые 30 секунд', 'ok']);
     if (cs.overlay != null) rows.push(['Звонок на весь экран', ...ok(cs.overlay, 'да', 'нет — нужно «поверх других приложений»')]);
     if (cs.instant != null) rows.push(['Звонок сразу после Telegram', ...ok(cs.instant, 'да', 'нет — нужен доступ к уведомлениям')]);
   }

@@ -3307,3 +3307,14 @@ D.test('12.12 real chat: «20 минутан кейн манга телефон 
     eq(M.callAsk('позвони мне через 5 минут'), true, 'Russian');
   } finally { GEM = () => say('ok'); }
 });
+
+D.test('12.12 real chat: «2 минутан кейн тел квор» → 23:18 at 23:13; a relative time he said is counted by the code', async () => {
+  eq([M.relMinutes('2 минутан кейн тел квор'), M.relMinutes('через 20 минут позвони'), M.relMinutes("5 daqiqadan keyin eslat"), M.relMinutes('через час'), M.relMinutes('1 соатдан кейин'), M.relMinutes('ertaga 9 da')],
+    [2, 20, 5, 60, 60, null], 'minutes');
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  const wrong = new Date(Date.now() + 5 * 60e3 + 5 * 3600e3).toISOString().slice(0, 16); // the AI's 5 minutes, Tashkent time
+  const r = await M.TOOLS.reminder_add.run(null, { text: 'Telefon qilish', at: wrong }, { chatId: 111, qText: '2 минутан кейн тел квор' });
+  const left = (Date.parse(DB.ai_reminders.find((x: any) => x.id === r.id).due_at) - Date.now()) / 60e3;
+  assert(left > 1.9 && left <= 3, 'in 2 minutes, not 5: ' + left);
+  DB.ai_reminders = []; DB.ai_tasks = [];
+});

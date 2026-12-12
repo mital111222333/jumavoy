@@ -51,6 +51,7 @@ public class Calls {
     SharedPreferences p = prefs(ctx);
     if (!chat.equals(p.getString("chat", "")) || !key.equals(p.getString("key", ""))) p.edit().putString("chat", chat).putString("key", key).apply();
     startJob(ctx);
+    CallService.start(ctx);
     sync();
   }
   @JavascriptInterface public void sync() { new Thread(() -> syncNow(ctx), "jumavoy-calls").start(); }
@@ -72,7 +73,8 @@ public class Calls {
       PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
       o.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
       o.put("instant", TgListener.on(ctx)); // a call set in Telegram rings at once (TgListener)
-      o.put("overlay", CallReceiver.canOverlay(ctx)); // the call opens on the whole screen even with the phone in use
+      o.put("overlay", CallReceiver.canOverlay(ctx));
+      o.put("live", true); // CallService: every 30 s // the call opens on the whole screen even with the phone in use
       return o.toString();
     } catch (Exception e) { return "{}"; }
   }
@@ -196,6 +198,7 @@ public class Calls {
   static void restore(Context c) {
     try { apply(c, new JSONArray(prefs(c).getString("list", "[]"))); } catch (Exception ignored) { }
     startJob(c);
+    CallService.start(c);
   }
 
   static void startJob(Context c) {

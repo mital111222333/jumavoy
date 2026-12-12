@@ -3236,7 +3236,8 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if ((!ctx?.app || ctx.app === 'calls') && String(a.action) === 'alarm' && a.hour != null && !(a.days || []).length && sbOn()) return wakeUp(ctx.chatId, a).then(r => ({ ...r, call: ctx?.app === 'calls' }));
       // 12.12: «позвони мне сейчас / через 3 минуты» (call without a number) and a timer in Telegram → a reminder by call
       if (!ctx?.app && sbOn() && ((String(a.action) === 'call' && !String(a.phone || '').replace(/\D/g, '')) || (String(a.action) === 'timer' && n(a.seconds) > 0))) {
-        const sec = Math.max(60, n(a.seconds) || 60);
+        const rel = relMinutes(ctx?.qText || '');
+        const sec = Math.max(60, rel != null ? rel * 60 : n(a.seconds) || 60);
         const due = new Date(Math.ceil((Date.now() + sec * 1000) / 60e3) * 60e3); // the next whole minute
         const local = new Intl.DateTimeFormat('sv-SE', { timeZone: CFG.tz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(due).replace(' ', 'T');
         const label = String(a.label || '').trim();
@@ -3287,7 +3288,9 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     desc: 'Поставить напоминание («напомни завтра в 10 позвонить X», «каждый день в 9 напоминай про сбор»). «Позвони мне в 15:00 / через час», «soat 3 da qo\'ng\'iroq qil», «menga qo\'ng\'iroq qilib eslat» — это тоже напоминание: приложение JUMAVOY на телефоне само позвонит в это время. Время — местное (Ташкент). Если к сообщению приложено фото/файл — оно придёт вместе с напоминанием.',
     params: { at: { type: 'string', description: 'YYYY-MM-DDTHH:MM, местное время. «утром» = 09:00, «днём» = 14:00, «вечером» = 18:00' }, text: { type: 'string', description: 'о чём напомнить' }, repeat: { type: 'string', enum: ['none', 'daily', 'weekly'] }, sphere: SPHERE_PARAM },
     async run(_db, a, ctx) {
-      const d = localToUtc(a.at); if (!d) return { error: 'Не понял дату и время напоминания' };
+      let d = localToUtc(a.at); if (!d) return { error: 'Не понял дату и время напоминания' };
+      const rel = !a.repeat ? relMinutes(ctx?.qText || '') : null;
+      if (rel != null && rel > 0 && Math.abs(d.getTime() - (Date.now() + rel * 60e3)) > 60e3) d = new Date(Math.ceil((Date.now() + rel * 60e3) / 60e3) * 60e3);
       if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${nowTime(d.toISOString())})` };
       const text = String(a.text || '').trim().slice(0, 1000); if (!text) return { error: 'О чём напомнить?' };
       const repeat = ['daily', 'weekly'].includes(a.repeat) ? a.repeat : null;
@@ -7148,6 +7151,18 @@ const W_FORCE = ['wallet_add', 'wallet_edit', 'wallet_delete', 'trip_start', 'tr
 // call (the app rings): it is forced like a reminder, and «I can't call» is caught
 const CALL_ASK = /(позвони|набери меня|звякни|qo'?ng'?iroq qil|қўнғироқ қил|кунгирок кил|конгирок кил|телефон\s*(қил|кил|кв|кл|кив|қив)|telefon\s*(qil|kil|kv|qiv)|тел\s*(қил|кил|кл|кв)|tel\s*(qil|kil|kv))/i;
 const CALL_ME = /(мне|меня|менга|манга|мангa|menga|manga|meni|мени|сейчас|hozir|хозир|ҳозир|через|keyin|кейин|кейн|dan keyin|дан кейин|минут|daqiqa|дакика|дақиқа|soat|соат)/i;
+// «2 минутан кейн», «через 20 минут», «5 daqiqadan keyin», «через час» → minutes from now. 12.12 real chat: «2 минутан
+// кейн тел квор» → the AI set 23:18 at 23:13 (5 minutes). A relative time he said is counted by the code, not the AI
+export function relMinutes(q: string): number | null {
+  const s = String(q || '').toLowerCase().replace(/[ʻ’‘`]/g, "'");
+  const unit = (u: string) => /^(soat|соат|час|ча)/.test(u) ? 60 : 1;
+  let m = s.match(/через\s+(\d+(?:[.,]\d+)?)?\s*(минут[a-zа-яёқғўҳ']*|мин\b|час[a-zа-яёқғўҳ']*)/);
+  if (m) return Math.round((m[1] ? parseFloat(m[1].replace(',', '.')) : 1) * unit(m[2]));
+  m = s.match(/(\d+(?:[.,]\d+)?)\s*(минут[a-zа-яёқғўҳ']*|мин\b|daqiqa[a-zа-яёқғўҳ']*|дақиқа[a-zа-яёқғўҳ']*|дакика[a-zа-яёқғўҳ']*|soat[a-zа-яёқғўҳ']*|соат[a-zа-яёқғўҳ']*|час[a-zа-яёқғўҳ']*)\s*(?:dan|дан)?\s*(keyin|кейин|кейн|кейинг|после|spustya|спустя)/);
+  if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * unit(m[2]));
+  if (/через\s+полчаса|yarim soat(dan)? keyin|ярим соат(дан)? кейин/.test(s)) return 30;
+  return null;
+}
 export const callAsk = (q: string) => CALL_ASK.test(q) && CALL_ME.test(q) && !/\+?\d[\d\s-]{8,}/.test(q); // a number = he dials someone
 const CANT_CALL = /(qo'?ng'?iroq|telefon)\s*qila\s*olmayman|не могу (тебе |вам )?позвонить|позвонить не могу|звонить не умею/i;
 const CALL_NOTE = 'Он просит ПОЗВОНИТЬ ему. Бот это умеет: приложение JUMAVOY на его телефоне звонит по напоминанию. Вызови phone_action с action=call БЕЗ номера, seconds = через сколько секунд («сейчас» — 60; «через 20 минут» — 1200), label — о чём напомнить, если он сказал. Не пиши, что позвонить нельзя.';
@@ -7450,7 +7465,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
         if (db?._lazy && TOOLS[name] && needsCrm(name)) { progress?.('Загружаю данные CRM'); db = await db._lazy; }
         result = !TOOLS[name] ? { error: 'нет такой функции' }
           : db.meta.data_error && !NO_CRM.has(name) ? { error: db.meta.data_error } // no CRM data → say so, never answer with zeros
-          : await TOOLS[name].run(db, args, { chatId, media, app, actions });
+          : await TOOLS[name].run(db, args, { chatId, media, app, actions, qText });
       } catch (e) { result = { error: redact((e as Error).message) }; }
       trace.push({ tool: name, ms: Date.now() - tf });
       if (results.length < 60000) results += JSON.stringify(result ?? null).slice(0, 20000) + '\n';

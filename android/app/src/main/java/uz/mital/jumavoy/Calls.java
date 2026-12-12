@@ -72,6 +72,7 @@ public class Calls {
       PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
       o.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
       o.put("instant", TgListener.on(ctx)); // a call set in Telegram rings at once (TgListener)
+      o.put("overlay", CallReceiver.canOverlay(ctx)); // the call opens on the whole screen even with the phone in use
       return o.toString();
     } catch (Exception e) { return "{}"; }
   }
@@ -81,7 +82,9 @@ public class Calls {
     if (!CallReceiver.canFullScreen(ctx) && Build.VERSION.SDK_INT >= 34) open(ctx, new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.getPackageName())));
     else if (!canExact(ctx) && Build.VERSION.SDK_INT >= 31) open(ctx, new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.getPackageName())));
     else if (!CallReceiver.canNotify(ctx)) open(ctx, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName()));
-    else if (!askBatteryIfNeeded(ctx) && !TgListener.on(ctx)) open(ctx, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+    else if (askBatteryIfNeeded(ctx)) return;
+    else if (!CallReceiver.canOverlay(ctx)) open(ctx, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.getPackageName())));
+    else if (!TgListener.on(ctx)) open(ctx, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
   }
 
   static void open(Context c, Intent i) { try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { } }

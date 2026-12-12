@@ -95,9 +95,11 @@ public class CallReceiver extends BroadcastReceiver {
     Notification n = b.build();
     n.flags |= Notification.FLAG_INSISTENT; // rings and vibrates again and again until answered or 60 s pass
     try { if (nm != null && canNotify(c)) nm.notify(NID_TAG, id, n); } catch (SecurityException ignored) { }
-    // no notification right (or a phone that shows only the heads-up): try to open the call screen directly too
-    if (!canNotify(c) || !canFullScreen(c)) { try { c.startActivity(screen(c, id, at, text, say, wake, ring, false)); } catch (Exception ignored) { } }
+    // the whole screen, always (12.12): Android shows a full-screen call only on a locked / dark screen — with the
+    // phone in hand it is just a banner in the shade. With «поверх других приложений» the call screen opens itself.
+    if (!canNotify(c) || !canFullScreen(c) || canOverlay(c)) { try { c.startActivity(screen(c, id, at, text, say, wake, ring, false)); } catch (Exception ignored) { } }
   }
+  static boolean canOverlay(Context c) { return android.provider.Settings.canDrawOverlays(c); }
 
   static void stop(Context c, int id) {
     NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

@@ -7143,6 +7143,14 @@ export function agentRoute(cabs: any[], day: string, week: boolean, today: strin
 
 // ── self-check: the answer the AI wrote without functions is looked at once before it goes out
 const W_FORCE = ['wallet_add', 'wallet_edit', 'wallet_delete', 'trip_start', 'trip_end'], R_FORCE = ['reminder_add', 'reminder_list', 'routine_add'];
+// 12.12 real chat: «20 минутан кейн манга телефон квор» → «Eslatmani o'rnatdim» with nothing made, then «Telegram orqali
+// telefon qila olmayman». A call to HIM («позвони мне», «менга телефон қил», «qo'ng'iroq qil … keyin») is phone_action
+// call (the app rings): it is forced like a reminder, and «I can't call» is caught
+const CALL_ASK = /(позвони|набери меня|звякни|qo'?ng'?iroq qil|қўнғироқ қил|кунгирок кил|конгирок кил|телефон\s*(қил|кил|кв|кл|кив|қив)|telefon\s*(qil|kil|kv|qiv)|тел\s*(қил|кил|кл|кв)|tel\s*(qil|kil|kv))/i;
+const CALL_ME = /(мне|меня|менга|манга|мангa|menga|manga|meni|мени|сейчас|hozir|хозир|ҳозир|через|keyin|кейин|кейн|dan keyin|дан кейин|минут|daqiqa|дакика|дақиқа|soat|соат)/i;
+export const callAsk = (q: string) => CALL_ASK.test(q) && CALL_ME.test(q) && !/\+?\d[\d\s-]{8,}/.test(q); // a number = he dials someone
+const CANT_CALL = /(qo'?ng'?iroq|telefon)\s*qila\s*olmayman|не могу (тебе |вам )?позвонить|позвонить не могу|звонить не умею/i;
+const CALL_NOTE = 'Он просит ПОЗВОНИТЬ ему. Бот это умеет: приложение JUMAVOY на его телефоне звонит по напоминанию. Вызови phone_action с action=call БЕЗ номера, seconds = через сколько секунд («сейчас» — 60; «через 20 минут» — 1200), label — о чём напомнить, если он сказал. Не пиши, что позвонить нельзя.';
 const PRICE_Q = /цен[аыуе]|прайс|стоит|поч[её]м|narx|нарх|prays|прейскур|qancha turadi|necha pul|nechpul|qanchadan/i;
 const NO_DATA_RE = /нет (данных|цен|информац|в прайсе)|не наш[ёе]л|не найден|yo['ʻ’‘]?q\b|topilmadi|topa olmadim|mavjud emas|маълумот\s*йўқ|йўқ\b/i;
 const PRICE_TOOLS = new Set(['price_list', 'promo_calc', 'notebook_search', 'stock', 'crm_query', 'web_research', 'open_page']);
@@ -7184,6 +7192,7 @@ export function selfCheck(text: string, used: string[], qText: string, results?:
   const req = requestClaim(qText, text, used); if (req) return req;
   // «PDF yubora olmayman», «ovozli javob imkoniyatim yo'q» — both the bot can do
   const cant = cantClaim(text, used); if (cant) return cant;
+  if (CANT_CALL.test(text.replace(/[ʻ’‘`]/g, "'")) && !used.includes('phone_action')) return CALL_NOTE;
   // a total the AI counted by itself (4 × $117,28 = «$470,04»)
   if (results != null) { const m = mathClaim(text, qText, results, used); if (m) return m; }
   return '';
@@ -7405,10 +7414,11 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       // question answered without the price list → the AI is asked once to check itself with the functions
       // 10.12: money to write / a reminder to make and no function called → the next request MUST call one (mode ANY):
       // one «check yourself» was not enough — the AI repeated «yozildi» with nothing written
-      const must = !forced && qText !== '[голосовое]' ? forceFor(qText, text, used, W_FORCE, R_FORCE, written) : [];
+      const callMiss = callAsk(qText) && !used.some(u => u === 'phone_action' || u === 'reminder_add') && !/\?\s*$/.test(text.trim());
+      const must = !forced && qText !== '[голосовое]' ? (callMiss ? ['phone_action'] : forceFor(qText, text, used, W_FORCE, R_FORCE, written)) : [];
       if (must.length) {
         forced = checked = true; forceNext = must; decl = addTools(decl, must);
-        contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${walletClaim(qText, text, used, written) || requestClaim(qText, text, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] });
+        contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${callMiss ? CALL_NOTE : walletClaim(qText, text, used, written) || requestClaim(qText, text, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] });
         continue;
       }
       const doubt = !checked && selfCheck(text, used, qText, results);

@@ -3281,3 +3281,29 @@ D.test('12.12 «позвони через 3 минуты и напомни о X�
   const l = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 600, label: 'Xorunxon' }, ctx);
   assert(/^📞 Xorunxon/.test(l.reminder.text), 'label = what to remind: ' + l.reminder.text);
 });
+
+D.test('12.12 real chat: «20 минутан кейн манга телефон квор» answered «Eslatmani o\'rnatdim» with nothing made → the call is forced', async () => {
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  let reqs: any[] = [];
+  GEM = (b: any) => {
+    reqs.push(b);
+    if (reqs.length === 1) return say("Tushundim, Said aka! Eslatmani o'rnatdim.");
+    if (reqs.length === 2) return call0('phone_action', { action: 'call', seconds: 1200 });
+    return say('ok');
+  };
+  try {
+    await tgPost({ text: '20 минутан кейн манга телефон квор' });
+    eq(reqs[1]?.toolConfig?.functionCallingConfig?.allowedFunctionNames?.join(), 'phone_action', 'the call is forced');
+    eq(DB.ai_reminders.length, 1, 'a call reminder is made');
+    const left = (Date.parse(DB.ai_reminders[0].due_at) - Date.now()) / 60e3;
+    assert(left > 19.5 && left <= 21, 'in ~20 minutes: ' + left);
+    // «I can't call from Telegram» is caught too
+    reqs = []; DB.ai_reminders = [];
+    GEM = (b: any) => { reqs.push(b); if (reqs.length === 1) return say("Said aka, Telegram orqali telefon qila olmayman."); if (reqs.length === 2) return call0('phone_action', { action: 'call', seconds: 60 }); return say('ok'); };
+    await tgPost({ text: 'Тел класанми хозир' });
+    eq(DB.ai_reminders.length, 1, '«can\'t call» is not the answer');
+    // dialing someone else's number is not «call me»
+    eq(M.callAsk('Abdulazizga +998 90 123 45 67 telefon qil'), false, 'a number = he calls someone');
+    eq(M.callAsk('позвони мне через 5 минут'), true, 'Russian');
+  } finally { GEM = () => say('ok'); }
+});

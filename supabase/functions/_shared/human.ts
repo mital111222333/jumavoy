@@ -105,7 +105,7 @@ export const CALC_TOOL = {
 // «done» in words while no function did it: the AI copies the look of earlier answers («⏰ Eslatib qo'yaman … (#25)»)
 // 03.12 (real chats 30.11–03.12): «Esalatib qo'yaman» (a typo the AI copied), «har kuni … tayyorlab tashlab turaman», «o'zim eslatma
 // qo'yib qo'yaman», «ovozli xabarni boshqatdan eshitdim» (it cannot)
-const ACTION_RE = /^\s*⏰|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|yozildi|yozib qo'?yildi|qo'?shildi|kiritildi|kiritib qo'?ydim|joyida yozil|hammasi to'?g'?ri qayd|qayd etildi|записано|внесено|внес(ла)?(?=[\s.,!]|$)|учёл|учел|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
+const ACTION_RE = /^\s*⏰|^\s*✍️|yozib bord|saqlab qo'?ydim|kiringizga qo'?sh|chiqimga qo'?sh|hisobga (qo'?shdim|yozdim)|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|yozildi|yozib qo'?yildi|qo'?shildi|kiritildi|kiritib qo'?ydim|joyida yozil|hammasi to'?g'?ri qayd|qayd etildi|записано|внесено|внес(ла)?(?=[\s.,!]|$)|учёл|учел|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал/i;
 const normQ = (s: string) => String(s || '').replace(/[ʻ’‘`]/g, "'");
 /** an action is claimed («eslatib qo'yaman», «ko'chirdim», «⏰ … (#25)») but no function that does it was called */
 export function actionClaim(text: string, used: string[], writes: Set<string>) {
@@ -121,7 +121,7 @@ const ASK_EVERY = /(har kuni|хар куни|ҳар куни|har hafta|хар х
 const DO_VERB = /(yubor|tashla|ber(a|i)s|berib tur|eslat|yoz|tayyorla|юбор|ташла|берас|бериб тур|эслат|ёз|тайёрла|присыл|отправля|напомина|пиши|скидыва|давай)/i;
 export function requestClaim(qText: string, text: string, used: string[]) {
   const q = normQ(qText);
-  if (/\?\s*$/.test(String(text || '').trim())) return '';
+  if (asksBack(text)) return '';
   const sched = used.some(u => /^(reminder_|routine_)/.test(u));
   if (ASK_EVERY.test(q) && DO_VERB.test(q) && !sched)
     return 'Он просит делать это РЕГУЛЯРНО (каждый день / неделю), а в этом ответе ничего не запланировано — обещание без расписания не исполнится. Создай расписание СЕЙЧАС: routine_add (what: "do" — если каждый раз нужен новый текст или свежие данные, например новый тёплый текст или отчёт; what: "say" — просто напомнить; type daily/weekly, time HH:MM), а если routine_add нет — reminder_add с repeat. Ответь по результату функции.';
@@ -134,21 +134,57 @@ export function requestClaim(qText: string, text: string, used: string[]) {
 // yourself» was not enough: the AI repeated the same text. So a request to WRITE money gets the functions FORCED
 // (functionCallingConfig ANY) on the second pass — the AI cannot answer in words until a function has run.
 const W_AMOUNT = /\d[\d\s.,]*\s*(ming|минг|мин(?=[\s.,]|$)|тысяч|тыс(?=[\s.,]|$)|k\b|mln|млн|million|миллион|so'?m|сум|сўм|сом|\$|dollar|доллар|usd)|\$\s?\d|\d{4,}|\d{1,3}([\s.,]\d{3})+/i;
-const W_VERB = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|потрат|заплат|купил|ушло|ушл[оа]|sarfla|сарфла|to'?ladim|тўладим|толадим|ketdi|кетди|ayirib|айириб|ayir|qo'?sh|қўш|almash|алмаш|ayirboshla|обмен|поменял|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|записать|внеси|hamyon|ҳамён|хамён|кошел[её]к|obed|обед|o'?bet|ужин|uzhin|ujin|tushlik|кечки|kechki|otel|отел|гостиниц|mehmonxona|taksi|такси|benzin|бензин)/i;
+const W_VERB = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|потрат|заплат|купил|ушло|ушл[оа]|sarfla|сарфла|to'?ladim|тўладим|толадим|ketdi|кетди|ayirib|айириб|ayir|qo'?sh|қўш|almash|алмаш|ayirboshla|обмен|поменял|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|записать|внеси|hamyon|ҳамён|хамён|кошел[её]к|obed|обед|o'?bet|ужин|uzhin|ujin|tushlik|кечки|kechki|otel|отел|гостиниц|mehmonxona|taksi|такси|benzin|бензин|oldim|olindi|oldik|олдим|олдик|олинди|berdi|берди|berib ketdi|получил|взял|забрал|отдал|дали|передал)/i;
+// 12.12 (real chat): «Rasxod obedga 50 000 so'm yozib qo'y» → «Hamma xarajat joyida… Yana biror topshiriq bormi?» — the
+// closing «…bormi?» made every check think the bot asked back, so nothing was forced and nothing written
+const CLOSING_Q = /(?:^|[.!\n])[^.!?\n]*(yana|boshqa|biror|qanday (topshiriq|vazifa|yordam|ish)|yordam kerak|ещё|еще|что-нибудь|чем (ещё|еще)|могу (ещё|еще|помочь))[^.!?\n]*\?\s*$/i;
+/** the answer really asks back (a missing amount, which day…) — not just a polite «anything else?» at the end */
+export function asksBack(text: string) {
+  let t = String(text || '').trim();
+  for (let i = 0; i < 3 && CLOSING_Q.test(t); i++) t = t.replace(CLOSING_Q, '').trim();
+  return /\?\s*$/.test(t);
+}
+// sums named in the request: «50 000 so'm», «500 dollar», «9 million», «1000$», «200 ming». A number counts when it has a
+// currency / thousands word next to it or is ≥ 1000; times (14:00), dates (12.12) and oil grades (5W-30) do not
+const AMT_RE = /(?<![\d\w:.\/-])(\$\s?)?(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)(?![\d:\/]|[.,]\d)\s*(ming|минг|тысяч\S*|тыс\.?|k(?![a-z])|mln|млн|million|milyon|миллион\S*|милион\S*)?\s*(so'?m|сум|сўм|сом|\$|dollar\S*|доллар\S*|usd|y\.e)?/gi;
+export function askAmounts(qText: string): number[] {
+  const out: number[] = [];
+  for (const m of normQ(qText).matchAll(AMT_RE)) {
+    const raw = m[2].replace(/[ \u00a0]/g, '').replace(',', '.'), mul = m[3] || '', cur = m[4] || m[1] || '';
+    let v = Number(raw); if (!Number.isFinite(v) || v <= 0) continue;
+    if (/^(ming|минг|тысяч|тыс|k)/i.test(mul)) v *= 1e3; else if (mul) v *= 1e6;
+    if (!mul && !cur && v < 1000) continue;
+    out.push(v);
+  }
+  return out;
+}
+/** sums from the request that no wallet_add of this answer wrote (each written sum covers one named sum) */
+export function walletMissing(qText: string, written: number[]) {
+  if (!walletAsk(qText)) return [];
+  const left = [...written];
+  return askAmounts(qText).filter(v => { const i = left.findIndex(w => Math.abs(w - v) <= Math.max(1, v * 0.005)); if (i >= 0) { left.splice(i, 1); return false; } return true; });
+}
+const fmtAmt = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+export function missingNote(miss: number[]) {
+  return `В его сообщении есть сумм${miss.length > 1 ? 'ы' : 'а'} ${miss.map(fmtAmt).join(', ')}, которую ни один wallet_add этого ответа не записал (записано что-то другое или ничего). Вызови wallet_add для каждой такой суммы — с той валютой, видом (расход / приход: «oldim / olindi / получил от агента» = приход, категория «От агента») и пометкой, что он сказал. Старые записи из истории заново не пиши.`;
+}
 export function walletAsk(qText: string) {
   const q = normQ(qText);
   if (/\?\s*$/.test(q.trim()) || /(qancha|сколько|нечта|nechta|канча|қанча|отч[её]т|hisobot|итог|report|ko'?rsat|покажи)/i.test(q)) return false;
   return W_AMOUNT.test(q) && W_VERB.test(q);
 }
 /** the functions the second pass is FORCED to call (empty = no forcing): money to write, a reminder to make */
-export function forceFor(qText: string, text: string, used: string[], wallet: string[], remind: string[]) {
-  if (/\?\s*$/.test(String(text || '').trim())) return [];
+export function forceFor(qText: string, text: string, used: string[], wallet: string[], remind: string[], written?: number[]) {
+  if (asksBack(text)) return [];
   if (walletAsk(qText) && !used.some(u => /^(wallet_|trip_)/.test(u))) return wallet;
+  if (written && walletMissing(qText, written).length && !used.some(u => /^trip_/.test(u))) return wallet;
   if (ASK_REMIND.test(normQ(qText)) && !used.some(u => /^(reminder_|routine_)/.test(u))) return remind;
   return [];
 }
-export function walletClaim(qText: string, text: string, used: string[]) {
-  if (/\?\s*$/.test(String(text || '').trim())) return '';
+export function walletClaim(qText: string, text: string, used: string[], written?: number[]) {
+  if (asksBack(text)) return '';
+  const miss = written && used.some(u => /^wallet_/.test(u)) ? walletMissing(qText, written) : [];
+  if (miss.length) return missingNote(miss);
   if (!walletAsk(qText) || used.some(u => /^(wallet_|trip_)/.test(u))) return '';
   return 'Он просит ЗАПИСАТЬ деньги в кошелёк (расход / приход / обмен), а wallet_add не вызван — запись НЕ появилась, и он её не увидит в 👛 Hamyon. Вызови wallet_add СЕЙЧАС (по одному вызову на каждую сумму; «obed / o\'bet / обед» → Еда; обмен валюты — два вызова: расход в одной валюте и приход в другой) и ответь по результату функции: номер #… и остаток бери только из него. Остатки и суммы из прошлых сообщений НЕ бери — записи он мог удалить или исправить сам в приложении.';
 }

@@ -3150,3 +3150,49 @@ D.test('10.12 «obedga 50 000 yozib qo\'y» → «yozildi» without wallet_add i
   assert(/Последние записи кошелька/.test(block) && !new RegExp(`- #${id} `).test(block) && /ЭТО ПРАВДА НА СЕЙЧАС/.test(block), block);
   GEM = () => say('ok');
 });
+
+D.test('12.12 real voice chat: «…Yana biror topshiriq bormi?» does not hide a missed write; «oldim» is income; a wrong sum written is caught', async () => {
+  DB.ai_wallet = []; M.lifeForget(111); SENT.length = 0;
+  // 1) the polite closing question used to switch every check off
+  let reqs: any[] = [];
+  GEM = (b: any) => {
+    reqs.push(b);
+    if (reqs.length === 1) return say("Tushundim, Said aka! Hamma xarajat va kirimlar joyida. Yana biror topshiriq bormi?");
+    if (reqs.length === 2) return call0('wallet_add', { kind: 'expense', amount: 50000, category: 'Еда', note: 'obed' });
+    return say('ok');
+  };
+  await tgPost({ text: "nima gap? Rasxod obedga 50 000 so'm yozib qo'y." });
+  eq(reqs[1]?.toolConfig?.functionCallingConfig?.mode, 'ANY', 'forced despite the closing question');
+  eq(DB.ai_wallet.filter((r: any) => Number(r.amount) === 50000).length, 1, 'lunch written');
+  // 2) «750 dollar oldim» — no «rasxod / yozib qo'y» word, the AI faked «✍️ Yozib qo'ydim»
+  reqs = [];
+  GEM = (b: any) => {
+    reqs.push(b);
+    if (reqs.length === 1) return say("✍️ Yozib qo'ydim: 🟢 $750 · 💵 Pul (Muhammadjon)");
+    if (reqs.length === 2) return call0('wallet_add', { kind: 'income', amount: 750, currency: 'USD', category: 'От агента', note: 'Muhammadjon' });
+    return say('ok');
+  };
+  await tgPost({ text: 'Muhammadjon okadan 750 dollar oldim.' });
+  eq(reqs[1]?.toolConfig?.functionCallingConfig?.mode, 'ANY', '«oldim» is a wallet request');
+  eq(DB.ai_wallet.filter((r: any) => Number(r.amount) === 750).length, 1, '$750 written');
+  // 3) «500 dollar oldim, yozib qo'y» → the AI wrote an OLD lunch instead → one more forced wallet_add for $500
+  reqs = [];
+  GEM = (b: any) => {
+    reqs.push(b);
+    if (reqs.length === 1) return call0('wallet_add', { kind: 'expense', amount: 50000, category: 'Еда', note: 'obed' });
+    if (reqs.length === 2) return call0('wallet_add', { kind: 'income', amount: 500, currency: 'USD', category: 'От агента', note: 'Qahramonjon' });
+    return say('ok');
+  };
+  await tgPost({ text: "Qahramonjon agentimizdan 500 dollar oldim, yozib qo'y." });
+  eq(reqs[1]?.toolConfig?.functionCallingConfig?.allowedFunctionNames?.join(), 'wallet_add', 'the missing $500 is forced');
+  assert(/500/.test(JSON.stringify(reqs[1].contents.at(-1))), 'the check names the sum');
+  eq(DB.ai_wallet.filter((r: any) => Number(r.amount) === 500 && r.currency === 'USD').length, 1, '$500 written');
+  // 4) two sums, both written at once → no extra request
+  reqs = [];
+  GEM = (b: any) => { reqs.push(b); return reqs.length === 1 ? { candidates: [{ content: { role: 'model', parts: [
+    { functionCall: { name: 'wallet_add', args: { kind: 'expense', amount: 50000, category: 'Еда', note: 'obed' } } },
+    { functionCall: { name: 'wallet_add', args: { kind: 'expense', amount: 50000, category: 'Еда', note: 'uzhin' } } }] } }] } : say('ok'); };
+  await tgPost({ text: "Rasxod yozib qo'y, obedga 50 000 so'm, uzhinga 50 000 so'm." });
+  assert(!reqs.some(r => r.toolConfig), 'nothing forced when every sum is written');
+  GEM = () => say('ok');
+});

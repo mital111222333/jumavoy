@@ -30,7 +30,7 @@
 // «Verify JWT» у функции должен быть выключен (Telegram не присылает токен Supabase).
 
 // deno-lint-ignore-file no-explicit-any
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace } from '../_shared/life.ts';
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
@@ -7295,6 +7295,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const model = (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
   const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
   const used: string[] = [], sys = systemPrompt(db, mem, skills) + conv + life + langLine(lang), files: string[] = [];
+  const written: number[] = []; // sums wallet_add really wrote in this answer — checked against the sums he named
   const wantXls = EXCEL_Q.test(qText);
   const prevQ = [...hist].reverse().find((h: any) => h.role === 'user')?.parts?.map((p: any) => p.text || '').join(' ') || '';
   const media0 = userParts.some((p: any) => p.inlineData || p.fileData);
@@ -7325,10 +7326,10 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       // question answered without the price list → the AI is asked once to check itself with the functions
       // 10.12: money to write / a reminder to make and no function called → the next request MUST call one (mode ANY):
       // one «check yourself» was not enough — the AI repeated «yozildi» with nothing written
-      const must = !forced && qText !== '[голосовое]' ? forceFor(qText, text, used, W_FORCE, R_FORCE) : [];
+      const must = !forced && qText !== '[голосовое]' ? forceFor(qText, text, used, W_FORCE, R_FORCE, written) : [];
       if (must.length) {
         forced = checked = true; forceNext = must; decl = addTools(decl, must);
-        contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${walletClaim(qText, text, used) || requestClaim(qText, text, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] });
+        contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${walletClaim(qText, text, used, written) || requestClaim(qText, text, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] });
         continue;
       }
       const doubt = !checked && selfCheck(text, used, qText, results);
@@ -7371,10 +7372,19 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       requests += n(result?.ai_requests); // web research spends its own Gemini requests — they count for this answer too
       // the last report-like result: for «shuni excel qilib yubor» later and for a long answer → Excel now
       if (canXls(name) && result && !result.error && !result.retry && !result.candidates) { lastData = { name, args, result }; lastXSave(chatId, name, args); }
+      if (name === 'wallet_add' && result && !result.error && !result.retry) written.push(n(args.amount));
       done.push({ name, args, result });
       if (result?.next) decl = addTools(decl, String(result.next).split(/[,\s]+/));
       if (name === 'skill_use' || name === 'bot_help') decl = declarations; // a skill's steps may need any function
       responses.push({ functionResponse: { name, response: { result } } });
+    }
+    // 12.12: «Qahramonjondan 500 dollar oldim, yozib qo'y» → wallet_add wrote an OLD lunch from the history, the $500 was
+    // lost, and the template said «Yozib qo'ydim» → a sum he named and no wallet_add wrote = one more FORCED wallet_add
+    const miss = !forced && used.includes('wallet_add') ? walletMissing(qText, written) : [];
+    if (miss.length) {
+      forced = checked = true; forceNext = ['wallet_add']; decl = addTools(decl, ['wallet_add']);
+      contents.push({ role: 'user', parts: [...responses, { text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${missingNote(miss)}` }] });
+      continue;
     }
     // simple question → answer from the template right away, without a second Gemini request
     // (a result with retry — e.g. a wrong skill name — goes back to the AI to fix its own mistake)

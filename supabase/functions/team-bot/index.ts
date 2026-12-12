@@ -26,7 +26,7 @@ import * as KB from './kb.ts';
 import * as PL from './plan.ts';
 import * as DY from './day.ts';
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
@@ -731,6 +731,7 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
   const [hist, mem, life] = await Promise.all([history(chatId), memoryOf(chatId), uidOf(chatId).then(lifeData).then(lifeBlock).catch(() => '')]);
   const contents: any[] = [...hist, { role: 'user', parts: userParts }], used: string[] = [], sys = systemPrompt(cab, mem) + life + langLine(langOf(qText));
   let requests = 0, text = '', checked = false, forced = false, forceNext: string[] = [], results = '';
+  const written: number[] = []; // sums wallet_add really wrote in this answer
   try {
     for (let step = 0; step < 5 && !text; step++) {
       requests++;
@@ -745,8 +746,8 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
         const t = cleanAnswer(content.parts.map((p: any) => p.text || '').join(''));
         // «⏰ eslatib qo'yaman» with no reminder made, «ovozli javob yo'q», a sum counted in the head → asked once more
         // 10.12: money to write / a reminder asked and no function → the next request MUST call one (as in the owner's bot)
-        const must = !forced && t ? forceFor(qText, t, used, ['wallet_add', 'wallet_delete'], ['reminder_add', 'reminder_list']) : [];
-        if (must.length) { forced = checked = true; forceNext = must; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${walletClaim(qText, t, used) || requestClaim(qText, t, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] }); continue; }
+        const must = !forced && t ? forceFor(qText, t, used, ['wallet_add', 'wallet_delete'], ['reminder_add', 'reminder_list'], written) : [];
+        if (must.length) { forced = checked = true; forceNext = must; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${walletClaim(qText, t, used, written) || requestClaim(qText, t, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] }); continue; }
         const doubt = !checked && t ? teamCheck(t, used, qText, results) : '';
         if (doubt) { checked = true; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${doubt} Если всё верно — повтори ответ без изменений.` }] }); continue; }
         text = t || 'Javob topa olmadim. Boshqacha soʻrab koʻring.'; break;
@@ -757,6 +758,7 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
         let result: any;
         try { result = TOOLS[name] ? await TOOLS[name].run(cab, args, { chatId }) : { error: 'нет такой функции' }; }
         catch (e) { result = { error: redact((e as Error).message) }; }
+        if (name === 'wallet_add' && result && !result.error) written.push(Number(args.amount) || 0);
         if (results.length < 60000) results += JSON.stringify(result ?? null).slice(0, 20000) + '\n';
         responses.push({ functionResponse: { name, response: { result } } });
       }

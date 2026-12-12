@@ -1639,12 +1639,15 @@ async function phoneRings(chatId: number, dueMs: number): Promise<'call' | 'mayb
   if (!sbOn()) return undefined;
   const r = await kvGet(`calls_seen:${chatId}`).catch(() => null), seen = n(r?.v?.at);
   if (!seen || Date.now() - seen > 3 * 864e5) return undefined; // no app with calls on this phone (or not for 3 days)
-  return dueMs - Date.now() >= 16 * 60e3 ? 'call' : 'maybe'; // sooner than one background sync: only if the app is opened
+  // the app hears the JUMAVOY chat's notifications (TgListener) → it takes the new call at once; otherwise the
+  // background sync (~15 min) may come too late for a call sooner than that
+  return r?.v?.instant || dueMs - Date.now() >= 16 * 60e3 ? 'call' : 'maybe';
 }
-async function appCalls(chatId: number) {
-  if (Date.now() - CALLS_SEEN_AT > 10 * 60e3) {
-    CALLS_SEEN_AT = Date.now();
-    await kvGet(`calls_seen:${chatId}`).then(r => kvPut(`calls_seen:${chatId}`, { at: Date.now() }, r?.id || 0)).catch(() => {});
+let CALLS_INSTANT: boolean | null = null;
+async function appCalls(chatId: number, instant = false) {
+  if (Date.now() - CALLS_SEEN_AT > 10 * 60e3 || instant !== CALLS_INSTANT) {
+    CALLS_SEEN_AT = Date.now(); CALLS_INSTANT = instant;
+    await kvGet(`calls_seen:${chatId}`).then(r => kvPut(`calls_seen:${chatId}`, { at: Date.now(), instant }, r?.id || 0)).catch(() => {});
   }
   const now = Date.now(), until = new Date(now + 36 * 3600e3).toISOString();
   const rows = await sb(`ai_reminders?chat_id=eq.${chatId}&sent_at=is.null&due_at=lte.${q(until)}&order=due_at&limit=60&select=id,due_at,text,repeat,task_id`).catch(() => []);
@@ -1896,7 +1899,7 @@ export async function appApi(req: Request) {
     // «Итоги»: how the owner works and reaches his goals — counted by code
     // 📞 the Android app rings like a phone call for alarms and reminders (08.12): it takes the coming ones, schedules them
     // with the phone's alarm clock and, when he answers, says them aloud; «answered» marks the alarm done (no Telegram nags)
-    if (b.op === 'calls') return out({ calls: await appCalls(chatId) });
+    if (b.op === 'calls') return out({ calls: await appCalls(chatId, !!b.instant) });
     if (b.op === 'call_done') return out(await appCallDone(chatId, n(b.id)));
   } catch (e) { return out({ error: redact((e as Error).message) || 'Ошибка' }, 500); }
   if (b.tts) {
@@ -3204,7 +3207,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   phone_action: {
-    desc: 'ДЕЙСТВИЕ НА ТЕЛЕФОНЕ пользователя (в приложении JUMAVOY на Android; в Telegram работает только alarm — «uyg\'ot / разбуди в 6:30» = настойчивое напоминание, пока не нажмёт ✅): поставить БУДИЛЬНИК («разбуди в 6:30», «будильник по будням на 7»), ТАЙМЕР («таймер на 10 минут»), событие в КАЛЕНДАРЬ ТЕЛЕФОНА, ПОЗВОНИТЬ (набрать номер), написать SMS, МАРШРУТ / навигация до места, ОТКРЫТЬ ПРИЛОЖЕНИЕ, ФОНАРИК (flashlight on/off), ГРОМКОСТЬ (volume: level 0–100, или up / down / mute), ПАНЕЛЬ НАСТРОЕК (settings: wifi, internet, bluetooth, volume, nfc, display, battery, location), ПОДЕЛИТЬСЯ текстом (share: text, app — куда, если назвали), WHATSAPP (сообщение на номер: phone + text, открывает чат с готовым текстом), ОТКРЫТЬ ССЫЛКУ (open_url: url). «Напомни …» без слова «будильник» — это reminder_add, не сюда. Номер клиента бери из client_card / find_client, если назван клиент.',
+    desc: 'ДЕЙСТВИЕ НА ТЕЛЕФОНЕ пользователя (в приложении JUMAVOY на Android; в Telegram работает только alarm — «uyg\'ot / разбуди в 6:30» = настойчивое напоминание, пока не нажмёт ✅): поставить БУДИЛЬНИК («разбуди в 6:30», «будильник по будням на 7»), ТАЙМЕР («таймер на 10 минут»), событие в КАЛЕНДАРЬ ТЕЛЕФОНА, ПОЗВОНИТЬ (набрать номер; «позвони МНЕ сейчас / через 3 минуты» — action call БЕЗ номера и seconds = через сколько секунд: приложение JUMAVOY само позвонит владельцу), написать SMS, МАРШРУТ / навигация до места, ОТКРЫТЬ ПРИЛОЖЕНИЕ, ФОНАРИК (flashlight on/off), ГРОМКОСТЬ (volume: level 0–100, или up / down / mute), ПАНЕЛЬ НАСТРОЕК (settings: wifi, internet, bluetooth, volume, nfc, display, battery, location), ПОДЕЛИТЬСЯ текстом (share: text, app — куда, если назвали), WHATSAPP (сообщение на номер: phone + text, открывает чат с готовым текстом), ОТКРЫТЬ ССЫЛКУ (open_url: url). «Напомни …» без слова «будильник» — это reminder_add, не сюда. Номер клиента бери из client_card / find_client, если назван клиент.',
     params: {
       action: { type: 'string', enum: ['alarm', 'timer', 'calendar', 'call', 'sms', 'navigate', 'open_app', 'flashlight', 'volume', 'settings', 'share', 'whatsapp', 'open_url'] },
       on: { type: 'boolean', description: 'flashlight: true — включить, false — выключить' },
@@ -3213,7 +3216,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       text: { type: 'string', description: 'share / whatsapp: текст сообщения' }, url: { type: 'string', description: 'open_url: ссылка https://…' },
       hour: { type: 'number', description: 'alarm: час 0–23' }, minute: { type: 'number', description: 'alarm: минуты' },
       days: { type: 'array', items: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }, description: 'alarm: дни повтора («по будням» = mon…fri); пусто — один раз' },
-      seconds: { type: 'number', description: 'timer: длительность в секундах' },
+      seconds: { type: 'number', description: 'timer: длительность в секундах; call без номера («позвони мне через 3 минуты»): через сколько секунд' },
       label: { type: 'string', description: 'подпись будильника / таймера, текст SMS' },
       title: { type: 'string', description: 'calendar: название события' }, start: { type: 'string', description: 'calendar: YYYY-MM-DDTHH:MM, местное время' },
       duration_min: { type: 'number', description: 'calendar: длительность, по умолчанию 60' }, place: { type: 'string', description: 'calendar: место; navigate: куда ехать' },
@@ -3223,6 +3226,14 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       // «ertalab uyg'ot, 6:30 da» in Telegram: there is no alarm clock here, so a persistent reminder instead (see wakeUp)
       // the Android app that rings like a call (08.12, body.calls) gets the same: a one-time alarm becomes a JUMAVOY call
       if ((!ctx?.app || ctx.app === 'calls') && String(a.action) === 'alarm' && a.hour != null && !(a.days || []).length && sbOn()) return wakeUp(ctx.chatId, a).then(r => ({ ...r, call: ctx?.app === 'calls' }));
+      // 12.12: «позвони мне сейчас / через 3 минуты» (call without a number) and a timer in Telegram → a reminder by call
+      if (!ctx?.app && sbOn() && ((String(a.action) === 'call' && !String(a.phone || '').replace(/\D/g, '')) || (String(a.action) === 'timer' && n(a.seconds) > 0))) {
+        const sec = Math.max(60, n(a.seconds) || 60);
+        const due = new Date(Math.ceil((Date.now() + sec * 1000) / 60e3) * 60e3); // the next whole minute
+        const local = new Intl.DateTimeFormat('sv-SE', { timeZone: CFG.tz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(due).replace(' ', 'T');
+        const text = String(a.label || '').trim() || (String(a.action) === 'timer' ? `⏱ Таймер ${Math.round(sec / 60)} мин` : "📞 Qo'ng'iroq qilishimni so'ragan edingiz");
+        return Promise.resolve(TOOLS.reminder_add.run(null, { text, at: local }, ctx)).then((r: any) => ({ reminder: r }));
+      }
       if (!ctx?.app) return { error: 'Это делает только приложение JUMAVOY на телефоне (кнопка питания или иконка). Здесь, в Telegram, могу поставить напоминание — скажите «напомни …».' };
       const act = String(a.action || ''), x: any = { action: act };
       if (act === 'alarm') {
@@ -6214,6 +6225,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   remember: r => `🧠 Запомнил${r.kind === 'rule' ? ' правило' : ''} #${r.saved}${r.sphere && r.sphere !== 'work' ? ` (${SPH[r.sphere]})` : ''}: ${r.text}${r.until ? ` (до ${dm(r.until)})` : ''}`,
   forget: r => `🗑 Забыл #${r.deleted}: ${r.text}`,
   phone_action: r => {
+    if (r.reminder) return TPL.reminder_add(r.reminder);
     if (r.wake && r.phone === 'maybe') return `⏰ Разбужу: ${r.at}. Это меньше чем через 15 минут: позвоню, если приложение JUMAVOY успеет обновиться (быстрее — открыть его), а в Telegram напишу в любом случае${r.nags ? `, и ещё через 5 и 10 минут, если не нажмёте ✅` : ''}.`;
     if (r.wake && (r.call || r.phone === 'call')) return `📞 Разбужу звонком: ${r.at}. JUMAVOY позвонит, ответьте — скажу голосом${r.nags ? `; не ответите — позвоню ещё через 5 и 10 минут, и в Telegram тоже напишу` : ''}.${r.night ? ' Спокойной ночи!' : ''}`;
     if (r.wake) return `⏰ Разбужу: ${r.at}. Telegram не звонит как будильник, поэтому в это время напишу${r.nags ? `, а если не нажмёте ✅ — ещё ${r.nags} раза, через 5 и 10 минут` : ''}. Включите звук уведомлений Telegram 🔔${r.night ? ' Спокойной ночи!' : ''}`;

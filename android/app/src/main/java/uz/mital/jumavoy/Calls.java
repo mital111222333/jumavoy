@@ -71,6 +71,7 @@ public class Calls {
       o.put("notify", CallReceiver.canNotify(ctx));
       PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
       o.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+      o.put("instant", TgListener.on(ctx)); // a call set in Telegram rings at once (TgListener)
       return o.toString();
     } catch (Exception e) { return "{}"; }
   }
@@ -80,10 +81,15 @@ public class Calls {
     if (!CallReceiver.canFullScreen(ctx) && Build.VERSION.SDK_INT >= 34) open(ctx, new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.getPackageName())));
     else if (!canExact(ctx) && Build.VERSION.SDK_INT >= 31) open(ctx, new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.getPackageName())));
     else if (!CallReceiver.canNotify(ctx)) open(ctx, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName()));
-    else askBattery(ctx);
+    else if (!askBatteryIfNeeded(ctx) && !TgListener.on(ctx)) open(ctx, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
   }
 
   static void open(Context c, Intent i) { try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { } }
+  static boolean askBatteryIfNeeded(Context c) {
+    PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+    if (pm == null || pm.isIgnoringBatteryOptimizations(c.getPackageName())) return false;
+    askBattery(c); return true;
+  }
   @android.annotation.SuppressLint("BatteryLife")
   static void askBattery(Context c) {
     PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
@@ -115,7 +121,7 @@ public class Calls {
 
   static synchronized void syncNow(Context c) {
     try {
-      JSONObject r = post(c, new JSONObject().put("op", "calls"), 20000);
+      JSONObject r = post(c, new JSONObject().put("op", "calls").put("instant", TgListener.on(c)), 20000);
       JSONArray list = r.optJSONArray("calls");
       if (list == null) return;
       prefs(c).edit().putString("list", list.toString()).putLong("synced", System.currentTimeMillis()).apply();

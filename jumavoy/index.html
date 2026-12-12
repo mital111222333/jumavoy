@@ -437,7 +437,7 @@
 </div>
 
 <script>
-const WEB_VERSION = '2026.12.12-1';
+const WEB_VERSION = '2026.12.12-2';
 const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/ai-bot/app';
 const $ = id => document.getElementById(id);
 const store = {
@@ -1736,6 +1736,7 @@ function callsView() {
     rows.push(['📞 В будильнике', `${cs.count} шт.${cs.synced ? ', обновлено ' + new Date(cs.synced).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''}`, 'ok'],
       ['Экран звонка поверх блокировки', ...ok(cs.fullScreen, 'разрешён', 'запрещён')], ['Уведомления', ...ok(cs.notify, 'разрешены', 'запрещены')],
       ['Точное время', ...ok(cs.exact, 'да', 'нет')], ['Без экономии батареи', ...ok(cs.battery, 'да', 'нет')]);
+    if (cs.instant != null) rows.push(['Звонок сразу после Telegram', ...ok(cs.instant, 'да', 'нет — нужен доступ к уведомлениям')]);
   }
   const g = el('div', 'group');
   for (const [k, val, cls] of rows) { const r = el('div', 'row'); r.append(el('div', 'main', k), el('div', 'val ' + cls, val)); g.append(r); }
@@ -1747,7 +1748,7 @@ function callsView() {
   } else if (C.upcoming) v.append(el('div', 'group-title', 'Ближайших звонков нет'));
   const btn = (text, fn, cls = '') => { const b = el('button', 'sheet-btn ' + cls, text); b.onclick = fn; v.append(b); return b; };
   btn('💬 Открыть JUMAVOY в Telegram', openTelegram, 'main');
-  if (cs && (!cs.fullScreen || !cs.notify || !cs.exact || !cs.battery)) btn('📞 Разрешить звонки (по одному)', () => { C.fixSettings(); setTimeout(callsView, 1500); });
+  if (cs && (!cs.fullScreen || !cs.notify || !cs.exact || !cs.battery || cs.instant === false)) btn('📞 Разрешить звонки (по одному)', () => { C.fixSettings(); setTimeout(callsView, 1500); });
   const tb = btn('🔔 Пробный звонок через 10 секунд', () => { C.test(); tb.textContent = 'Через 10 секунд позвонит — можно заблокировать экран'; });
   btn('🔄 Обновить напоминания', () => { C.sync(); setTimeout(callsView, 3000); });
   const old = el('button', 'quiet', 'Старый чат в приложении (если Telegram не открывается)');

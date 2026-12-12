@@ -1792,7 +1792,9 @@ D.test('phone actions: in the app the AI asks for an alarm → the app gets it; 
   const tgr = await M.TOOLS.phone_action.run(null, { action: 'alarm', hour: 7, minute: 0 }, { chatId: 111, actions: [] });
   assert(tgr.wake && !tgr.error, 'Telegram alarm → wake-up reminder: ' + JSON.stringify(tgr));
   const tgc = await M.TOOLS.phone_action.run(null, { action: 'timer', seconds: 60 }, { chatId: 111, actions: [] });
-  assert(/только приложение JUMAVOY/.test(tgc.error), 'Telegram timer: ' + JSON.stringify(tgc));
+  // 12.12: a timer in Telegram is a reminder the app rings (see «позвони мне через 3 минуты»); dialing a number stays app-only
+  assert(tgc.reminder?.id && !tgc.error, 'Telegram timer → a reminder: ' + JSON.stringify(tgc));
+  DB.ai_reminders = DB.ai_reminders.filter((x: any) => x.id !== tgc.reminder.id); DB.ai_tasks = (DB.ai_tasks || []).filter((x: any) => x.id !== tgc.reminder.card);
   const cal = await M.TOOLS.phone_action.run(null, { action: 'calendar', title: 'Встреча с Fozilxon', start: '2099-01-05T15:00' }, { chatId: 111, app: true, actions: [] });
   eq(cal.done_on_phone.end_ms - cal.done_on_phone.start_ms, 3600e3, 'calendar: an hour by default');
 });
@@ -3240,4 +3242,25 @@ D.test('12.12 Telegram says honestly whether the phone will ring: no app → no 
   eq(soon.phone, 'maybe', 'in 5 minutes: only if the app syncs in time');
   const w = await M.TOOLS.phone_action.run(null, { action: 'alarm', hour: 6, minute: 30 }, { chatId: 111, actions: [] });
   assert(w.wake && w.phone === 'call' && /Разбужу звонком/.test(M.TPL.phone_action(w)), 'an alarm from Telegram rings too: ' + M.TPL.phone_action(w));
+});
+
+D.test('12.12 «позвони мне через 3 минуты» in Telegram → a reminder the app rings; with notification access it is promised even under 15 min', async () => {
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  await tgPost({ text: '/app' });
+  const k = (lastText().match(/#c=111&k=([0-9a-f]{32})/) || [])[1];
+  const sync = (instant: boolean) => M.serve(new Request('https://x/functions/v1/ai-bot/app', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-chat': '111', 'x-app-key': k }, body: JSON.stringify({ op: 'calls', instant }) }));
+  await sync(true);
+  const r = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 180 }, { chatId: 111, actions: [] });
+  assert(r.reminder?.id, 'a reminder, not «только приложение»: ' + JSON.stringify(r));
+  const due = Date.parse(DB.ai_reminders.find((x: any) => x.id === r.reminder.id).due_at), left = (due - Date.now()) / 60e3;
+  assert(left > 2.9 && left <= 4, 'in ~3 minutes: ' + left);
+  eq(r.reminder.phone, 'call', 'the app hears Telegram → it rings even in 3 minutes');
+  assert(/Напомню/.test(M.TPL.phone_action(r)) && /позвонит/.test(M.TPL.phone_action(r)), M.TPL.phone_action(r));
+  const now = await M.TOOLS.phone_action.run(null, { action: 'call' }, { chatId: 111, actions: [] });
+  assert(now.reminder?.id, '«позвони мне сейчас» → in a minute');
+  await sync(false);
+  const soon = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 120 }, { chatId: 111, actions: [] });
+  eq(soon.reminder.phone, 'maybe', 'without notification access: only if the app syncs in time');
+  const num = await M.TOOLS.phone_action.run(null, { action: 'call', phone: '+998901112233' }, { chatId: 111, actions: [] });
+  assert(num.error, 'dialing a number stays an app-only action in Telegram');
 });

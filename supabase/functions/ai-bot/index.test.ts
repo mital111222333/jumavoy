@@ -3224,3 +3224,20 @@ Deno.test('12.12 control test: real price lists, real questions', async () => {
   const f = await pl('Mitanol 5W-50');
   assert(f.found === 0 && f.same_brand, 'our brand, no such oil → «нет в прайсе» with similar ones, no web search');
 });
+
+D.test('12.12 Telegram says honestly whether the phone will ring: no app → no promise; the app synced → «позвонит»; under 15 min → «если успеет»', async () => {
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  const at = (min: number) => { const d = new Date(Date.now() + min * 60e3 + 5 * 3600e3); return d.toISOString().slice(0, 16); }; // Tashkent local time
+  const none = await M.TOOLS.reminder_add.run(null, { text: 'Fozilxon', at: at(60) }, { chatId: 222 });
+  eq(none.phone, undefined, 'no app has asked for calls for this chat → nothing promised');
+  assert(!/позвонит/.test(M.TPL.reminder_add(none)), M.TPL.reminder_add(none));
+  await tgPost({ text: '/app' });
+  const k = (lastText().match(/#c=111&k=([0-9a-f]{32})/) || [])[1];
+  await M.serve(new Request('https://x/functions/v1/ai-bot/app', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-chat': '111', 'x-app-key': k }, body: JSON.stringify({ op: 'calls' }) }));
+  const ok = await M.TOOLS.reminder_add.run(null, { text: 'Fozilxon', at: at(60) }, { chatId: 111 });
+  eq(ok.phone, 'call', 'the app synced → it will ring'); assert(/JUMAVOY позвонит/.test(M.TPL.reminder_add(ok)), M.TPL.reminder_add(ok));
+  const soon = await M.TOOLS.reminder_add.run(null, { text: 'Fozilxon', at: at(5) }, { chatId: 111 });
+  eq(soon.phone, 'maybe', 'in 5 minutes: only if the app syncs in time');
+  const w = await M.TOOLS.phone_action.run(null, { action: 'alarm', hour: 6, minute: 30 }, { chatId: 111, actions: [] });
+  assert(w.wake && w.phone === 'call' && /Разбужу звонком/.test(M.TPL.phone_action(w)), 'an alarm from Telegram rings too: ' + M.TPL.phone_action(w));
+});

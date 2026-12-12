@@ -3264,3 +3264,20 @@ D.test('12.12 «позвони мне через 3 минуты» in Telegram �
   const num = await M.TOOLS.phone_action.run(null, { action: 'call', phone: '+998901112233' }, { chatId: 111, actions: [] });
   assert(num.error, 'dialing a number stays an app-only action in Telegram');
 });
+
+D.test('12.12 «позвони через 3 минуты и напомни о X»: one reminder by call with his text, whichever function the AI calls first', async () => {
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  const ctx = { chatId: 111, actions: [] };
+  const c = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 180 }, ctx);
+  const due = DB.ai_reminders.find((x: any) => x.id === c.reminder.id).due_at;
+  const local = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(due)).replace(' ', 'T');
+  const r = await M.TOOLS.reminder_add.run(null, { text: "Boburjon Toshloq klientimiz oldiga o'tish", at: local }, ctx);
+  eq(DB.ai_reminders.length, 1, 'one reminder, not two'); eq(r.id, c.reminder.id, 'the same one');
+  assert(/^📞 Boburjon/.test(DB.ai_reminders[0].text), 'his text, as a call: ' + DB.ai_reminders[0].text);
+  DB.ai_reminders = []; DB.ai_tasks = [];
+  const r2 = await M.TOOLS.reminder_add.run(null, { text: 'Fozilxon', at: local }, ctx);
+  const c2 = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 180 }, ctx);
+  eq(DB.ai_reminders.length, 1, 'reminder first, then the call: still one'); eq(c2.reminder.id, r2.id, 'the same one');
+  const l = await M.TOOLS.phone_action.run(null, { action: 'call', seconds: 600, label: 'Xorunxon' }, ctx);
+  assert(/^📞 Xorunxon/.test(l.reminder.text), 'label = what to remind: ' + l.reminder.text);
+});

@@ -1588,6 +1588,14 @@ async function taskButton(q: any, chatId: number, answer: (t?: string) => Promis
 const localDate = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 // body: { due_at, text, repeat, sphere, file_id?, file_kind? }. Without the card (no ai_tasks / no task_id column yet)
 // the reminder is still saved as before
+// a call reminder («позвони мне …», phone_action) made in the last 3 minutes for the same minute — or any reminder made
+// then for that minute, when the call comes second
+const CALL_TEXT = "📞 Qo'ng'iroq qilishimni so'ragan edingiz";
+async function callTwin(chatId: number, dueIso: string, any = false) {
+  const since = new Date(Date.now() - 180e3).toISOString();
+  const rows = await sb(`ai_reminders?chat_id=eq.${chatId}&due_at=eq.${q(dueIso)}&sent_at=is.null&created_at=gte.${q(since)}&order=id.desc&limit=5&select=id,due_at,text,task_id,created_at`).catch(() => []);
+  return (rows || []).find((r: any) => any || String(r.text) === CALL_TEXT) || null;
+}
 export async function remindCreate(chatId: number, body: any) {
   let card: any = null;
   try { [card] = await sb('ai_tasks', { method: 'POST', prefer: 'return=representation', body: { chat_id: chatId, title: String(body.text).slice(0, 300), note: '', status: 'todo', priority: 0, due: localDate(body.due_at), sphere: body.sphere || 'work', progress: 0, started_at: null } }); }
@@ -3207,7 +3215,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   phone_action: {
-    desc: 'ДЕЙСТВИЕ НА ТЕЛЕФОНЕ пользователя (в приложении JUMAVOY на Android; в Telegram работает только alarm — «uyg\'ot / разбуди в 6:30» = настойчивое напоминание, пока не нажмёт ✅): поставить БУДИЛЬНИК («разбуди в 6:30», «будильник по будням на 7»), ТАЙМЕР («таймер на 10 минут»), событие в КАЛЕНДАРЬ ТЕЛЕФОНА, ПОЗВОНИТЬ (набрать номер; «позвони МНЕ сейчас / через 3 минуты» — action call БЕЗ номера и seconds = через сколько секунд: приложение JUMAVOY само позвонит владельцу), написать SMS, МАРШРУТ / навигация до места, ОТКРЫТЬ ПРИЛОЖЕНИЕ, ФОНАРИК (flashlight on/off), ГРОМКОСТЬ (volume: level 0–100, или up / down / mute), ПАНЕЛЬ НАСТРОЕК (settings: wifi, internet, bluetooth, volume, nfc, display, battery, location), ПОДЕЛИТЬСЯ текстом (share: text, app — куда, если назвали), WHATSAPP (сообщение на номер: phone + text, открывает чат с готовым текстом), ОТКРЫТЬ ССЫЛКУ (open_url: url). «Напомни …» без слова «будильник» — это reminder_add, не сюда. Номер клиента бери из client_card / find_client, если назван клиент.',
+    desc: 'ДЕЙСТВИЕ НА ТЕЛЕФОНЕ пользователя (в приложении JUMAVOY на Android; в Telegram работает только alarm — «uyg\'ot / разбуди в 6:30» = настойчивое напоминание, пока не нажмёт ✅): поставить БУДИЛЬНИК («разбуди в 6:30», «будильник по будням на 7»), ТАЙМЕР («таймер на 10 минут»), событие в КАЛЕНДАРЬ ТЕЛЕФОНА, ПОЗВОНИТЬ (набрать номер; «позвони МНЕ сейчас / через 3 минуты» — action call БЕЗ номера и seconds = через сколько секунд, а «… и напомни о X» — X в label, ОДИН вызов, reminder_add не нужен: приложение JUMAVOY само позвонит владельцу), написать SMS, МАРШРУТ / навигация до места, ОТКРЫТЬ ПРИЛОЖЕНИЕ, ФОНАРИК (flashlight on/off), ГРОМКОСТЬ (volume: level 0–100, или up / down / mute), ПАНЕЛЬ НАСТРОЕК (settings: wifi, internet, bluetooth, volume, nfc, display, battery, location), ПОДЕЛИТЬСЯ текстом (share: text, app — куда, если назвали), WHATSAPP (сообщение на номер: phone + text, открывает чат с готовым текстом), ОТКРЫТЬ ССЫЛКУ (open_url: url). «Напомни …» без слова «будильник» — это reminder_add, не сюда. Номер клиента бери из client_card / find_client, если назван клиент.',
     params: {
       action: { type: 'string', enum: ['alarm', 'timer', 'calendar', 'call', 'sms', 'navigate', 'open_app', 'flashlight', 'volume', 'settings', 'share', 'whatsapp', 'open_url'] },
       on: { type: 'boolean', description: 'flashlight: true — включить, false — выключить' },
@@ -3231,8 +3239,16 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
         const sec = Math.max(60, n(a.seconds) || 60);
         const due = new Date(Math.ceil((Date.now() + sec * 1000) / 60e3) * 60e3); // the next whole minute
         const local = new Intl.DateTimeFormat('sv-SE', { timeZone: CFG.tz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(due).replace(' ', 'T');
-        const text = String(a.label || '').trim() || (String(a.action) === 'timer' ? `⏱ Таймер ${Math.round(sec / 60)} мин` : "📞 Qo'ng'iroq qilishimni so'ragan edingiz");
-        return Promise.resolve(TOOLS.reminder_add.run(null, { text, at: local }, ctx)).then((r: any) => ({ reminder: r }));
+        const label = String(a.label || '').trim();
+        const text = label ? `📞 ${label}` : String(a.action) === 'timer' ? `⏱ Таймер ${Math.round(sec / 60)} мин` : CALL_TEXT;
+        // the reminder for that minute is already there (the AI called reminder_add first): it rings anyway, no second one
+        return (async () => {
+          if (String(a.action) === 'call' && !label) {
+            const tw = await callTwin(ctx.chatId, localToUtc(local)!.toISOString(), true);
+            if (tw) return { reminder: { id: tw.id, at: nowTime(tw.due_at), text: tw.text, card: tw.task_id || undefined, merged: true, phone: await phoneRings(ctx.chatId, Date.parse(tw.due_at)) } };
+          }
+          return { reminder: await TOOLS.reminder_add.run(null, { text, at: local }, ctx) };
+        })();
       }
       if (!ctx?.app) return { error: 'Это делает только приложение JUMAVOY на телефоне (кнопка питания или иконка). Здесь, в Telegram, могу поставить напоминание — скажите «напомни …».' };
       const act = String(a.action || ''), x: any = { action: act };
@@ -3276,6 +3292,16 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const text = String(a.text || '').trim().slice(0, 1000); if (!text) return { error: 'О чём напомнить?' };
       const repeat = ['daily', 'weekly'].includes(a.repeat) ? a.repeat : null;
       const file = ctx.media ? { file_id: ctx.media.file_id, file_kind: /^image\//.test(ctx.media.mime || '') ? 'photo' : 'document' } : {};
+      // «позвони через 3 минуты и напомни о X» (12.12): the AI made the call (phone_action) and then this reminder for the
+      // same minute — one reminder, by call, with his text, not two
+      const twin = !repeat && !ctx.media ? await callTwin(ctx.chatId, d.toISOString()) : null;
+      if (twin) {
+        const t2 = `📞 ${text}`.slice(0, 1000);
+        await sb(`ai_reminders?id=eq.${twin.id}&chat_id=eq.${ctx.chatId}`, { method: 'PATCH', body: { text: t2 } });
+        if (twin.task_id) await sb(`ai_tasks?id=eq.${twin.task_id}&chat_id=eq.${ctx.chatId}`, { method: 'PATCH', body: { title: t2.slice(0, 300) } }).catch(() => {});
+        KB.set(ctx.chatId, remindKeyboard(twin.id));
+        return { id: twin.id, at: nowTime(twin.due_at), text: t2, card: twin.task_id || undefined, merged: true, phone: await phoneRings(ctx.chatId, Date.parse(twin.due_at)) };
+      }
       const row = await remindCreate(ctx.chatId, { due_at: d.toISOString(), text, repeat, sphere: sphereOf(a.sphere), ...file });
       KB.set(ctx.chatId, remindKeyboard(row.id));
       return { id: row.id, at: nowTime(row.due_at), text, repeat: repeat || undefined, with_file: !!ctx.media || undefined, sphere: sphereOf(a.sphere), card: row.task_id || undefined, phone: await phoneRings(ctx.chatId, Date.parse(row.due_at)) };

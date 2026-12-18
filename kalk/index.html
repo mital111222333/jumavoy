@@ -18,7 +18,7 @@
    COLOUR and TYPE: black, graphite keys, orange accent; system font
    LAYOUT: tabs on top (calculator + price lists), content fills the screen, order bar at the bottom of price tabs */
 :root{color-scheme:dark;--bg:#000;--ink:#fff;--mute:#8e8e93;--card:#1c1c1e;--line:#2c2c2e;--acc:#ff9f0a;
-  --s:max(48px,min(calc((100vw - 28px - 48px) / 4),calc((100dvh - 300px) / 5),88px))}
+  --s:max(48px,min(calc((100vw - 28px - 48px) / 4),calc((100dvh - 320px) / 5),88px))}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Display",Roboto,"Segoe UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
@@ -31,14 +31,15 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .view{display:none;flex:1;flex-direction:column;gap:10px;min-height:0}
 .view.on{display:flex}
 /* display: typing → expression big, answer small grey; after "=" → answer big orange */
-.disp{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:0 8px 6px;position:relative;min-height:120px;overflow:hidden}
+.disp{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:46px 8px 6px;position:relative;min-height:120px;overflow:hidden}
 .top{position:absolute;top:4px;left:0;right:0;display:flex;justify-content:space-between;z-index:2;background:var(--bg)}
 .ico{all:unset;cursor:pointer;font-size:14px;font-weight:600;color:var(--acc);padding:10px 12px;border-radius:999px}
-.l1,.l2{text-align:right;font-variant-numeric:tabular-nums;transition:font-size .16s ease,color .16s ease}
-.l1{font-size:60px;font-weight:300;line-height:1.12;letter-spacing:-.02em;overflow-wrap:anywhere}
-.l2{font-size:32px;color:var(--mute);white-space:nowrap;min-height:1.25em;line-height:1.25}
+.l1,.l2{text-align:right;font-variant-numeric:tabular-nums;flex:none}  /* no font-size transition: fit() measures the text right after setting the size */
+.l1{font-size:60px;font-weight:300;line-height:1.12;letter-spacing:-.02em;overflow-wrap:anywhere;flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:none}
+.l1::-webkit-scrollbar{display:none}
+.l2{font-size:32px;color:var(--mute);white-space:nowrap;height:40px;line-height:40px}
 .disp.done .l1{font-size:24px;color:var(--mute);letter-spacing:0}
-.disp.done .l2{font-size:84px;color:var(--acc);font-weight:400;letter-spacing:-.03em;line-height:1.08;cursor:pointer}
+.disp.done .l2{height:auto;font-size:76px;color:var(--acc);font-weight:400;letter-spacing:-.03em;line-height:1.08;cursor:pointer}
 /* round keys */
 .pad{display:grid;grid-template-columns:repeat(4,var(--s));grid-auto-rows:var(--s);justify-content:space-between;row-gap:14px;flex:none;padding:0 2px}
 .k{all:unset;cursor:pointer;width:var(--s);height:var(--s);border-radius:50%;display:grid;place-items:center;
@@ -76,6 +77,23 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .obar{all:unset;cursor:pointer;flex:none;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 18px;border-radius:999px;background:var(--acc);color:#000;font-weight:700;font-size:16px;box-shadow:0 4px 12px rgba(0,0,0,.5)}
 .obar[hidden]{display:none}
 .obar span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bh .ebtn{all:unset;cursor:pointer;flex:none;font-size:14px;font-weight:600;color:var(--acc);padding:8px 4px 8px 12px}
+.bh>div b{display:block;line-height:1.2}
+.bh>div span{display:block}
+.was{color:var(--acc)}
+.pin{justify-self:end;display:flex;align-items:center;gap:6px;font-size:19px;font-weight:600}
+.fld{all:unset;box-sizing:border-box;font-size:18px;color:#fff;padding:9px 12px;border-radius:10px;background:#2c2c2e;-webkit-user-select:text;user-select:text}
+.fld:focus{box-shadow:0 0 0 2px var(--acc)}
+.pin .fld{width:104px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.eact{display:flex;gap:4px;justify-self:end}
+.eact button{all:unset;cursor:pointer;font-size:14px;font-weight:600;color:var(--acc);padding:8px 4px 8px 10px}
+.eact button.del{color:#ff6961}
+.it.gone .nm,.it.gone .pr{opacity:.4;text-decoration:line-through}
+.addb{all:unset;cursor:pointer;box-sizing:border-box;width:100%;text-align:center;margin:12px 0 4px;padding:13px;border-radius:14px;background:var(--card);color:var(--acc);font-weight:600}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow-y:auto}
+.form label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.form .w{grid-column:1/-1}
+.form .fld{width:100%}
 /* sheets */
 .sheet{position:fixed;inset:0;z-index:5;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.6)}
 .sheet.on{display:flex}
@@ -159,6 +177,18 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
   <label class="rate">1 $ =<input id="rate2" inputmode="decimal" placeholder="например 12 800"> сум</label>
   <p class="note">Кнопка «$→сум» умножит число на экране на этот курс. Чтобы сменить курс — удерживайте её.</p>
 </div></div>
+<div class="sheet" id="aSheet"><div>
+  <h2>Новый товар <button class="ico" id="aClose">Закрыть</button></h2>
+  <div class="form">
+    <label class="w">Название<input class="fld" id="aName" autocomplete="off" placeholder="например Mitanol 5W-30"></label>
+    <label>Бренд<select class="fld" id="aBrand"></select></label>
+    <label>Раздел<select class="fld" id="aGroup"></select></label>
+    <label>Объём, литров<input class="fld" id="aPack" inputmode="decimal" autocomplete="off" placeholder="4"></label>
+    <label>Штук в коробке<input class="fld" id="aBox" inputmode="numeric" autocomplete="off" placeholder="4"></label>
+    <label class="w">Цена за штуку, $<input class="fld" id="aPrice" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+  </div>
+  <div class="btns" style="grid-template-columns:1fr"><button class="pri" id="aSave">Добавить товар</button></div>
+</div></div>
 <div class="toast" id="toast"></div>
 <label id="hapt" aria-hidden="true" style="position:fixed;left:-200px;top:0;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
 
@@ -210,7 +240,7 @@ const RAW=[
 ['ECO FILTER','oil filter','ECO FILTER OF-00221E','ВАЗ 2101, Москвич, УАЗ, Patriot',[['',null,2.55,40]]],
 ['ECO FILTER','air filter','ECO FILTER AF-00511R','Tracker 2',[['',null,3.70,60]]],
 ['ECO FILTER','air filter','ECO FILTER AF-00512R','Malibu Turbo',[['',null,6.70,40]]]];
-const PRICE=[];RAW.forEach(([brand,group,name,spec,packs])=>packs.forEach(([pack,per_l,price,box])=>PRICE.push({id:name+'|'+pack,brand,group,name,spec,pack,per_l,price,box})));
+const BASE=[];RAW.forEach(([brand,group,name,spec,packs])=>packs.forEach(([pack,per_l,price,box])=>BASE.push({id:name+'|'+pack,brand,group,name,spec,pack,per_l,price,box})));
 const GROUP={motor:'Моторное масло',gear:'Трансмиссионное масло',atf:'Для АКПП, вариатора, робота',diesel:'Дизельное масло',antifreeze:'Антифриз','oil filter':'Масляные фильтры','air filter':'Воздушные фильтры'};
 const TABS={'MITANOL':['MITANOL'],'GOLDEN BOOSTER':['GOLDEN BOOSTER'],'LIMAN':['LIMAN'],'MORE':['DELPIN','ECO FILTER']};
 const BNAME={'MITANOL':'Mitanol','GOLDEN BOOSTER':'Golden Booster','LIMAN':'Liman Oil','DELPIN':'Delpin','ECO FILTER':'Eco Filter'};
@@ -223,75 +253,121 @@ const hapt=$('#hapt');
 const tick=()=>{try{if(window.Android&&Android.tap){Android.tap();return}if(IOS&&hapt){hapt.click();return}if(navigator.vibrate)navigator.vibrate(8)}catch(e){}};
 /* iPhone home-screen version: works offline and picks up new versions by itself */
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-const nf=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:8});
 const nf2=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
 const nf0=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0});
 const clean=n=>parseFloat(Number(n).toPrecision(14));
 const sp=s=>s.replace(/[  ]/g,' ');
-const fmt=(n,f=nf)=>isFinite(n)?sp(f.format(clean(n))):'Ошибка';
+const fmt=(n,f)=>isFinite(n)?sp(f.format(clean(n))):'Ошибка';
 const usd=n=>'$'+fmt(n,nf2);
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),1500)};
 const copyRaw=(raw,msg)=>{try{if(window.Android&&Android.copy){Android.copy(raw);toast(msg);return}navigator.clipboard.writeText(raw).then(()=>toast(msg),()=>toast('Не удалось скопировать'))}catch(e){toast('Не удалось скопировать')}};
 window.appToast=toast;   // the Android app calls this after a self-update
-const copyNum=t=>copyRaw(t.replace(/[^\d,.\-]/g,''),'Скопировано: '+t);
+const copyNum=t=>copyRaw(t.replace('−','-').replace(/[^\d,.\-]/g,''),'Скопировано: '+t);
+
+/* prices edited on this phone: ed = id → {p: new price, b: list price it replaced, d: date}; add = own goods; hid = removed ids.
+   When a newer price list ships with another price for the item, the list wins over the old edit. */
+let ed=store.get('ed',{}),own=store.get('add',[]),hid=store.get('hid',[]),PRICE=[],byId={};
+const litres=p=>parseFloat(String(p).replace(',','.'))||0;
+const today=()=>new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'});
+function applyEdits(){
+  PRICE=BASE.concat(own).map(b=>{const e=ed[b.id],o={...b,base:b.price,gone:hid.includes(b.id)};
+    if(e&&e.b===b.price){o.price=e.p;o.changed=e.d}
+    if(litres(o.pack)&&(o.changed||o.own))o.per_l=o.price/litres(o.pack);return o});
+  byId=Object.fromEntries(PRICE.filter(p=>!p.gone).map(p=>[p.id,p]))}
+function saveEdits(){store.set('ed',ed);store.set('add',own);store.set('hid',hid);applyEdits()}
+applyEdits();
 
 /* tabs */
 const tabs=[...document.querySelectorAll('.tabs button')];
-let tab='calc';
-function show(v){tab=TABS[v]||v==='calc'?v:'calc';tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.v===tab));
+let tab='calc',editing=false;
+function show(v){commitField();editing=false;tab=TABS[v]||v==='calc'?v:'calc';tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.v===tab));
   $('#calc').classList.toggle('on',tab==='calc');$('#price').classList.toggle('on',tab!=='calc');
-  if(tab!=='calc'){drawList();$('#plist').scrollTop=0}store.set('tab',tab)}
+  if(tab!=='calc'){drawList();$('#plist').scrollTop=0}else render();store.set('tab',tab)}
 tabs.forEach(b=>b.onclick=()=>{tick();show(b.dataset.v)});
 
-/* ───── calculator engine (own parser, no eval). a+b% = a + a·b/100, a×b% = a·b/100 ───── */
-let expr='',done=false,lastExpr='',hist=store.get('hist',[]);
-const OPS='+-*/';
+/* ───── calculator engine: exact fractions (BigInt), so no 0,30000000000004 and no lost digits.
+   a+b% = a + a·b/100, a×b% = a·b/100 ───── */
+const plain=x=>{x=typeof x==='number'?(/e/.test(String(x))?x.toFixed(8).replace(/\.?0+$/,''):String(x)):String(x);return /^-?\d+(\.\d+)?$/.test(x)?x:null};
+let expr='',done=false,lastExpr='',ans=null;   // ans: exact value behind the rounded result on screen (10÷3 ×3 = 10)
+let hist=store.get('hist',[]).map(h=>({e:h.e,r:plain(h.r)})).filter(h=>h.e&&h.r);
+const OPS='+-*/',I=BigInt,N0=I(0),N1=I(1),N10=I(10);
+const p10=k=>I('1'+'0'.repeat(k));
 const tok=s=>s.match(/\d+\.?\d*%?|\.\d+%?|[+\-*/]/g)||[];
+const frac=s=>{const neg=s[0]==='-';if(neg)s=s.slice(1);const[i,d='']=s.split('.');const n=I((i||'0')+d);return{n:neg?-n:n,d:p10(d.length)}};
+const add=(a,b)=>({n:a.n*b.d+b.n*a.d,d:a.d*b.d}),mul=(a,b)=>({n:a.n*b.n,d:a.d*b.d});
+const div=(a,b)=>b.n<N0?{n:-a.n*b.d,d:-a.d*b.n}:{n:a.n*b.d,d:a.d*b.n};
+const reduce=q=>{let a=q.n<N0?-q.n:q.n,b=q.d;while(b){const t=a%b;a=b;b=t}return{n:q.n/a,d:q.d/a}};
+const DIV0='div0',HUNDRED={n:I(100),d:N1};
+/* → null (nothing to count) | DIV0 | exact fraction */
 function evaluate(s){
   const t=tok(s);while(t.length&&OPS.includes(t[t.length-1]))t.pop();
   if(!t.length)return null;
-  const terms=[];let cur=[],sign=1;
-  t.forEach((x,i)=>{if((x==='+'||x==='-')&&!(i>0&&(t[i-1]==='*'||t[i-1]==='/'))){terms.push([sign,cur]);cur=[];sign=x==='-'?-1:1}else cur.push(x)});
-  terms.push([sign,cur]);
-  const val=x=>parseFloat(x)/(x.endsWith('%')?100:1);
-  let acc=0;
-  terms.forEach(([sg,f],i)=>{
-    if(!f.length)return;
-    let v;
-    if(f.length===1&&f[0].endsWith('%')&&i>0&&terms[i-1][1].length)v=acc*parseFloat(f[0])/100;
-    else{v=val(f[0]);for(let j=1;j+1<f.length;j+=2){const n=val(f[j+1]);v=f[j]==='*'?v*n:v/n}}
-    acc+=sg*v});
-  return acc;
+  let i=0,acc=null,zero=false;
+  const num=()=>{const first=i===0;let neg=false;while(t[i]==='-'||t[i]==='+'){if(t[i]==='-')neg=!neg;i++}
+    const x=t[i++],pc=x.endsWith('%'),raw=(neg?'-':'')+(pc?x.slice(0,-1):x);
+    const v=first&&ans&&raw===ans.s?ans.v:frac(raw);return{v:pc?div(v,HUNDRED):v,pc}};
+  while(i<t.length){
+    let minus=false;
+    if(acc){minus=t[i]==='-';i++}
+    const f=num();let v=f.v,single=true;
+    while(t[i]==='*'||t[i]==='/'){const op=t[i++],b=num().v;single=false;if(op==='*')v=mul(v,b);else if(b.n===N0){zero=true;break}else v=div(v,b)}
+    if(zero)return DIV0;
+    if(acc&&single&&f.pc)v=mul(acc,v);
+    if(minus)v={n:-v.n,d:v.d};
+    acc=acc?add(acc,v):v;
+  }
+  return reduce(acc);
 }
-const prettyNum=x=>{const pc=x.endsWith('%');if(pc)x=x.slice(0,-1);const neg=x.startsWith('-');if(neg)x=x.slice(1);const[i,d]=x.split('.');const g=(i||'0').replace(/\B(?=(\d{3})+(?!\d))/g,' ');return(neg?'−':'')+g+(d!==undefined?','+d:'')+(pc?'%':'')};
+/* exact fraction → "1234.5": up to 8 decimals and about 15 digits; null when it is too big for the screen */
+function str(q){
+  const neg=q.n<N0,n=neg?-q.n:q.n,int=String(n/q.d);
+  if(int.length>18)return null;
+  let dec=Math.min(8,Math.max(2,15-int.length));
+  if(int==='0'&&n){dec=10;let x=n*N10;while(x<q.d&&dec<20){x*=N10;dec++}}
+  const v=(n*p10(dec)*I(2)+q.d)/(q.d*I(2)),a=String(v).padStart(dec+1,'0');
+  const o=(a.slice(0,-dec)+'.'+a.slice(-dec)).replace(/\.?0+$/,'');
+  return(neg&&o!=='0'?'-':'')+o;
+}
+const isNum=q=>q&&q!==DIV0;
+const remember=(e,r)=>{hist.unshift({e,r});hist=hist.slice(0,60);store.set('hist',hist)};
+const prettyNum=x=>{const pc=x.endsWith('%');if(pc)x=x.slice(0,-1);const neg=x.startsWith('-');if(neg)x=x.slice(1);const[i,d]=x.split('.');const g=(i||'0').replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0');return(neg?'−':'')+g+(d!==undefined?','+d:'')+(pc?'%':'')};
 const SYM={'*':'×','/':'÷','-':'−','+':'+'};
-const pretty=s=>{let o='';tok(s).forEach((x,i)=>{o+=OPS.includes(x)?(i===0&&x==='-'?'−':' '+SYM[x]+' '):prettyNum(x)});return o};
+const pretty=s=>{let o='';tok(s).forEach((x,i,t)=>{o+=OPS.includes(x)?(x==='-'&&(i===0||OPS.includes(t[i-1]))?'−':' '+SYM[x]+' '):prettyNum(x)});return o};
 const lastNum=()=>{const m=expr.match(/[\d.]+%?$/);return m?m[0]:''};
 const disp=$('#disp'),l1=$('#l1'),l2=$('#l2'),cBtn=$('#cBtn'),opBtns=[...document.querySelectorAll('.k.op')];
-/* biggest size at which the text fits one line; below that let it wrap */
-function fitLine(el,sizes){el.style.whiteSpace='nowrap';for(const f of sizes){el.style.fontSize=f+'px';if(el.scrollWidth<=el.clientWidth+1)return}el.style.whiteSpace='normal'}
+/* biggest size at which the text fits one line; smaller than min → wrap at min (or squeeze when it must stay on one line) */
+function fit(el,max,min,wrap){
+  el.style.whiteSpace='nowrap';el.style.fontSize=max+'px';
+  const W=el.clientWidth;if(!W)return;
+  if(el.scrollWidth<=W)return;
+  let f=Math.min(max,Math.ceil(max*W/el.scrollWidth)+1);el.style.fontSize=f+'px';
+  while(f>min&&el.scrollWidth>W)el.style.fontSize=--f+'px';
+  if(wrap&&el.scrollWidth>W)el.style.whiteSpace='normal';
+}
 function render(){
+  if(!expr)ans=null;
   disp.classList.toggle('done',done);
   if(done){
     l1.textContent=lastExpr?pretty(lastExpr)+' =':'';l1.style.fontSize='';l1.style.whiteSpace='normal';
-    l2.textContent=prettyNum(expr);fitLine(l2,[84,72,62,54,46,40,34]);
+    l2.textContent=prettyNum(expr);fit(l2,76,16,false);
   }else{
-    l1.textContent=expr?pretty(expr):'0';fitLine(l1,[60,52,46,40,34,30]);
-    const hasOp=/[+\-*/%]/.test(expr.slice(1));const v=hasOp?evaluate(expr):null;
-    l2.textContent=v==null?'':'= '+fmt(v);l2.style.fontSize='';l2.style.whiteSpace='nowrap';
+    l1.textContent=expr?pretty(expr):'0';fit(l1,60,30,true);
+    const v=/[+\-*/%]/.test(expr.slice(1))?evaluate(expr):null,r=isNum(v)?str(v):null;
+    l2.textContent=r==null?'':'= '+prettyNum(r);fit(l2,32,14,false);
   }
+  l1.scrollTop=l1.scrollHeight;
   cBtn.textContent=expr&&!done?'C':'AC';
   const lo=expr.slice(-1);opBtns.forEach(b=>b.classList.toggle('sel',!done&&expr.length>0&&b.dataset.k===lo));
 }
 function press(k){
   if(/^\d$/.test(k)||k==='000'){
-    if(done){expr='';done=false}
+    if(done){expr='';done=false;ans=null}
     if(lastNum().endsWith('%'))expr+='*';
     const m=lastNum();
     if(k==='000'){if(!m||m==='0')return;if(m.replace('.','').length>12)return;expr+='000'}
-    else{if(m==='0')expr=expr.slice(0,-1);if(m.replace('.','').length>=15)return;expr+=k}
+    else{if(m==='0'){expr=expr.slice(0,-1)+k;return render()}if(m.replace('.','').length>=15){toast('Не больше 15 цифр');return}expr+=k}
   }else if(k==='.'){
-    if(done){expr='';done=false}
+    if(done){expr='';done=false;ans=null}
     const n=lastNum();if(n.includes('.')||n.endsWith('%'))return;expr+=n?'.':'0.';
   }else if(OPS.includes(k)){
     done=false;
@@ -309,18 +385,19 @@ function press(k){
     expr='';done=false;lastExpr='';
   }else if(k==='R'){
     /* dollars → sum at the saved rate: "231,18 × 12 800 = 2 959 104" */
-    const v=done?parseFloat(expr):evaluate(expr);if(v==null||!isFinite(v))return;
-    const r=rate();if(!r){openRate();return}
-    const res=Math.round(v*r);lastExpr=String(clean(v))+'*'+String(r);
-    hist.unshift({e:lastExpr,r:res});hist=hist.slice(0,60);store.set('hist',hist);
-    expr=String(res);done=true;
+    const v=evaluate(expr);if(!isNum(v))return;
+    const r=rateStr();if(!r){openRate();return}
+    const p=mul(v,frac(r)),neg=p.n<N0,n=neg?-p.n:p.n,x=(n*I(2)+p.d)/(p.d*I(2)),res=str({n:neg?-x:x,d:N1}),from=str(v);
+    if(res==null||from==null){toast('Слишком большое число');return}
+    lastExpr=from+'*'+r;remember(lastExpr,res);ans=null;expr=res;done=true;
   }else if(k==='='){
     if(done)return;const v=evaluate(expr);if(v==null)return;
-    if(!isFinite(v)){toast('На ноль делить нельзя');return}
-    const r=clean(v);
-    lastExpr=/[+\-*/%]/.test(expr.slice(1))?expr:'';
-    if(lastExpr){hist.unshift({e:expr,r});hist=hist.slice(0,60);store.set('hist',hist)}
-    expr=String(r);if(expr.includes('e'))expr=r.toFixed(8).replace(/\.?0+$/,'');done=true;
+    if(v===DIV0){toast('На ноль делить нельзя');return}
+    const r=str(v);if(r==null){toast('Слишком большое число');return}
+    const e=expr.replace(/[+\-*/]+$/,'');
+    lastExpr=/[+\-*/%]/.test(e.slice(1))?e:'';
+    if(lastExpr)remember(lastExpr,r);
+    ans={s:r,v};expr=r;done=true;
   }
   render();
 }
@@ -338,56 +415,103 @@ document.addEventListener('keydown',e=>{
   if(tab!=='calc'||e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey)return;
   const m={Enter:'=','=':'=',Backspace:'B',Escape:'C',Delete:'C',',':'.','.':'.','%':'%','+':'+','-':'-','*':'*','/':'/'};
   const k=/^\d$/.test(e.key)?e.key:m[e.key];if(k){e.preventDefault();press(k)}});
-const shownValue=()=>done?l2.textContent:(l2.textContent?l2.textContent.replace('= ',''):l1.textContent);
+const shownValue=()=>l2.textContent?l2.textContent.replace('= ',''):pretty(expr.replace(/[+\-*/]+$/,''))||'0';
 $('#copyBtn').onclick=()=>{tick();copyNum(shownValue())};
 l2.onclick=()=>{if(done){tick();copyNum(l2.textContent)}};
 /* history */
 function drawHist(){
   const hl=$('#hl');hl.textContent='';
   if(!hist.length){const p=document.createElement('p');p.className='note';p.textContent='Пока пусто — посчитайте что-нибудь.';hl.appendChild(p);return}
-  hist.forEach((h,i)=>{const d=document.createElement('div');d.dataset.i=i;const s=document.createElement('small');s.textContent=pretty(h.e)+' =';const b=document.createElement('b');b.textContent=fmt(h.r);d.append(s,b);hl.appendChild(d)});
+  hist.forEach((h,i)=>{const d=document.createElement('div');d.dataset.i=i;const s=document.createElement('small');s.textContent=pretty(h.e)+' =';const b=document.createElement('b');b.textContent=prettyNum(h.r);d.append(s,b);hl.appendChild(d)});
 }
 $('#histBtn').onclick=()=>{tick();drawHist();
   try{if(window.Android&&Android.version)$('#hl').append(el('p','note',Android.version()))}catch(e){}
   $('#hSheet').classList.add('on')};
 document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.classList.remove('on')}));
 $('#hl').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;tick();const h=hist[d.dataset.i];
-  if(done||!expr){expr=String(h.r);lastExpr=h.e;done=true}
-  else{if(!OPS.includes(expr.slice(-1)))expr+='+';expr+=String(Math.abs(h.r))}
+  if(done||!expr){expr=h.r;lastExpr=h.e;ans=null;done=true}
+  else{let v=h.r;if(expr.endsWith('.'))expr=expr.slice(0,-1);
+    if(expr==='-')expr='';else if(!OPS.includes(expr.slice(-1)))expr+='+';
+    if(v[0]==='-'&&/[+-]$/.test(expr)){expr=expr.slice(0,-1)+(expr.endsWith('+')?'-':'+');v=v.slice(1)}
+    expr+=v}
   $('#hSheet').classList.remove('on');render()};
 $('#clrHist').onclick=()=>{tick();hist=[];store.set('hist',hist);drawHist()};
 window.addEventListener('resize',render);
 
 /* ───── price lists + client order ───── */
 let order=store.get('order',{});            // id → quantity
-const byId=Object.fromEntries(PRICE.map(p=>[p.id,p]));
 for(const id in order)if(!byId[id]||!(order[id]>0))delete order[id];
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
 function stepper(id){
   const q=order[id]||0,w=el('div','step');
   if(q){const m=el('button','','−');m.dataset.a='-';m.dataset.id=id;m.setAttribute('aria-label','Убрать');w.append(m,el('b','',q))}
   const p=el('button','add','+');p.dataset.a='+';p.dataset.id=id;p.setAttribute('aria-label','Добавить в заказ');w.append(p);return w}
+function editRow(p){
+  const r=el('div','it'+(p.gone?' gone':'')),s=el('div','sp'),a=el('div','eact');
+  r.append(el('div','nm',p.name+(p.pack?' · '+p.pack:'')));
+  const btn=(act,txt,c)=>{const b=el('button',c||'',txt);b.dataset.e=act;b.dataset.id=p.id;a.append(b)};
+  if(p.gone){r.append(el('div','pr',usd(p.price)));s.textContent='Удалён из прайса';btn('back','Вернуть')}
+  else{const w=el('label','pin','$'),i=el('input','fld');i.inputMode='decimal';i.autocomplete='off';i.enterKeyHint='next';i.dataset.id=p.id;i.value=fmt(p.price,nf2);
+    i.setAttribute('aria-label','Цена: '+p.name+' '+p.pack);w.append(i);r.append(w);
+    if(p.changed){s.append(el('span','was','было '+usd(p.base)));btn('undo','Вернуть')}else s.textContent=p.own?'добавлен вами':p.spec;
+    btn('del','Удалить','del')}
+  r.append(s,a);return r}
+function redraw(){const y=$('#plist').scrollTop;drawList();$('#plist').scrollTop=y}
+const money=t=>{t=t.replace(/\s/g,'').replace(',','.');const v=/^\d*\.?\d*$/.test(t)?Math.round(parseFloat(t)*100)/100:NaN;return v>0&&v<1e6?v:null};
+function setPrice(id,v){const p=PRICE.find(x=>x.id===id);if(v===p.price)return false;
+  if(v===p.base)delete ed[id];else ed[id]={p:v,b:p.base,d:today()};saveEdits();return true}
+/* a price is saved when its field loses focus; leaving the tab or the app counts too */
+function commitField(){const a=document.activeElement;if(a&&a.matches('#plist .fld'))a.blur()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)commitField()});
+$('#plist').addEventListener('focusin',e=>{if(e.target.matches('.fld'))e.target.select()});
+$('#plist').addEventListener('keydown',e=>{if(e.key!=='Enter'||!e.target.matches('.fld'))return;e.preventDefault();
+  const id=e.target.dataset.id;e.target.blur();const f=[...document.querySelectorAll('#plist .fld')],n=f[f.findIndex(x=>x.dataset.id===id)+1];if(n)n.focus()});
+$('#plist').addEventListener('change',e=>{const i=e.target;if(!i.matches('.fld'))return;const v=money(i.value),p=PRICE.find(x=>x.id===i.dataset.id);
+  if(v==null){i.value=fmt(p.price,nf2);toast('Цена не изменена: введите число');return}
+  if(setPrice(p.id,v)){toast('Сохранено: '+usd(v));i.closest('.it').replaceWith(editRow(PRICE.find(x=>x.id===p.id)));drawBar()}else i.value=fmt(v,nf2)});
+$('#plist').addEventListener('click',e=>{const b=e.target.closest('[data-e]');if(!b)return;tick();commitField();const id=b.dataset.id,a=b.dataset.e;
+  if(a==='mode'){editing=!editing;drawList();return}
+  if(a==='new'){openAdd();return}
+  if(a==='del'){hid.push(id);delete order[id];store.set('order',order);toast('Удалено. Можно вернуть')}
+  if(a==='back')hid=hid.filter(x=>x!==id);
+  if(a==='undo')delete ed[id];
+  saveEdits();redraw()});
+function openAdd(){
+  const fill=(s,vals,names)=>{s.textContent='';vals.forEach(v=>{const o=el('option','',names[v]);o.value=v;s.append(o)})};
+  fill($('#aBrand'),TABS[tab],BNAME);fill($('#aGroup'),Object.keys(GROUP),GROUP);
+  ['#aName','#aPack','#aBox','#aPrice'].forEach(q=>{$(q).value=''});$('#aSheet').classList.add('on')}
+$('#aClose').onclick=()=>$('#aSheet').classList.remove('on');
+$('#aSave').onclick=()=>{tick();const name=$('#aName').value.trim(),price=money($('#aPrice').value),l=litres($('#aPack').value),pack=l>0?String(l).replace('.',',')+'L':'',id=name+'|'+pack;
+  if(!name){toast('Введите название');return}
+  if(price==null){toast('Введите цену');return}
+  if(PRICE.some(p=>p.id===id)){toast('Такой товар уже есть');return}
+  own.push({id,brand:$('#aBrand').value,group:$('#aGroup').value,name,spec:'',pack,per_l:null,price,box:parseInt($('#aBox').value,10)||0,own:true});
+  saveEdits();$('#aSheet').classList.remove('on');redraw();toast('Товар добавлен')};
 function drawList(){
   const box=$('#plist');box.textContent='';
   (TABS[tab]||[]).forEach(brand=>{
-    const h=el('div','bh');h.append(el('b','',BNAME[brand]),el('span','','прайс от '+DATES[brand]));box.append(h);
-    const items=PRICE.filter(p=>p.brand===brand);
+    const items=PRICE.filter(p=>p.brand===brand&&(editing||!p.gone)),mine=items.filter(p=>p.changed).length;
+    const h=el('div','bh'),t=el('div');t.append(el('b','',BNAME[brand]),el('span','','прайс от '+DATES[brand]+(mine?' · изменено цен: '+mine:'')));h.append(t);
+    if(brand===TABS[tab][0]){const b=el('button','ebtn',editing?'Готово':'Изменить цены');b.dataset.e='mode';h.append(b)}
+    box.append(h);
     [...new Set(items.map(p=>p.group))].forEach(g=>{
       box.append(el('div','gh',GROUP[g]||g));const grp=el('div','grp');
       items.filter(p=>p.group===g).forEach(p=>{
+        if(editing){grp.append(editRow(p));return}
         const r=el('div','it'+(order[p.id]?' inord':''));r.dataset.id=p.id;
         const nm=el('div','nm',p.name+(p.pack?' · '+p.pack:''));
-        const s=el('div','sp');s.append(p.spec+' · ');
+        const s=el('div','sp');if(p.spec)s.append(p.spec+' · ');
         if(p.per_l){s.append(el('i','',usd(p.per_l)+'/л'),' · ')}
-        s.append('в коробке '+p.box+' шт');
+        if(p.box)s.append('в коробке '+p.box+' шт');
         r.append(nm,el('div','pr',usd(p.price)),s,stepper(p.id));grp.append(r)});
       box.append(grp)})});
-  box.append(el('p','note','Цены в долларах за штуку. Нажмите «+», чтобы добавить в заказ клиента.'));
+  if(editing){const b=el('button','addb','+ Добавить товар');b.dataset.e='new';box.append(b)}
+  box.append(el('p','note',editing?'Нажмите на цену и введите новую — она сохранится сама на этом телефоне.':'Цены в долларах за штуку. Нажмите «+», чтобы добавить в заказ клиента.'));
   drawBar();
 }
-const orderTotal=()=>Object.entries(order).reduce((a,[id,q])=>a+byId[id].price*q,0);
+const orderTotal=()=>Object.entries(order).reduce((a,[id,q])=>a+Math.round(byId[id].price*100)*q,0)/100;
 const orderCount=()=>Object.values(order).reduce((a,q)=>a+q,0);
-function drawBar(){const n=orderCount(),b=$('#obar');b.hidden=!n;if(!n)return;
+function drawBar(){const n=orderCount(),b=$('#obar');b.hidden=!n||editing;if(!n)return;
   $('#oCount').textContent='Заказ · '+n+' шт';$('#oSum').textContent=usd(orderTotal())+'  ›'}
 function setQty(id,d){const q=Math.max(0,(order[id]||0)+d);if(q)order[id]=q;else delete order[id];store.set('order',order);tick()}
 $('#plist').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;setQty(b.dataset.id,b.dataset.a==='+'?1:-1);
@@ -397,6 +521,7 @@ const rateEl=$('#rate'),rate2=$('#rate2');rateEl.value=rate2.value=store.get('ra
 const rate=()=>{const v=parseFloat(rateEl.value.replace(/\s/g,'').replace(',','.'));return v>0?v:null};
 [rateEl,rate2].forEach(inp=>inp.addEventListener('input',()=>{let v=inp.value.replace(/[^\d.,]/g,'').replace('.',',');const p=v.split(',');
   inp.value=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(p.length>1?','+p[1].slice(0,2):'');rateEl.value=rate2.value=inp.value;store.set('rate',inp.value);drawTotals()}));
+const rateStr=()=>rate()?plain(rate()):null;
 function openRate(){$('#rSheet').classList.add('on');setTimeout(()=>rate2.focus(),50)}
 $('#rDone').onclick=()=>{tick();$('#rSheet').classList.remove('on');if(rate())toast('Курс: 1 $ = '+rateEl.value+' сум')};
 function drawTotals(){const t=orderTotal(),r=rate();$('#oTot').textContent=usd(t);$('#oUzsRow').style.display=r?'':'none';if(r)$('#oUzs').textContent=fmt(t*r,nf0)+' сум'}
@@ -415,8 +540,8 @@ $('#oClose').onclick=()=>$('#oSheet').classList.remove('on');
 $('#oClear').onclick=()=>{tick();order={};store.set('order',order);drawOrder();drawBar();if(tab!=='calc')drawList();$('#oSheet').classList.remove('on')};
 $('#oCopy').onclick=()=>{tick();const r=rate(),lines=Object.keys(order).map(id=>{const p=byId[id];return p.name+(p.pack?' '+p.pack:'')+' — '+order[id]+' шт × '+usd(p.price)+' = '+usd(p.price*order[id])});
   if(!lines.length)return;const t=orderTotal();lines.push('Итого: '+usd(t)+(r?' ≈ '+fmt(t*r,nf0)+' сум (курс '+rateEl.value+')':''));copyRaw(lines.join('\n'),'Заказ скопирован — вставьте в Telegram')};
-$('#oCalc').onclick=()=>{tick();const t=orderTotal(),r=rate();if(!t)return;const v=clean(r?Math.round(t*r):t);
-  expr=String(v);lastExpr='';done=true;$('#oSheet').classList.remove('on');show('calc');render();toast(r?'Итого в сумах':'Итого в долларах')};
+$('#oCalc').onclick=()=>{tick();const t=orderTotal(),r=rate();if(!t)return;const v=r?Math.round(clean(t*r)):t;
+  expr=plain(v);ans=null;lastExpr='';done=true;$('#oSheet').classList.remove('on');show('calc');render();toast(r?'Итого в сумах':'Итого в долларах')};
 
 show(store.get('tab','calc'));render();
 }

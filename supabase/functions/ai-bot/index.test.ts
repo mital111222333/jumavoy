@@ -3318,3 +3318,34 @@ D.test('12.12 real chat: «2 минутан кейн тел квор» → 23:18
   assert(left > 1.9 && left <= 3, 'in 2 minutes, not 5: ' + left);
   DB.ai_reminders = []; DB.ai_tasks = [];
 });
+
+// 18.12 audit of the real chats 06–18.12
+Deno.test('18.12: humanize cuts the stock offer and keeps «Said aka» once', () => {
+  const a = M.humanize("Said aka, Adxamjonning ertangi marshruti tayyor. Yana qanday yordam kerak, Said aka?");
+  assert(a === "Said aka, Adxamjonning ertangi marshruti tayyor.", a);
+  const b = M.humanize("Rahmat, Said aka! Doimo yordam berishga tayyorman. Bugungi marshrut bo'yicha yoki boshqa ishlarda yana yordam kerakmi, Said aka?");
+  assert(!/kerakmi/.test(b) && (b.match(/Said aka/g) || []).length === 1, b);
+  const c = M.humanize('Записал #31. Чем ещё помочь?');
+  assert(c === 'Записал #31.', c);
+  // a real question stays
+  const d = M.humanize("Bir nechta o'xshash mijoz bor: Fozilxonmi yoki Fozilxon GBmi?");
+  assert(d.endsWith('GBmi?'), d);
+  // a short answer is never emptied
+  assert(M.humanize('Yana qanday yordam kerak?') === 'Yana qanday yordam kerak?', 'short stays');
+});
+Deno.test('18.12: a reply about functions / rules is a meta reply', () => {
+  assert(M.metaReply("Tushundim, Said aka! Raqamlarni faqat funksiyadan olib javob beraman."), 'funksiyadan');
+  assert(M.metaReply("hozir xotiraga yoki qoidaga saqlash kerak bo'lsa, `remember` orqali saqlab qo'yaman"), 'remember');
+  assert(!M.metaReply("Tinchlik, aka! Bugun Xorunxondan $2 950 olish bor."), 'normal');
+});
+Deno.test('18.12: the time anchor names today, yesterday and tomorrow with weekdays', () => {
+  const a = M.nowAnchor(new Date('2026-12-13T15:11:00Z')); // Tashkent 20:11, Sunday
+  assert(/сегодня воскресенье 13\.12 \(yakshanba\)/.test(a) && /20:11/.test(a), a);
+  assert(/Завтра будет понедельник 14\.12 \(dushanba\)/.test(a) && /Вчера было суббота 12\.12 \(shanba\)/.test(a), a);
+  assert(M.HUMAN_RULES.includes('eslatib yubor'), 'rules');
+});
+Deno.test('18.12: «эслаб кол» without saving and a promised write without a function go back once', () => {
+  assert(/ЗАПОМНИТЬ/.test(M.selfCheck("Said aka, uzr! Bu ma'lumotni hozir xotiraga yozib qo'yaman:", [], 'наклейка олдим эслаб кол отчетга кошарсан 1034 маруфхожи')), 'remember asked');
+  assert(/обещаешь сделать/.test(M.selfCheck("Xo'p bo'ladi, Said aka, darhol hamyonga qo'shib qo'yaman.", [], 'Ха')), 'future promise');
+  M.selfCheck('🧠 Eslab qoldim #81', ['remember'], 'эслаб кол') === '' || (() => { throw new Error('saved is fine'); })();
+});

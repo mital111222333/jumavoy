@@ -1296,3 +1296,13 @@ Deno.test('routes 09.12: THE owner route replaces LINKO / CRM routes: the mornin
   const d = RT.routeData(RT.ROUTES[H], '2026-12-12');
   eq([d.clients_count, (d as any).stops[4].client, (d as any).stops[4].new], [5, 'Muhammad Qoraskan', true], 'Saturday of Hamroxo\'ja');
 });
+
+// 18.12 audit: questions to the bot during an open visit report were eaten as report answers («📝 Qabul qildim — 6/7»)
+Deno.test('18.12: requests to the bot during a report are not report answers', () => {
+  const ask = ["Alisher Qo'qoy, klientimiz shartnomasini tashlab bering.", "Do'stlar, klientimiz shartnomasini tashlab ber.",
+    "Skladimizda o'sha ikkita qolganmidi bochka, shuni ko'rib berarsan sklad bo'yicha, Jumavoy.", 'E, hech nima kerak emas, rahmat senga.'];
+  for (const t of ask) if (!V.offVisit(t)) throw new Error('should be off-visit: ' + t);
+  const rep = ["Hozir uylaridan pul olib chiqib beradilar. Xabibulloh motorist klientimizga Dexos 1 Mitanol moyi kerak.", 'Taklif berilgan, shartnoma qilingan bu klientimiz bilan.',
+    "Keyingi shu haftada qaytaman, qaytishimda Golden Booster 5W-30 moydan bir dona ko'rgazma olib kelaman."];
+  for (const t of rep) if (V.offVisit(t)) throw new Error('is a report: ' + t);
+});

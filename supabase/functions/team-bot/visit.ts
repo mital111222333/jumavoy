@@ -311,7 +311,7 @@ export const VISIT_GO = (client: string) => `🎤 Tayyor — «${client}» haqid
 // ga benzin kuydim, yozib qo'y kassaga», «obedga 200 000 rasxod», «Yaxshimisiz, Jumavoy?», «endi qaysi klientga kiray, taklif
 // ber?» all went into an open visit report). '' — maybe a report, the AI decides.
 const EXPENSE = /(benzin|yoqilg'?i|zapravka|metan|propan|obed|tushlik|taksi|rasxod|xarajat|kassaga|бензин|заправ|метан|пропан|обед|такси|расход)/i;
-const ASK_BOT = /(ko'?rsat(ib|ing|chi)?\b|ko'?rsat$|taklif ber|aytchi|aytib ber|qaysi (klient|mijoz)|kimga (boray|kiray|boramiz|kiramiz|borsam|kirsam)|qayerga (boray|bordim|boramiz)|marshrut|lokatsiya|manzil|vazifaga|eslatib qo'?y|uxlab qoldingmi|javob (yozmading|ber)|покажи|куда (ехать|поехать|заехать)|маршрут|напомни)/i;
+const ASK_BOT = /(ko'?rsat(ib|ing|chi)?\b|ko'?rsat$|taklif ber(ing|chi|asizmi|sangiz)?\b|aytchi|aytib ber|qaysi (klient|mijoz)|kimga (boray|kiray|boramiz|kiramiz|borsam|kirsam)|qayerga (boray|bordim|boramiz)|marshrut|lokatsiya|manzil|vazifaga|eslatib qo'?y|uxlab qoldingmi|javob (yozmading|ber)|покажи|куда (ехать|поехать|заехать)|маршрут|напомни|tashlab (ber|yubor)\w*|ko'?rib ber\w*|tekshirib ber\w*|topib ber\w*|hisoblab ber\w*|bog'?lan(ib ber|tir)\w*|shartnoma\w*\s+(tashla|yubor|ber)|sklad(imiz|imizda)\b|bizda (bor|qolgan)mi|narxi(ni)?\s+(qancha|necha|ko'?r)|hech (nima|narsa) kerak emas|пришли|скинь|отправь|проверь|посмотри|найди|на складе)/i;
 const GREET = /^(assalomu? ?alaykum|assalom|salom|yaxshimisiz|yaxshimisan|qalaysiz|tuzukmisiz|jumavoy|привет|салом)[\s,.!?]*(jumavoy|aka|uka|ака)?[\s,.!?]*$/i;
 export function offVisit(text: string): '' | 'expense' | 'ask' | 'greet' {
   const t = String(text || '').replace(/[ʻʼ‘’`]/g, "'").replace(/^\[[^\]]*\]\s*/, '').trim();

@@ -1252,6 +1252,7 @@ Deno.test('05.12 👔 hiring: a candidate by the link is interviewed (text, cont
   Object.assign(c, { stage: 'intern', told_at: 'x', intern_from: today });
   eq(M.internDay(today, today), new Date(today + 'T00:00:00Z').getUTCDay() === 0 ? 0 : 1, 'day 1');
   if (new Date(today + 'T00:00:00Z').getUTCDay() !== 0) {
+    M._resetSpent(); M._resetDead(); M._resetHire(); // an earlier test may have marked today's models spent / dead (order- and day-dependent)
     state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Bugun brendlarimiz bilan tanishamiz…' }] } }] }];
     await M.hireTick({ date: today, h: 9 });
     ok(/Stajirovka · 1-kun/.test(state.sent.at(-1).text), state.sent.at(-1).text);

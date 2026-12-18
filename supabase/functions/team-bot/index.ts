@@ -2173,6 +2173,7 @@ const TOLD: Record<string, (c: any) => string> = {
   dropped: () => 'Stajirovka yakunlandi. Rahmat, omad tilaymiz!',
 };
 let HIRE_SLOT = '';
+export const _resetHire = () => { HIRE_SLOT = ''; }; // tests only: a cron tick run at 9:xx by an earlier test takes today's lesson slot
 export async function hireTick(now: { date: string; h: number } = localParts()) {
   // 1) the owner's decisions → the candidate
   const tell = (await sb(`team_candidates?told_at=is.null&stage=in.(invited,rejected,intern,hired,dropped)&limit=30`).catch(() => [])) || [];

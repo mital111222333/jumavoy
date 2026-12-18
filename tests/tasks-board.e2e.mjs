@@ -1,6 +1,7 @@
 // The task board (tasks.html, Telegram Mini App) in headless Chrome: the five columns (Сегодня / Неделя / Месяц /
 // В процессе / Готово), horizons by due date, tap-to-done, drag by mouse and by a finger (also onto the phone's tabs),
 // quick add per column, the card sheet, filters, the archive by month and year, desktop grid, dark theme.
+// 18.12: the calendar, «+» with the date in words, search, «Отменить», the reminder in the card, overdue → today, the agents' bot.
 // telegram-web-app.js and the API are stubbed.
 //   npm i puppeteer-core@23 && node tests/tasks-board.e2e.mjs          (CHROME=<path to chrome>, screenshots → OUT or tmp)
 import puppeteer from 'puppeteer-core';
@@ -29,22 +30,27 @@ const MOCK = `(() => { window.__ops = []; window.__errors = []; addEventListener
   ];
   const week = new Date(Date.now() - 7 * 864e5).toISOString();
   window.fetch = async (url, o = {}) => { const b = JSON.parse(o.body || '{}'); __ops.push(b);
+    if (window.__fail && b.op !== 'list' && b.op !== 'history') return new Response(JSON.stringify({ error: 'нет связи' }), { status: 500 });
     if (b.op === 'move' || b.op === 'edit') { const t = tasks.find(x => x.id === b.id); const { op, ...p } = b; Object.assign(t, p); if (Array.isArray(b.steps) && b.steps.length && b.progress == null) { const k = Math.round(b.steps.filter(x => x.d).length / b.steps.length * 100); t.progress = k; if (!b.status) { if (k >= 100) { t.status = 'done'; t.done_at = new Date().toISOString(); } else if (k > 0) t.status = 'doing'; } } if (b.status === 'done') { t.progress = 100; t.done_at = new Date().toISOString(); } if (b.status === 'todo') t.done_at = null; }
-    if (b.op === 'add') tasks.push({ id: ++id, title: b.title, status: b.status || 'todo', priority: 0, sphere: b.sphere || 'work', progress: 0, due: b.due });
+    if (b.op === 'remind') tasks.find(x => x.id === b.id).remind = b.at ? { at: new Date(b.at + ':00+05:00').toISOString(), repeat: b.repeat === 'none' ? undefined : b.repeat } : undefined;
+    if (b.op === 'reschedule') for (const t of tasks) if (b.ids.includes(t.id)) t.due = b.due;
+    if (b.op === 'undo') tasks.push(__gone);
+    if (b.op === 'add') tasks.push({ id: ++id, title: b.title, status: b.status || 'todo', priority: b.priority || 0, sphere: b.sphere || 'work', progress: 0, due: b.due });
+    if (b.op === 'del') window.__gone = tasks.find(x => x.id === b.id);
     if (b.op === 'del') tasks = tasks.filter(x => x.id !== b.id);
     await new Promise(r => setTimeout(r, 30));
-    const body = b.op === 'history' ? { history: tasks.filter(t => t.status === 'done'), today: '${T}' } : { tasks: tasks.filter(t => t.status !== 'done' || t.done_at >= week), today: '${T}' };
+    const body = b.op === 'history' ? { history: tasks.filter(t => t.status === 'done'), today: '${T}' } : { tasks: tasks.filter(t => t.status !== 'done' || t.done_at >= week), today: '${T}', ...(/team-bot/.test(url) ? {} : { features: ['remind', 'undo', 'reschedule'] }), ...(b.op === 'del' ? { undo: 77 } : {}) };
     return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }); };
 })();`;
 const results = []; const check = (n, ok, info = '') => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + n + (info ? '  — ' + info : '')); };
-async function page(scheme, w = 390, h = 800, touch = true) {
+async function page(scheme, w = 390, h = 800, touch = true, fn = 'ai-bot') {
   const p = await browser.newPage();
   await p.setViewport({ width: w, height: h, isMobile: touch, hasTouch: touch, deviceScaleFactor: 2 });
   p.on('pageerror', e => console.log('  pageerror:', e.message));
   await p.setRequestInterception(true);
   p.on('request', r => r.url().startsWith('https://telegram.org/') ? r.respond({ status: 200, contentType: 'text/javascript', body: stub(scheme) }) : r.continue());
   await p.evaluateOnNewDocument(MOCK);
-  await p.goto('http://localhost:8771/tasks.html?api=' + encodeURIComponent('https://abc.supabase.co/functions/v1/ai-bot'));
+  await p.goto('http://localhost:8771/tasks.html?api=' + encodeURIComponent('https://abc.supabase.co/functions/v1/' + fn));
   await p.waitForSelector('.card');
   await wait(300); // the archive (op: history) arrives right after the board; the font loads
   return p;
@@ -168,6 +174,91 @@ check('all parts ticked → 100%, the task goes to «Готово»', /Выпо�
 await p.click('#cancel'); await wait(80);
 check('no page errors', !(await p.evaluate(() => __errors.length)));
 
+// 1b) phone: what came on 18.12 (a fresh page; the cache of the first one is dropped)
+await p.evaluate(() => localStorage.clear()); await p.close();
+const n = await page('light');
+const lastOp = async (p, op) => (await ops(p)).filter(o => o.op === op).at(-1);
+const say = p => p.$eval('#toast', e => e.textContent);
+const undoTap = async p => { await p.evaluate(() => document.querySelector('#toast button').click()); await wait(150); };
+check('one menu below: Задачи, Кошелёк, Итоги, Память — all on the screen', await n.$$eval('.nav a', as => as.length === 4 && as.every(a => { const r = a.getBoundingClientRect(); return r.width > 40 && r.right <= innerWidth && r.bottom <= innerHeight; })));
+await n.tap('.card[data-id="2"] [data-chk]'); await wait(150);
+check('«Отменить» after «готово» is offered', /Отменить/.test(await say(n)));
+await undoTap(n);
+const un = await lastOp(n, 'edit');
+check('…and brings the card back to the same day and status', (await colOf(n, 2)) === 'today' && un.id === 2 && un.status === 'todo' && un.due === T, JSON.stringify(un));
+// overdue → today
+check('the overdue button counts', /1 просроченная/.test(await n.$eval('[data-late]', e => e.textContent)));
+await n.tap('[data-late]'); await wait(150);
+check('overdue → today in one tap', JSON.stringify((await lastOp(n, 'reschedule')).ids) === '[1]' && !(await n.$('[data-late]')) && !(await n.$('.pill.late')));
+await undoTap(n);
+check('…and back', !!(await n.$('[data-late]')) && (await lastOp(n, 'edit')).due === Y);
+// «+»
+const add = async text => { await n.tap('#fab'); await wait(120); await n.type('#qt', text); await wait(40); const h = await n.$eval('#qh', e => e.textContent); await n.click('#qa .foot .btn'); await wait(150); return { h, o: await lastOp(n, 'add') }; };
+const nextDow = k => { const w = new Date(T + 'T00:00:00Z').getUTCDay(); return day((k - w + 7) % 7 || 7); };
+let q = await add('позвонить Азизу завтра в 10:00 !');
+check('«завтра в 10:00 !» → the day, the reminder, important', q.o.title === 'позвонить Азизу' && q.o.due === TOM && q.o.at === TOM + 'T10:00' && q.o.priority === 1 && /завтра, 10:00/.test(q.h), JSON.stringify(q));
+q = await add('Срочно отправить прайс в пятницу'); check('«в пятницу», «срочно»', q.o.title === 'отправить прайс' && q.o.due === nextDow(5) && q.o.priority === 2, JSON.stringify(q.o));
+q = await add('ertaga soat 15 da Fozilxon bilan uchrashuv'); check('Uzbek: «ertaga soat 15 da»', q.o.title === 'Fozilxon bilan uchrashuv' && q.o.at === TOM + 'T15:00', JSON.stringify(q.o));
+q = await add('оплата 25 декабря 2000 $12.10 и 5.5 литров'); check('«25 декабря»; a price is not a date', /12-25$/.test(q.o.due) && q.o.title === 'оплата 2000 $12.10 и 5.5 литров' && !q.o.at, JSON.stringify(q.o));
+q = await add('Jumavoy haqida oylash'); check('a name is not a weekday', q.o.title === 'Jumavoy haqida oylash' && q.o.due === T, JSON.stringify(q.o));
+await n.tap('#fab'); await wait(100); await n.type('#qt', 'без даты'); await n.click('#qDay [data-d=""]'); await n.click('#qPr [data-p="2"]'); await n.click('#qSp [data-s="family"]'); await shot(n, 'new-quick'); await n.click('#qa .foot .btn'); await wait(150);
+q = { o: await lastOp(n, 'add') }; check('the buttons win', q.o.due === null && q.o.priority === 2 && q.o.sphere === 'family', JSON.stringify(q.o));
+// not added → the words come back
+await n.evaluate(() => { __fail = true; }); await n.tap('#fab'); await wait(100); await n.type('#qt', 'yoqolmasin'); await n.click('#qa .foot .btn'); await wait(250);
+check('no connection: the typed text is not lost', (await n.$eval('#qt', e => e.value)) === 'yoqolmasin' && await n.$eval('#qaSheet', e => e.classList.contains('on')));
+await n.click('#qNo'); await n.tap('.card[data-id="2"] [data-chk]'); await wait(250);
+check('no connection: the card returns to its place', (await colOf(n, 2)) === 'today' && /нет связи/.test(await say(n)));
+await n.evaluate(() => { __fail = false; });
+// search
+await n.tap('#findBtn'); await n.type('#q', 'hisobot'); await wait(150);
+check('search over the board', (await n.$$eval('.card:not(.done)', c => c.map(x => x.dataset.id))).join() === '4' && await n.$eval('.board', b => b.scrollLeft > 100));
+await n.tap('#findBtn'); await wait(80); check('search off: everything is back', (await n.$$eval('.card', c => c.length)) > 6);
+// the calendar
+await n.tap('[data-view="calendar"]'); await wait(200);
+await shot(n, 'new-calendar');
+const cnt = d => n.$eval(`.dc[data-date="${d}"] .cnt`, e => e.textContent).catch(() => '');
+check('calendar: today is chosen, with its list', await n.$eval(`.dc[data-date="${T}"]`, e => e.classList.contains('sel') && e.classList.contains('today')) && (await n.$$('.cal-day > .card')).length > 1);
+check('calendar: how many tasks tomorrow', +(await cnt(TOM)) >= 3, await cnt(TOM));
+check('calendar: the overdue day is red', await n.$eval(`.dc[data-date="${Y}"]`, e => e.classList.contains('late')));
+check('calendar: the whole month fits, nothing sticks out', await n.$$eval('.dc', d => d.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom < innerHeight; })));
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(120);
+check('a tap on a day shows what to do', (await n.$$eval('.cal-day > .card', c => c.map(x => x.textContent))).some(x => /Ombor/.test(x)));
+await n.$eval('.cal-day [data-add]', e => e.scrollIntoView({ block: 'center' })); await n.tap('.cal-day [data-add]'); await wait(80); await n.type('.composer textarea', 'Kalendardan'); await n.keyboard.press('Enter'); await wait(150);
+check('adding on that day', (await lastOp(n, 'add')).due === TOM && (await lastOp(n, 'add')).title === 'Kalendardan');
+await n.keyboard.press('Escape'); await wait(60);
+// a finger drags a card without a date onto a day
+const cd = await n.createCDPSession(), tch = (type, x, y) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+await n.$eval('.tray .card[data-id="3"]', e => e.scrollIntoView({ block: 'center' })); await wait(150);
+const far = await n.$$eval('.dc:not(.past):not(.today)', d => d.at(-1).dataset.date);
+const A = await center(n, '.tray .card[data-id="3"]'), B = await center(n, `.dc[data-date="${far}"]`);
+await tch('touchStart', A.x, A.y); await wait(350); for (let i = 1; i <= 8; i++) { await tch('touchMove', A.x + (B.x - A.x) * i / 8, A.y + (B.y - A.y) * i / 8); await wait(20); } await wait(40); await tch('touchEnd'); await wait(200);
+check('a card without a date is dragged onto a day', (await lastOp(n, 'edit')).id === 3 && (await lastOp(n, 'edit')).due === far, JSON.stringify(await lastOp(n, 'edit')));
+await n.tap('[data-sh="1"]'); await wait(100); const h2 = await n.$eval('.cal-h h2', e => e.textContent); await n.tap('[data-now]'); await wait(100);
+check('next month and back to today', h2 !== await n.$eval('.cal-h h2', e => e.textContent) && await n.$eval(`.dc[data-date="${T}"]`, e => e.classList.contains('sel')), h2);
+await n.tap('[data-cm="week"]'); await wait(100); check('the week: seven days', (await n.$$('.dc')).length === 7); await shot(n, 'new-week'); await n.tap('[data-cm="month"]'); await wait(100);
+// the reminder in the card
+const openCal6 = async () => { await n.$eval('.cal-day > .card[data-id="6"]', e => e.scrollIntoView({ block: 'center' })); await wait(80); await n.tap('.cal-day > .card[data-id="6"] .t'); await wait(150); };
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(100); await openCal6();
+await n.$eval('#edit [name=time]', e => { e.value = '09:30'; }); await n.click('#segRp [data-v="weekly"]'); await n.$eval('#remRow', e => e.scrollIntoView({ block: 'center' })); await shot(n, 'new-sheet'); await n.click('#edit .foot .btn'); await wait(250);
+const rm = await lastOp(n, 'remind'); check('the reminder is set in the card', rm && rm.id === 6 && rm.at === TOM + 'T09:30' && rm.repeat === 'weekly', JSON.stringify(rm));
+check('…and is seen on the card', !!(await n.$('.card[data-id="6"] .m.rem')));
+// delete → undo
+await openCal6(); await n.click('#del'); await wait(200);
+check('deleted at once, with «Отменить»', !(await n.$('.card[data-id="6"]')) && /Отменить/.test(await say(n)));
+await undoTap(n); await wait(100); check('…the card is back', (await lastOp(n, 'undo')).undo === 77 && !!(await n.$('.card[data-id="6"]')));
+// the archive opens a card and has a chart
+await n.tap('[data-view="archive"]'); await wait(150);
+check('archive: the chart by days', (await n.$$('.abars button')).length >= 28 && await n.$eval(`[data-bar="${T}"]`, e => !e.classList.contains('z')));
+await shot(n, 'new-archive'); await n.tap('#arcMain .arow .at'); await wait(150);
+check('archive: a tap opens the card', await n.$eval('#sheet', e => e.classList.contains('on'))); await n.click('#cancel');
+check('no page errors (new)', !(await n.evaluate(() => __errors.length)), (await n.evaluate(() => __errors.join('; '))));
+// the agents' bot: no results / memory, nothing its server cannot do
+const g = await page('light', 390, 800, true, 'team-bot');
+check('agents: only their pages', (await g.$$eval('.nav a', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()))).join() === 'Задачи,Кошелёк' && !(await g.$('[data-late]')));
+await g.tap('#fab'); await wait(100); await g.type('#qt', 'встреча завтра в 10:00'); await g.click('#qa .foot .btn'); await wait(150);
+check('agents: the time stays in the words (no reminder there)', (await lastOp(g, 'add')).title === 'встреча в 10:00' && (await lastOp(g, 'add')).due === TOM && !(await lastOp(g, 'add')).at, JSON.stringify(await lastOp(g, 'add')));
+await g.tap('.card[data-id="2"] .t'); await wait(150); check('agents: no reminder field', await g.$eval('#remRow', e => e.hidden));
+
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
 check('desktop: all five columns fit on the screen', await d.$$eval('.col', cs => cs.length === 5 && cs.every(c => c.getBoundingClientRect().right <= innerWidth)));
@@ -186,10 +277,19 @@ await d.keyboard.press('Escape');
 await d.click('[data-view="archive"]'); await wait(100);
 await shot(d, 'desktop-archive');
 
+await d.click('[data-view="calendar"]'); await wait(200);
+await shot(d, 'new-desktop-calendar');
+check('desktop calendar: titles inside the days, the list beside', (await d.$$('.ev[data-id]')).length >= 3 && await d.$eval('.cal-day', e => e.getBoundingClientRect().left > 900 && e.getBoundingClientRect().right <= innerWidth));
+const ea = await center(d, '.ev[data-id="6"]'), eb = await center(d, `.dc[data-date="${T}"]`);
+await d.mouse.move(ea.x, ea.y); await d.mouse.down(); for (let i = 1; i <= 8; i++) await d.mouse.move(ea.x + (eb.x - ea.x) * i / 8, ea.y + (eb.y - ea.y) * i / 8); await d.mouse.up(); await wait(200);
+check('desktop: a task is dragged to another day', (await ops(d)).some(o => o.op === 'edit' && o.id === 6 && o.due === T) && !(await d.$eval('#sheet', e => e.classList.contains('on'))));
+check('no page errors (desktop)', !(await d.evaluate(() => __errors.length)));
+
 // 3) dark Telegram theme
 const k = await page('dark');
 check('dark theme', await k.evaluate(() => document.documentElement.classList.contains('dark')));
 await shot(k, 'dark');
+await k.tap('[data-view="calendar"]'); await wait(150); await shot(k, 'new-dark-calendar');
 const kd = await page('dark', 1440, 860, false);
 await shot(kd, 'desktop-dark');
 

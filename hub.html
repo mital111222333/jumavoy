@@ -7,46 +7,65 @@
 <!-- Telegram Mini App (09.12.2026): «📊 Итоги» — the dashboard of the board (done / left / on time / streak / weeks), the wallet of
      the month, what is coming, the plan; «🧠 Память» — everything JUMAVOY remembers, by category, with search, edit, delete, add.
      Opened from the board and the wallet (tabs on top). Data → <function url>/mini (?api=…), signed with Telegram initData
-     (in the JUMAVOY app: the personal /app link). hub.html#memory opens «Память» at once. -->
+     (in the JUMAVOY app: the personal /app link). hub.html#memory opens «Память» at once.
+     18.12.2026: any period (today, week, month, last month, own dates) against the same stretch before; the numbers come from
+     results() on the server — the same count the assistant answers with. An exchange of currency is not income or spending. -->
 <script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#f3f4f8;--card:rgba(255,255,255,.82);--solid:#fff;--tx:#17181d;--tx2:#3f4150;--mut:#6a6d7c;--line:rgba(23,24,29,.08);--line2:rgba(23,24,29,.14);
-  --acc:#3346d3;--acc2:#7a5cc7;--acc-soft:rgba(51,70,211,.1);--red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#a05f00;--amber-soft:rgba(214,140,20,.15);
-  --green:#1f7d4c;--green-soft:rgba(34,128,79,.12);
+  --bg:#f5f5f2;--col:#ebebe6;--card:#fff;--solid:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.16);
+  --acc:#3346d3;--acc-tx:#fff;--acc-soft:rgba(51,70,211,.1);
+  --red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#8a5000;--amber-soft:rgba(214,140,20,.16);--green:#22804f;--green-soft:rgba(34,128,79,.12);
   --s-work:#2f7fb5;--s-personal:#7a5cc7;--s-family:#c4508f;--s-friends:#5f8a2a;--s-ideas:#c08a12;
-  --sh:0 1px 2px rgba(20,20,40,.05),0 6px 18px -8px rgba(20,20,60,.16);
+  --sh:0 1px 2px rgba(20,20,15,.05),0 2px 6px -2px rgba(20,20,15,.07);--sh-hi:0 2px 4px rgba(20,20,15,.06),0 8px 18px -6px rgba(20,20,15,.14);
+  --sh-lift:0 22px 44px -10px rgba(20,20,15,.32),0 4px 10px rgba(20,20,15,.08);
+  --ease:cubic-bezier(.16,1,.3,1);
   --top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));
-  --bot:calc(18px + var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom,0px));
+  --bot:calc(14px + var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom,0px));
   color-scheme:light;
 }
 .dark{
-  --bg:#0d0e14;--card:rgba(30,32,44,.78);--solid:#1d1f2b;--tx:#eceef6;--tx2:#c6c9d8;--mut:#9599ad;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
-  --acc:#8d9bff;--acc2:#b39dff;--acc-soft:rgba(141,155,255,.15);--red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);
-  --green:#62cf93;--green-soft:rgba(92,201,141,.14);
+  --bg:#121211;--col:#1b1b19;--card:#252523;--solid:#252523;--tx:#ededea;--tx2:#c9c9c3;--mut:#9d9d96;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
+  --acc:#8d9bff;--acc-tx:#10132e;--acc-soft:rgba(141,155,255,.15);
+  --red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);--green:#62cf93;--green-soft:rgba(92,201,141,.14);
   --s-work:#5fa8dc;--s-personal:#a58bf0;--s-family:#e57fb6;--s-friends:#93c25a;--s-ideas:#e6b84a;
-  --sh:0 1px 2px rgba(0,0,0,.4),0 10px 24px -10px rgba(0,0,0,.7);color-scheme:dark;
+  --sh:0 1px 2px rgba(0,0,0,.35);--sh-hi:0 2px 4px rgba(0,0,0,.4),0 10px 22px -8px rgba(0,0,0,.6);--sh-lift:0 24px 48px -12px rgba(0,0,0,.75),0 4px 12px rgba(0,0,0,.4);
+  color-scheme:dark;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;min-height:100%;color:var(--tx);font:14px/1.45 Onest,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-/* the background: soft colour glows over the page colour (the new look of the Mini Apps, 09.12) */
-body{background:
-  radial-gradient(900px 520px at 110% -10%,color-mix(in srgb,var(--acc2) 26%,transparent),transparent 60%),
-  radial-gradient(800px 480px at -20% 10%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 60%),
-  radial-gradient(700px 500px at 50% 120%,color-mix(in srgb,var(--s-work) 16%,transparent),transparent 60%),var(--bg);background-attachment:fixed}
+body{background:var(--bg)}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 [hidden]{display:none!important}
-.wrap{max-width:860px;margin:0 auto;padding:var(--top) 14px var(--bot)}
-.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.views{display:flex;gap:2px;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:3px;border-radius:13px;box-shadow:var(--sh);overflow-x:auto;scrollbar-width:none;max-width:100%}
-.views::-webkit-scrollbar{display:none}
-.views a,.views button{flex:none;border:0;background:none;padding:8px 12px;border-radius:10px;font-weight:600;font-size:13px;color:var(--mut);text-decoration:none;white-space:nowrap}
-.views [aria-pressed="true"]{background:var(--solid);color:var(--tx);box-shadow:0 1px 3px rgba(0,0,0,.12)}
-.card{background:var(--card);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:14px 15px;margin-bottom:12px}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wrap{max-width:920px;margin:0 auto;padding:var(--top) 16px calc(84px + var(--tg-safe-area-inset-bottom,0px))}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.top h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em}
+/* the menu of the four pages: the same as on the board */
+.nav{position:fixed;z-index:10;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + var(--tg-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))}
+.nav a,.nav button{flex:1;border:0;background:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600;color:var(--mut);text-decoration:none;min-width:0}
+.nav .ni{display:grid;place-items:center;width:56px;height:28px;border-radius:99px}.nav .i{width:20px;height:20px}
+.nav [aria-pressed="true"]{color:var(--acc)}.nav [aria-pressed="true"] .ni{background:var(--acc-soft)}
+@media (min-width:900px){body{padding-left:84px}.wrap{padding-bottom:30px}.nav{right:auto;top:0;width:84px;flex-direction:column;gap:14px;border-top:0;border-right:1px solid var(--line);padding:calc(var(--top) + 6px) 6px 12px}.nav a,.nav button{flex:none}}
+.seg{display:flex;gap:2px;background:var(--col);padding:3px;border-radius:12px;margin-bottom:12px;overflow-x:auto;scrollbar-width:none}.seg::-webkit-scrollbar{display:none}
+.seg button{flex:1 0 auto;border:0;background:none;padding:8px 10px;border-radius:9px;font-weight:600;font-size:13px;color:var(--mut);white-space:nowrap}
+.seg [aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
+.own{display:flex;align-items:center;gap:8px;margin-bottom:12px}.own input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--card);border-radius:11px;padding:9px 10px}
+.busy{opacity:.55;transition:opacity .2s}
+.up{color:var(--green)}.down{color:var(--red)}
+.days{display:flex;align-items:flex-end;gap:2px;height:84px}
+.days button{flex:1;min-width:0;height:100%;border:0;background:none;padding:0;display:flex;align-items:flex-end;justify-content:center}
+.days i{display:block;width:100%;max-width:16px;border-radius:4px 4px 0 0;background:var(--green)}.days.out i{background:var(--red)}
+.days .z i{height:2px!important;background:var(--line2)!important;border-radius:2px}.days .fut i{opacity:.4}
+.axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-top:5px}
+.cur+.cur{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.lnk{display:inline-block;border:0;background:none;padding:8px 0 0;color:var(--acc);font-weight:600;font-size:13px;text-decoration:none}
+.hrow .tr.mid i{background:#d9912b!important}.hrow .tr.ok i{background:var(--green)!important}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:14px 15px;margin-bottom:12px}
 .card h2{margin:0 0 10px;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
 .card h2 small{margin-left:auto;font-weight:500;color:var(--mut);font-size:12px}
 .sub{color:var(--mut);font-size:12.5px}
@@ -61,9 +80,10 @@ button{cursor:pointer}
 .hero .txt{flex:1;min-width:0}
 .hero .big{font-size:20px;font-weight:700;margin:0 0 4px}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-@media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tiles.m3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:520px){.tiles,.tiles.m3{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles.m3 .tile:last-child{grid-column:1/3}}
 .tile{background:var(--solid);border:1px solid var(--line);border-radius:14px;padding:10px 11px}
-.tile b{display:block;font-size:22px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.tile b{display:block;overflow-wrap:anywhere;font-size:22px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
 .tile span{font-size:12px;color:var(--mut)}
 .tile.red b{color:var(--red)}.tile.green b{color:var(--green)}.tile.amber b{color:var(--amber)}.tile.acc b{color:var(--acc)}
 .bars{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:6px}
@@ -78,7 +98,7 @@ button{cursor:pointer}
 .hrow .nm{width:42%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
 .hrow .tr{flex:1;height:9px;background:var(--line);border-radius:9px;overflow:hidden}
 .hrow .tr i{display:block;height:100%;border-radius:9px;background:var(--acc)}
-.hrow .vv{width:74px;text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--tx2)}
+.hrow .vv{min-width:74px;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--tx2)}
 .list{margin:0;padding:0;list-style:none}
 .list li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
 .list li:first-child{border-top:0}
@@ -91,10 +111,10 @@ button{cursor:pointer}
 /* memory */
 .search{display:flex;gap:8px;margin-bottom:12px}
 .search input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--solid);border-radius:12px;padding:10px 12px;outline:none}
-.btn{border:0;border-radius:12px;padding:10px 14px;font-weight:600;background:var(--acc);color:#fff;white-space:nowrap}
+.btn{border:0;border-radius:12px;padding:10px 14px;font-weight:600;background:var(--acc);color:var(--acc-tx);white-space:nowrap}
 .btn.ghost{background:var(--solid);color:var(--tx);border:1px solid var(--line2)}
 .btn.red{background:var(--red-soft);color:var(--red)}
-.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -14px 12px;padding:0 14px}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 12px;padding:0 16px}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid var(--line2);background:var(--card);border-radius:99px;padding:6px 12px;font-size:13px;font-weight:500;white-space:nowrap}
 .chip b{color:var(--mut);font-weight:600;margin-left:4px}
@@ -102,7 +122,7 @@ button{cursor:pointer}
 .chip[aria-pressed="true"] b{color:inherit;opacity:.7}
 .grp h3{margin:16px 2px 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);display:flex;align-items:center;gap:8px}
 .grp h3 .dot{width:9px;height:9px;border-radius:50%;background:var(--sc)}
-.mem{background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-left:3px solid var(--sc,var(--acc));border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:var(--sh)}
+.mem{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:var(--sh)}
 .mem p{margin:0 0 6px;white-space:pre-wrap;word-break:break-word}
 .mem .meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);flex-wrap:wrap}
 .mem .meta .act{margin-left:auto;display:flex;gap:6px}
@@ -113,20 +133,25 @@ button{cursor:pointer}
 .sheet textarea{width:100%;min-height:110px;border:1px solid var(--line2);border-radius:12px;padding:10px;background:var(--bg);resize:vertical}
 .sheet .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
 .sheet select,.sheet input[type=date]{border:1px solid var(--line2);border-radius:10px;padding:8px;background:var(--bg)}
-.toast{position:fixed;left:50%;bottom:calc(20px + var(--bot));transform:translateX(-50%) translateY(20px);opacity:0;background:var(--tx);color:var(--bg);padding:9px 14px;border-radius:12px;font-weight:600;transition:.25s;pointer-events:none;z-index:30}
+.toast{position:fixed;left:50%;bottom:calc(74px + var(--tg-safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);opacity:0;background:var(--tx);color:var(--bg);padding:9px 14px;border-radius:12px;font-weight:600;transition:.25s;pointer-events:none;z-index:30}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 7v7M12 7v4M16 7v9"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></symbol>
+  <symbol id="i-mem" viewBox="0 0 24 24"><path d="M12 5a3 3 0 0 0-5.8-1A3.5 3.5 0 0 0 4 10a3.6 3.6 0 0 0 .6 6.2A3.5 3.5 0 0 0 12 18zM12 5a3 3 0 0 1 5.8-1A3.5 3.5 0 0 1 20 10a3.6 3.6 0 0 1-.6 6.2A3.5 3.5 0 0 1 12 18zM12 5v13"/></symbol>
+</defs></svg>
+<nav class="nav" aria-label="Разделы">
+  <a id="toBoard" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg></span>Задачи</a>
+  <a id="toWallet" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg></span>Кошелёк</a>
+  <button data-tab="stats" aria-pressed="true"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-stats"/></svg></span>Итоги</button>
+  <button data-tab="memory" aria-pressed="false"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-mem"/></svg></span>Память</button>
+</nav>
 <div class="wrap">
-  <header class="top">
-    <nav class="views" aria-label="Разделы">
-      <a id="toBoard" href="#">📋 Доска</a>
-      <a id="toWallet" href="#">👛 Кошелёк</a>
-      <button data-tab="stats" aria-pressed="true">📊 Итоги</button>
-      <button data-tab="memory" aria-pressed="false">🧠 Память</button>
-    </nav>
-  </header>
+  <header class="top"><h1 id="ttl">Итоги</h1></header>
   <main id="stats"></main>
   <main id="memory" hidden></main>
 </div>
@@ -143,11 +168,17 @@ button{cursor:pointer}
   const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search + (location.hash.includes('memory') ? '#memory' : '')); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
   const AUTH = () => APP ? { _app: APP } : { _init: INIT };
   const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
+  if (APP && /[?&]app=1\b/.test(location.search)) { // «‹ JUMAVOY» — back to the assistant, as on the board
+    const back = document.createElement('a'); back.href = 'jumavoy/'; back.textContent = '‹ JUMAVOY';
+    back.style.cssText = 'padding:6px 12px;border-radius:16px;font-weight:600;text-decoration:none;color:inherit;background:rgba(127,127,127,.18);white-space:nowrap';
+    back.onclick = e => { e.preventDefault(); if (history.length > 1) history.back(); else location.href = 'jumavoy/'; };
+    $('.top').prepend(back);
+  }
   $('#toBoard').href = 'tasks.html' + location.search; $('#toWallet').href = 'wallet.html' + location.search;
   if (TG) { TG.ready(); TG.expand(); try { TG.disableVerticalSwipes && TG.disableVerticalSwipes(); } catch { /* old */ } }
   const dark = TG && TG.colorScheme ? TG.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   document.documentElement.classList.toggle('dark', dark);
-  try { if (TG) { TG.setHeaderColor(dark ? '#0d0e14' : '#f3f4f8'); TG.setBackgroundColor(dark ? '#0d0e14' : '#f3f4f8'); } } catch { /* old Telegram */ }
+  try { if (TG) { TG.setHeaderColor(dark ? '#121211' : '#f5f5f2'); TG.setBackgroundColor(dark ? '#121211' : '#f5f5f2'); } } catch { /* old Telegram */ }
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const haptic = k => { try { k === 'ok' ? TG.HapticFeedback.notificationOccurred('success') : TG.HapticFeedback.selectionChanged(); } catch { /* none */ } };
@@ -171,64 +202,110 @@ button{cursor:pointer}
   function show(t) {
     tab = t;
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === t));
+    $('#ttl').textContent = t === 'stats' ? 'Итоги' : 'Память'; scrollTo(0, 0);
     $('#stats').hidden = t !== 'stats'; $('#memory').hidden = t !== 'memory';
     if (t === 'stats') loadStats(); else loadMemory();
   }
   for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { haptic(); show(b.dataset.tab); };
 
   // ── 📊 Итоги ──
-  const ring = (pct, color) => { const r = 46, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, +pct || 0)); return `<svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="${r}" fill="none" stroke="var(--line)" stroke-width="11"/><circle cx="56" cy="56" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${c * p / 100} ${c}"/></svg>`; };
+ const ring = (pct, color) => { const r = 46, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, +pct || 0)); return `<svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="${r}" fill="none" stroke="var(--line2)" stroke-width="10"/>${p ? `<circle cx="56" cy="56" r="${r}" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c * p / 100} ${c}"/>` : ''}</svg>`; };
   const spark = days => { const mx = Math.max(1, ...days.map(d => d.n)), w = 300, h = 56, st = w / Math.max(1, days.length - 1); const pts = days.map((d, i) => `${(i * st).toFixed(1)},${(h - 4 - (d.n / mx) * (h - 10)).toFixed(1)}`).join(' '); return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--acc-soft)" stroke="none"/><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`; };
-  function renderStats(d, note) {
+  // the period: «to» may be in the future (the month runs on) — the server compares only the days that have passed
+  const DAY = (d, k) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + k); return x.toISOString().slice(0, 10); };
+  const tash = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const mEnd = d => new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 0)).toISOString().slice(0, 10);
+  const PER = { day: 'Сегодня', week: 'Неделя', month: 'Месяц', last: 'Прошлый месяц', own: 'Свои даты' };
+  let per = 'month', own = null, shown = null, seq = 0;
+  function range() {
+    const t = tash(), wd = (new Date(t + 'T00:00:00Z').getUTCDay() + 6) % 7, m0 = t.slice(0, 8) + '01';
+    if (per === 'day') return [t, t];
+    if (per === 'week') return [DAY(t, -wd), DAY(t, 6 - wd)];
+    if (per === 'last') { const e = DAY(m0, -1); return [e.slice(0, 8) + '01', e]; }
+    if (per === 'own') { own ||= [DAY(t, -29), t]; return own[0] <= own[1] ? own : [own[1], own[0]]; }
+    return [m0, mEnd(t)];
+  }
+  const plural = (n, a, b, c) => { const x = n % 10, y = n % 100; return x === 1 && y !== 11 ? a : x >= 2 && x <= 4 && (y < 12 || y > 14) ? b : c; };
+  const sgn = (v, c) => (v < 0 ? '−' : v > 0 ? '+' : '') + money(Math.abs(v), c);
+  const go = (page, hash) => page + location.search + (hash ? '#' + hash : '');
+  // a bar for every day (for a long period — for every week); a tap says the day and the number
+  function dayBars(R, by, f, cls = '') {
+    const K = []; for (let d = R.from, n = 0; d <= R.to && n < 400; d = DAY(d, 1), n++) K.push(d);
+    const wk = K.length > 45, g = []; K.forEach((d, i) => { const b = wk ? Math.floor(i / 7) : i; (g[b] ||= { a: d, v: 0 }).z = d; g[b].v += by[d] || 0; });
+    const mx = Math.max(...g.map(x => x.v)); if (K.length < 2 || !mx) return '';
+    return `<div class="days ${cls}">${g.map(x => { const s = `${dm(x.a)}${x.z !== x.a ? '–' + dm(x.z) : ''}: ${f(x.v)}`; return `<button data-say="${esc(s)}" title="${esc(s)}" aria-label="${esc(s)}" class="${x.v ? '' : 'z'}${x.a > shown.today ? ' fut' : ''}"><i style="height:${x.v / mx * 100}%"></i></button>`; }).join('')}</div><div class="axis"><span>${dm(R.from)}</span><span>больше всего: ${f(mx)}${wk ? ' за неделю' : ''}</span><span>${dm(R.to)}</span></div>`;
+  }
+  // an answer of the old server (a few minutes while a new version is being published) has no period
+  const oldPeriod = d => { const T = d.tasks || {}, m = (d.month || tash().slice(0, 7)) + '-01'; return { from: m, to: mEnd(m), tasks: { done: T.done_month || 0, left: T.open || 0, pct: T.month_pct || 0, overdue: T.overdue || 0, doing: T.doing || 0, on_time_pct: T.on_time_pct, by_sphere: T.by_sphere || {}, by_day: {} }, money: d.wallet || {}, spent: {}, done_titles: [], budgets: [] }; };
+  function renderStats(d, note, busy) {
     const el = $('#stats');
-    if (!d) { el.innerHTML = `<div class="card empty${note && /Ошиб|доступ|Откройте/.test(note) ? ' err' : ''}">${esc(note || 'Загружаю…')}</div>`; return; }
-    const T = d.tasks || {}, out = [];
+    const seg = `<div class="seg" role="group" aria-label="Период">${Object.entries(PER).map(([k, l]) => `<button data-per="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div>${per === 'own' ? `<div class="own"><input type="date" id="oa" aria-label="С какого дня" value="${range()[0]}"><span>—</span><input type="date" id="oz" aria-label="По какой день" value="${range()[1]}"></div>` : ''}`;
+    if (!d) { el.innerHTML = seg + `<div class="card empty${note && !/Загружаю/.test(note) ? ' err' : ''}">${esc(note || 'Загружаю…')}</div>`; return; }
+    shown = { ...d, today: d.period ? d.period.today : tash() };
+    const T = d.tasks || {}, R = d.period || oldPeriod(d), A = R.tasks, B = R.prev, out = [], now = R.from <= shown.today && shown.today <= R.to, span = R.from === R.to ? dm(R.from) : `${dm(R.from)}–${dm(R.to)}`;
     if (note) out.push(`<div class="card sub">${esc(note)}</div>`);
-    const pct = T.month_pct || 0, col = pct >= 70 ? 'var(--green)' : pct >= 40 ? 'var(--acc)' : 'var(--amber)';
-    const month = d.month ? MON[+d.month.slice(5, 7) - 1] : '';
-    out.push(`<div class="card"><div class="hero"><div class="ring">${ring(pct, col)}<div class="v"><div>${pct}%<small>за ${esc(month || 'месяц')}</small></div></div></div>
-      <div class="txt"><p class="big">${T.done_month || 0} задач сделано в этом месяце</p>
-      <div class="sub">Осталось ${T.open || 0}${T.doing ? `, в процессе ${T.doing}` : ''}${T.overdue ? ` · <span class="pill red">просрочено ${T.overdue}</span>` : ''}</div>
-      <div class="sub" style="margin-top:6px">${T.streak ? `🔥 ${T.streak} ${T.streak === 1 ? 'день' : T.streak < 5 ? 'дня' : 'дней'} подряд с выполненной задачей` : 'Закройте задачу сегодня — начнётся серия 🔥'}</div></div></div></div>`);
+    const vs = B ? (B.from === B.to ? dm(B.from) : `${dm(B.from)}–${dm(B.to)}`) : '', df = B ? A.done - B.done : 0;
+    out.push(`<div class="card"><div class="hero"><div class="ring">${ring(A.pct, A.pct >= 70 ? 'var(--green)' : 'var(--acc)')}<div class="v"><div>${A.pct}%<small>выполнено</small></div></div></div>
+      <div class="txt"><div class="sub">${span}</div><p class="big">${A.done} ${plural(A.done, 'задача сделана', 'задачи сделано', 'задач сделано')}</p>
+      ${B ? `<div class="sub">${df ? `<b class="${df > 0 ? 'up' : 'down'}">на ${Math.abs(df)} ${df > 0 ? 'больше' : 'меньше'}</b>, чем ${vs} (${B.done})` : `столько же, сколько ${vs}`}</div>` : ''}
+      ${now ? `<div class="sub" style="margin-top:4px">${T.streak ? `${T.streak} ${plural(T.streak, 'день', 'дня', 'дней')} подряд с выполненной задачей` : 'Закройте задачу сегодня, и начнётся серия'}</div>` : ''}</div></div></div>`);
     out.push(`<div class="card"><div class="tiles">
-      <div class="tile green"><b>${T.done_week || 0}</b><span>сделано за 7 дней</span></div>
-      <div class="tile acc"><b>${T.open || 0}</b><span>осталось</span></div>
-      <div class="tile"><b>${T.doing || 0}</b><span>в процессе</span></div>
-      <div class="tile red"><b>${T.overdue || 0}</b><span>просрочено</span></div>
-      <div class="tile amber"><b>${T.urgent || 0}</b><span>срочных</span></div>
-      <div class="tile"><b>${T.on_time_pct == null ? '—' : T.on_time_pct + '%'}</b><span>вовремя</span></div>
-      <div class="tile"><b>${T.done_total || 0}</b><span>сделано всего</span></div>
-      <div class="tile"><b>${d.reminders ? d.reminders.week : '—'}</b><span>напоминаний на неделю</span></div></div></div>`);
-    if (Array.isArray(T.weeks) && T.weeks.length) {
+      <div class="tile"><b>${A.left}</b><span>${now ? 'осталось на период' : 'не сделано с тем сроком'}</span></div>
+      <div class="tile"><b>${A.doing}</b><span>в процессе сейчас</span></div>
+      <div class="tile${A.overdue ? ' red' : ''}"><b>${A.overdue}</b><span>просрочено сейчас</span></div>
+      <div class="tile"><b>${A.on_time_pct == null ? '—' : A.on_time_pct + '%'}</b><span>сделано вовремя</span></div></div>${A.overdue ? `<a class="lnk" href="${esc(go('tasks.html', 'calendar'))}">Разобрать просроченные в календаре</a>` : ''}</div>`);
+    const tb = dayBars(R, A.by_day || {}, v => `${v} ${plural(v, 'задача', 'задачи', 'задач')}`); if (tb) out.push(`<div class="card"><h2>Сделано по дням</h2>${tb}</div>`);
+
+    // ── the wallet: the same numbers as in the wallet itself
+    const cur = Object.keys(R.money).sort((a, b) => a === 'UZS' ? -1 : b === 'UZS' ? 1 : 0);
+    if (cur.length) out.push(`<div class="card"><h2>Кошелёк<small>${span}</small></h2>${cur.map(c => {
+      const w = R.money[c], bal = w.balance ?? w.income - w.expense, cats = w.by_cat ? Object.entries(w.by_cat).sort((a, b) => b[1] - a[1]).slice(0, 6) : (w.top || []).map(x => [x.cat, x.sum]), ic = Object.fromEntries(((d.wallet || {})[c]?.top || []).map(x => [x.cat, x.icon])), mx = Math.max(1, ...cats.map(x => x[1])), P = B && B.money && B.money[c], k = P && P.expense && w.expense ? Math.round((w.expense - P.expense) / P.expense * 100) : null;
+      return `<div class="cur"><div class="tiles m3"><div class="tile green"><b style="font-size:16px">${money(w.income, c)}</b><span>приход</span></div><div class="tile red"><b style="font-size:16px">${money(w.expense, c)}</b><span>расход</span></div><div class="tile"><b style="font-size:16px">${sgn(bal, c)}</b><span>итог</span></div></div>
+        <div class="sub" style="margin:10px 0 4px">${[k != null ? `Расход ${k ? `<b class="${k > 0 ? 'down' : 'up'}">${k > 0 ? 'больше' : 'меньше'} на ${Math.abs(k)}%</b>, чем ${vs}` : `такой же, как ${vs}`}` : '', w.per_day && R.from !== R.to ? `в среднем ${money(w.per_day, c)} в день` : '', w.top && w.top.amount ? `самый большой: ${esc(w.top.note || w.top.category)}, ${money(w.top.amount, c)}, ${dm(w.top.day)}` : ''].filter(Boolean).join(' · ')}</div>
+        ${cats.map(([n, v]) => `<div class="hrow"><span class="nm">${esc(ic[n] || '')} ${esc(n)}</span><span class="tr"><i style="width:${v / mx * 100}%;background:var(--red)"></i></span><span class="vv">${money(v, c)}</span></div>`).join('')}
+        ${(x => x ? `<div style="height:14px"></div>${x}` : '')(dayBars(R, (R.spent || {})[c] || {}, v => money(v, c), 'out'))}</div>`; }).join('')}<a class="lnk" href="${esc(go('wallet.html'))}">Открыть кошелёк</a></div>`);
+    else out.push(`<div class="card"><h2>Кошелёк<small>${span}</small></h2><div class="sub">За это время записей нет.</div><a class="lnk" href="${esc(go('wallet.html'))}">Открыть кошелёк</a></div>`);
+    if ((R.budgets || []).length) out.push(`<div class="card"><h2>Лимиты на месяц</h2>${R.budgets.map(b => `<div class="hrow"><span class="nm">${esc(b.category || 'Все расходы')}</span><span class="tr ${b.pct > 100 ? '' : b.pct >= 80 ? 'mid' : 'ok'}"><i style="width:${Math.min(100, b.pct)}%;background:var(--red)"></i></span><span class="vv${b.left < 0 ? ' down' : ''}">${b.left < 0 ? 'превышен на ' + money(-b.left, b.currency) : `${b.pct}% из ${money(b.limit, b.currency)}`}</span></div>`).join('')}</div>`);
+
+    // ── what exactly was done, the spheres
+    const side = [], DT = R.done_titles || [];
+    if (DT.length) side.push(`<div class="card"><h2>Что сделано<small>${A.done}</small></h2><ul class="list">${DT.map((x, i) => `<li${i > 6 ? ' hidden data-more' : ''}><span class="when">${x.day === shown.today ? 'сегодня' : dm(x.day)}</span><span>${esc(x.title)}</span></li>`).join('')}</ul>${DT.length > 7 ? `<button class="lnk" id="moreDone">Показать ещё ${DT.length - 7}</button>` : ''} <a class="lnk" style="margin-left:${DT.length > 7 ? 14 : 0}px" href="${esc(go('tasks.html', 'archive'))}">Весь архив</a></div>`);
+    const S = A.by_sphere || {}, sk = Object.keys(S);
+    if (sk.length) { const mx = Math.max(...sk.map(k => S[k])); side.push(`<div class="card"><h2>По сферам</h2>${sk.sort((a, b) => S[b] - S[a]).map(k => `<div class="hrow"><span class="nm">${(SPH[k] || [k])[0]}</span><span class="tr"><i style="width:${S[k] / mx * 100}%;background:${(SPH[k] || [0, 'var(--acc)'])[1]}"></i></span><span class="vv">${S[k]}</span></div>`).join('')}</div>`); }
+
+    // ── what is ahead (only for a period that is still running)
+    const F = d.focus || {}, N = d.reminders;
+    if (now && ((F.overdue || []).length || (F.today || []).length)) side.push(`<div class="card"><h2>Сегодня в работе</h2><ul class="list">${(F.overdue || []).map(x => `<li><span class="when"><span class="pill red">с ${dm(x.due)}</span></span><span>${esc(x.title)}</span></li>`).join('')}${(F.today || []).map(x => `<li><span class="when">${x.status === 'doing' ? 'в процессе' : 'сегодня'}</span><span>${esc(x.title)}</span></li>`).join('')}</ul></div>`);
+    if (now && N && N.next && N.next.length) side.push(`<div class="card"><h2>Ближайшие напоминания<small>${N.week} на 7 дней</small></h2><ul class="list">${N.next.map(x => `<li><span class="when">${esc(x.at)}${x.repeat ? ' 🔁' : ''}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`);
+    if (side.length) out.push(`<div class="grid2">${side.join('')}</div>`);
+    if (per === 'month' && Array.isArray(T.weeks) && T.weeks.length) {
       const mx = Math.max(1, ...T.weeks.map(w => Math.max(w.done, w.added)));
-      out.push(`<div class="card"><h2>📈 По неделям<small>8 недель</small></h2><div class="bars">${T.weeks.map(w => `<div class="bar" title="${dm(w.from)}: сделано ${w.done}, добавлено ${w.added}"><div class="pair"><i style="height:${w.done / mx * 100}%"></i><i class="add" style="height:${w.added / mx * 100}%"></i></div><span>${dm(w.from)}</span></div>`).join('')}</div>
+      out.push(`<div class="card"><h2>Задачи по неделям<small>8 недель</small></h2><div class="bars">${T.weeks.map(w => { const s = `с ${dm(w.from)}: сделано ${w.done}, добавлено ${w.added}`; return `<div class="bar" data-say="${s}" title="${s}"><div class="pair"><i style="height:${w.done / mx * 100}%"></i><i class="add" style="height:${w.added / mx * 100}%"></i></div><span>${dm(w.from)}</span></div>`; }).join('')}</div>
         <div class="legend"><span><i style="background:var(--acc)"></i>сделано</span><span><i style="background:var(--line2)"></i>добавлено</span></div></div>`);
     }
-    const F = d.focus || {};
-    if ((F.overdue || []).length || (F.today || []).length) out.push(`<div class="card"><h2>🎯 Фокус дня</h2><ul class="list">${(F.overdue || []).map(x => `<li><span class="when"><span class="pill red">с ${dm(x.due)}</span></span><span>${esc(x.title)}</span></li>`).join('')}${(F.today || []).map(x => `<li><span class="when">${x.status === 'doing' ? '▶️ в процессе' : 'сегодня'}</span><span>${esc(x.title)}</span></li>`).join('')}</ul></div>`);
-    const side = [];
-    const S = T.by_sphere || {}, sk = Object.keys(S);
-    if (sk.length) { const mx = Math.max(...sk.map(k => S[k])); side.push(`<div class="card"><h2>🧩 Сделано по сферам<small>${esc(month)}</small></h2>${sk.sort((a, b) => S[b] - S[a]).map(k => `<div class="hrow"><span class="nm">${(SPH[k] || [k])[0]}</span><span class="tr"><i style="width:${S[k] / mx * 100}%;background:${(SPH[k] || [0, 'var(--acc)'])[1]}"></i></span><span class="vv">${S[k]}</span></div>`).join('')}</div>`); }
-    const R = d.reminders;
-    if (R && R.next && R.next.length) side.push(`<div class="card"><h2>⏰ Скоро<small>${R.week} на 7 дней</small></h2><ul class="list">${R.next.map(x => `<li><span class="when">${esc(x.at)}${x.repeat ? ' 🔁' : ''}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`);
-    if (side.length) out.push(`<div class="grid2">${side.join('')}</div>`);
-    const W = d.wallet || {}, cur = Object.keys(W);
-    if (cur.length) out.push(`<div class="card"><h2>👛 Кошелёк<small>${esc(month)}</small></h2>${cur.map(c => { const w = W[c], mx = Math.max(1, ...(w.top || []).map(x => x.sum)); return `<div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px"><div class="tile green"><b style="font-size:17px">${money(w.income, c)}</b><span>приход</span></div><div class="tile red"><b style="font-size:17px">${money(w.expense, c)}</b><span>расход</span></div><div class="tile"><b style="font-size:17px">${money(w.income - w.expense, c)}</b><span>итог</span></div></div>${(w.top || []).map(x => `<div class="hrow"><span class="nm">${esc(x.icon)} ${esc(x.cat)}</span><span class="tr"><i style="width:${x.sum / mx * 100}%;background:var(--red)"></i></span><span class="vv">${money(x.sum, c)}</span></div>`).join('')}`; }).join('<hr style="border:0;border-top:1px solid var(--line);margin:10px 0">')}</div>`);
     const P = d.plan;
-    if (P && P.plan) out.push(`<div class="card"><h2>🎯 План продаж<small>осталось ${P.days_left ?? '—'} раб. дн.</small></h2><div class="hrow"><span class="nm"><b>Команда</b> $${num(P.fact)} из $${num(P.plan)}</span><span class="tr"><i style="width:${Math.min(100, P.pct || 0)}%;background:var(--green)"></i></span><span class="vv">${P.pct ?? 0}% → ${P.forecast_pct ?? '—'}%</span></div>${(P.agents || []).map(a => `<div class="hrow"><span class="nm">${esc(a.name)}</span><span class="tr"><i style="width:${Math.min(100, a.pct || 0)}%"></i></span><span class="vv">${a.pct ?? 0}%</span></div>`).join('')}<div class="sub">процент выполнения → прогноз на конец периода</div></div>`);
+    if (now && P && P.plan) out.push(`<div class="card"><h2>План продаж<small>осталось ${P.days_left ?? '—'} раб. дн.</small></h2><div class="hrow"><span class="nm"><b>Команда</b> $${num(P.fact)} из $${num(P.plan)}</span><span class="tr"><i style="width:${Math.min(100, P.pct || 0)}%;background:var(--green)"></i></span><span class="vv">${P.pct ?? 0}% → ${P.forecast_pct ?? '—'}%</span></div>${(P.agents || []).map(a => `<div class="hrow"><span class="nm">${esc(a.name)}</span><span class="tr"><i style="width:${Math.min(100, a.pct || 0)}%"></i></span><span class="vv">${a.pct ?? 0}%</span></div>`).join('')}<div class="sub">процент выполнения → прогноз на конец периода</div></div>`);
     const Q = d.questions;
-    if (Q && Q.days) out.push(`<div class="card"><h2>💬 Вопросы JUMAVOY<small>${Q.total} за 14 дней</small></h2>${spark(Q.days)}</div>`);
-    const M = d.memory;
-    if (M) out.push(`<div class="card"><h2>🧠 Память<small><a href="#memory" id="goMem" style="color:var(--acc)">открыть →</a></small></h2><div class="sub">${M.facts} фактов, ${M.rules} правил · ${Object.keys(M.by_sphere || {}).map(k => `${(SPH[k] || [k])[0]} ${M.by_sphere[k]}`).join(' · ')}</div></div>`);
-    el.innerHTML = out.join('');
-    const g = $('#goMem'); if (g) g.onclick = e => { e.preventDefault(); show('memory'); };
+    if (per === 'month' && Q && Q.days) out.push(`<div class="card"><h2>Вопросы JUMAVOY<small>${Q.total} за 14 дней</small></h2>${spark(Q.days)}</div>`);
+    el.innerHTML = (d.period || busy ? seg : '') + `<div class="${busy ? 'busy' : ''}">${out.join('')}</div>`;
   }
+  $('#stats').addEventListener('click', e => {
+    const p = e.target.closest('[data-per]'), s = e.target.closest('[data-say]');
+    if (p) { if (per !== p.dataset.per) { per = p.dataset.per; haptic(); loadStats(); } }
+    else if (s) toast(s.dataset.say);
+    else if (e.target.closest('#moreDone')) { for (const x of $('#stats').querySelectorAll('[data-more]')) x.hidden = false; e.target.remove(); }
+  });
+  $('#stats').addEventListener('change', e => { if ((e.target.id === 'oa' || e.target.id === 'oz') && $('#oa').value && $('#oz').value) { own = [$('#oa').value, $('#oz').value]; loadStats(); } });
+  // the month is kept on the phone and drawn at once; another period keeps the old numbers pale until its own arrive
   async function loadStats() {
-    const key = 'hub_dash:' + API0 + ':' + ME, cached = (() => { try { return JSON.parse(ls.get(key) || 'null'); } catch { return null; } })();
-    renderStats(cached, cached ? null : 'Загружаю…');
-    try { const d = await call({ op: 'dashboard', full: true }); ls.set(key, JSON.stringify(d)); renderStats(d); }
-    catch (e) { renderStats(cached, (cached ? 'Нет связи — показываю прошлые итоги. ' : '') + e.message); }
+    const key = 'hub_dash:' + API0 + ':' + ME, me = ++seq, [from, to] = range();
+    const cached = per !== 'month' ? null : (() => { try { const c = JSON.parse(ls.get(key) || 'null'); return c && (!c.period || (c.period.from === from && c.period.to === to)) ? c : null; } catch { return null; } })();
+    renderStats(cached || shown, cached || shown ? null : 'Загружаю…', !cached && !!shown);
+    try { const d = await call({ op: 'dashboard', full: true, from, to }); if (me !== seq) return; if (per === 'month') ls.set(key, JSON.stringify(d)); renderStats(d); }
+    catch (e) { if (me === seq) renderStats(cached, (cached ? 'Нет связи, показываю прошлые итоги. ' : '') + e.message); }
   }
+  // back from the board or the wallet: what he has just changed is already counted
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'stats') loadStats(); });
 
   // ── 🧠 Память ──
   let MEMS = [], filter = 'all', query = '';
@@ -236,7 +313,7 @@ button{cursor:pointer}
   function groups() {
     const q = query.toLowerCase(), list = MEMS.filter(m => !q || clean(m.text).toLowerCase().includes(q));
     const g = [];
-    const now = new Date().toISOString().slice(0, 10);
+    const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); // the day in Tashkent, not in London
     const rules = list.filter(m => m.kind === 'rule'), temp = list.filter(m => m.kind !== 'rule' && m.until);
     if ((filter === 'all' || filter === 'rule') && rules.length) g.push(['rule', '📐 Правила — как мне работать', 'var(--acc)', rules]);
     for (const [k, [name, col]] of Object.entries(SPH)) {

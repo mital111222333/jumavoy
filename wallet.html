@@ -4,111 +4,241 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Кошелёк JUMAVOY</title>
-<!-- Telegram Mini App: the owner's wallet (ai_wallet) — expenses and income by month, categories, business trips, history.
-     Opened by «👛 Hamyon» (under wallet answers, in the pinned plan, /hamyon) or from the board's «👛 Кошелёк» tab.
-     Data goes to <function url>/wallet (passed as ?api=…), signed with Telegram initData. -->
+<!-- Telegram Mini App: the wallet (ai_wallet) — expenses and income by month, categories, business trips, history.
+     Opened by «👛 Hamyon» (under wallet answers, in the pinned plan, /hamyon) or from the menu of the board.
+     Data goes to <function url>/wallet (passed as ?api=…), signed with Telegram initData.
+     18.12.2026, redesigned in the look of the board. Three parts: «Записи» (history, filters, search over all time),
+     «Анализ» (categories, spending by day, six months, trips), «Лимиты» (a monthly limit per category). An exchange of
+     currency (category «Обмен») moves the balance but is neither income nor spending — the same rule as in the assistant
+     and in «Итоги». What the server cannot do (the agents' bot has no limits, no undo) is hidden: FT = features of the answer. -->
 <!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
 <script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--g1:#0c66e4;--g2:#6e5dc6;--bg:#f1f2f4;--card:#fff;--tx:#172b4d;--mut:#626f86;--line:rgba(9,30,66,.12);--shadow:0 1px 2px rgba(9,30,66,.18);
-  --in:#1f845a;--out:#e2483d;--acc:#0c66e4}
-.dark{--g1:#0b3a7a;--g2:#3e2f7a;--bg:#16191d;--card:#22272b;--tx:#dee4ea;--mut:#9fadbc;--line:rgba(166,197,226,.14);--shadow:0 1px 2px rgba(0,0,0,.5);--in:#4bce97;--out:#f87168}
+:root{
+  --bg:#f5f5f2;--col:#ebebe6;--card:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.16);
+  --acc:#3346d3;--acc-tx:#fff;--acc-soft:rgba(51,70,211,.1);
+  --red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#8a5000;--amber-soft:rgba(214,140,20,.16);--amber-f:#d9912b;--green:#22804f;--green-soft:rgba(34,128,79,.12);
+  --sh:0 1px 2px rgba(20,20,15,.05),0 2px 6px -2px rgba(20,20,15,.07);--sh-lift:0 22px 44px -10px rgba(20,20,15,.32),0 4px 10px rgba(20,20,15,.08);
+  --ease:cubic-bezier(.16,1,.3,1);
+  --top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));
+  --bot:calc(14px + var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom,0px));
+  color-scheme:light;
+}
+.dark{
+  --bg:#121211;--col:#1b1b19;--card:#252523;--tx:#ededea;--tx2:#c9c9c3;--mut:#9d9d96;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
+  --acc:#8d9bff;--acc-tx:#10132e;--acc-soft:rgba(141,155,255,.15);
+  --red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);--amber-f:#e0a53e;--green:#62cf93;--green-soft:rgba(92,201,141,.14);
+  --sh:0 1px 2px rgba(0,0,0,.35);--sh-lift:0 24px 48px -12px rgba(0,0,0,.75),0 4px 12px rgba(0,0,0,.4);
+  color-scheme:dark;
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-button,input,select,textarea{font:inherit;color:inherit}
-.top{background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff;padding:calc(10px + var(--tg-content-safe-area-inset-top,0px)) 16px 54px}
-.tabs{display:flex;background:rgba(255,255,255,.18);border-radius:12px;padding:3px;gap:3px;max-width:100%;overflow-x:auto;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
-.tabs a{flex:1 0 auto;white-space:nowrap;text-align:center;color:#fff;text-decoration:none;padding:7px;border-radius:9px;font-weight:600;font-size:13px}
-.tabs a.on{background:#fff;color:var(--g1)}
-.month{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
-.month button{border:0;background:rgba(255,255,255,.18);color:#fff;width:34px;height:34px;border-radius:50%;font-size:18px;cursor:pointer}
-.month b{font-size:17px;text-transform:capitalize}
-.wrap{max-width:640px;margin:-42px auto 0;padding:0 12px calc(96px + var(--tg-safe-area-inset-bottom,0px))}
-.box{background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:14px;margin-bottom:12px}
-.bal small{color:var(--mut);font-weight:600}
-.big{font-size:28px;font-weight:800;margin:2px 0 10px;letter-spacing:-.3px}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.pair div{background:var(--bg);border-radius:12px;padding:9px 10px}
-.pair span{display:block;font-size:12px;color:var(--mut);font-weight:600}.pair b{font-size:16px}
-.in{color:var(--in)}.out{color:var(--out)}
-.other{margin-top:8px;font-size:13px;color:var(--mut)}
-.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -12px 12px;padding:0 12px}.chips::-webkit-scrollbar{display:none}
-.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:6px 12px;font-size:13px;white-space:nowrap;cursor:pointer}
-.chip[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-h3{margin:0 0 10px;font-size:14px}
-.cat{display:grid;grid-template-columns:26px 1fr auto;gap:2px 8px;align-items:center;margin:9px 0;cursor:pointer}
-.cat .ic{grid-row:span 2;font-size:20px}
-.cat .nm{font-weight:600}.cat .sm{font-weight:700;text-align:right}
-.cat .br{grid-column:2/4;height:6px;background:var(--line);border-radius:99px;overflow:hidden}.cat .br i{display:block;height:100%;background:var(--out);border-radius:99px}
-.day{font-size:12px;font-weight:700;color:var(--mut);margin:14px 4px 6px;display:flex;justify-content:space-between}
-.it{display:flex;gap:10px;align-items:center;padding:10px 12px;background:var(--card);border-radius:12px;margin-bottom:6px;box-shadow:var(--shadow);cursor:pointer}
-.it .ic{width:38px;height:38px;border-radius:12px;background:var(--bg);display:grid;place-items:center;font-size:19px;flex:0 0 38px}
-.it .tx{flex:1;min-width:0}.it .tx b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.it .tx span{font-size:12px;color:var(--mut)}
-.it .am{font-weight:700;white-space:nowrap}
-.empty{text-align:center;color:var(--mut);padding:28px 10px}
-.fab{position:fixed;right:18px;bottom:calc(20px + var(--tg-safe-area-inset-bottom,0px));width:58px;height:58px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-size:30px;box-shadow:0 6px 16px rgba(12,102,228,.45);cursor:pointer;z-index:5}
-.sheet{position:fixed;inset:0;z-index:40;display:none;background:rgba(0,0,0,.45);align-items:flex-end;justify-content:center}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:14px/1.4 Onest,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+input{caret-color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+*{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+[hidden]{display:none!important}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{height:100%;display:flex;flex-direction:column}
+.main{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;position:relative}
+/* the menu of the four pages: the same as on the board */
+.nav{flex:none;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + var(--tg-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))}
+.nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600;color:var(--mut);text-decoration:none;min-width:0}
+.nav .ni{display:grid;place-items:center;width:56px;height:28px;border-radius:99px}
+.nav .i{width:20px;height:20px}
+.nav [aria-current]{color:var(--acc)}.nav [aria-current] .ni{background:var(--acc-soft)}
+.nav a:hover{color:var(--tx)}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:var(--top) 16px 10px}
+.month{display:flex;align-items:center;gap:6px}
+.month b{font-size:18px;font-weight:700;letter-spacing:-.02em;min-width:142px;text-align:center}
+.icon-btn{width:36px;height:36px;flex:none;border-radius:10px;border:1px solid var(--line2);background:var(--card);display:grid;place-items:center;color:var(--tx2)}
+.icon-btn:hover{color:var(--tx);background:var(--col)}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center}
+#newBtn{display:none;align-items:center;gap:6px}
+.views{order:3;width:100%;display:flex;gap:2px;background:var(--col);padding:3px;border-radius:12px}
+.views button{flex:1;border:0;background:none;padding:8px 10px;border-radius:9px;font-weight:600;font-size:13px;color:var(--mut)}
+.views [aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:2px 16px 88px;overscroll-behavior:contain}
+.cols{max-width:640px;margin:0 auto}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:16px;margin-bottom:12px}
+.box h3{margin:0 0 10px;font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px}
+.box h3 small{margin-left:auto;font-weight:500;font-size:12px;color:var(--mut)}
+.bal small{color:var(--mut);font-weight:500;font-size:13px}
+.big{font-size:32px;font-weight:700;margin:0 0 12px;letter-spacing:-.03em;line-height:1.2;font-variant-numeric:tabular-nums}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pair div{background:var(--bg);border-radius:12px;padding:9px 12px;min-width:0}
+.pair span{display:block;font-size:12px;color:var(--mut)}.pair b{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.in{color:var(--green)}.out{color:var(--red)}
+.other{margin-top:8px;font-size:13px;color:var(--mut)}.other b{font-weight:600}
+.facts{display:flex;flex-direction:column;gap:5px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--mut)}
+.facts div{display:flex;justify-content:space-between;gap:12px}.facts b{color:var(--tx);font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.warn{display:flex;align-items:center;gap:8px;width:100%;border:0;border-radius:12px;padding:9px 12px;margin-top:10px;font-size:13px;font-weight:600;text-align:left;background:var(--amber-soft);color:var(--amber)}
+.warn.over{background:var(--red-soft);color:var(--red)}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 10px;padding:0 16px}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line2);background:transparent;border-radius:99px;padding:6px 12px;font-size:13px;font-weight:500;color:var(--tx2);white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--tx);border-color:var(--tx);color:var(--bg)}
+.search{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line2);border-radius:12px;padding:0 12px;color:var(--mut);margin-bottom:10px}
+.search:focus-within{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
+.search input{flex:1;min-width:0;border:0;background:none;outline:none;padding:10px 0;color:var(--tx)}
+.mini{margin-left:auto;display:flex;background:var(--col);border-radius:10px;padding:3px;gap:2px}
+.mini button{border:0;background:none;border-radius:8px;padding:4px 10px;font-size:12.5px;font-weight:600;color:var(--mut)}
+.mini [aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
+.cat{display:grid;grid-template-columns:30px 1fr auto;gap:4px 8px;align-items:center;margin:12px 0;cursor:pointer}
+.cat .ic{grid-row:span 2;font-size:21px;text-align:center}
+.cat .nm{font-weight:500;min-width:0}.cat .nm small{color:var(--mut);font-weight:400;margin-left:3px}.cat .sm{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.cat .br{grid-column:2/4;height:6px;background:var(--line);border-radius:99px;overflow:hidden}.cat .br i{display:block;height:100%;background:var(--red);border-radius:99px}
+.cat .br.inc i{background:var(--green)}.br.mid i{background:var(--amber-f)!important}.br.ok i{background:var(--green)!important}
+.link{border:0;background:none;color:var(--acc);font-weight:600;font-size:13px;padding:6px 0}
+/* the spending by day */
+.wd,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.wd{margin-bottom:4px}.wd span{text-align:center;font-size:11px;font-weight:600;color:var(--mut)}
+.dc{min-width:0;height:44px;border:1.5px solid transparent;border-radius:10px;padding:4px 1px;background:color-mix(in srgb,var(--red) var(--ld,0%),var(--bg));display:flex;flex-direction:column;align-items:center;gap:1px}
+.dc b{font-size:12.5px;font-weight:600;line-height:1.25}.dc span{font-size:10.5px;line-height:1.2;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dc i{width:5px;height:5px;border-radius:50%;background:var(--green)}
+.dc.today b{background:var(--acc);color:var(--acc-tx);border-radius:99px;padding:0 6px}.dc.sel{border-color:var(--acc)}.dc.fut{opacity:.5}
+/* six months: income and spending side by side */
+.mos{display:flex;gap:6px;height:120px}
+.mos button{flex:1;min-width:0;border:0;background:none;padding:4px 0 0;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11.5px;color:var(--mut)}
+.mos button[aria-pressed="true"]{background:var(--bg);color:var(--tx);font-weight:600}
+.mos .pr{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;gap:2px}
+.mos i{display:block;width:12px;border-radius:4px 4px 0 0;background:var(--red);min-height:2px}.mos i.inc{background:var(--green)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;font-size:12.5px;color:var(--mut)}.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+.legend b{color:var(--tx);font-weight:600;font-variant-numeric:tabular-nums}
+.day{font-size:13px;font-weight:600;color:var(--tx2);margin:16px 2px 8px;display:flex;justify-content:space-between}
+.day span+span{color:var(--mut);font-weight:500;font-variant-numeric:tabular-nums}
+.it{display:flex;gap:11px;align-items:center;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:13px;margin-bottom:6px;box-shadow:var(--sh);cursor:pointer}
+.it .ic{width:38px;height:38px;border-radius:11px;background:var(--bg);display:grid;place-items:center;font-size:19px;flex:none}
+.it .tx{flex:1;min-width:0}.it .tx b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.it .tx span{display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .am{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}.it .am.fx{color:var(--tx2)}
+.empty{text-align:center;color:var(--mut);padding:28px 10px;line-height:1.5}
+.btn{border:0;background:var(--acc);color:var(--acc-tx);border-radius:10px;padding:10px 18px;font-weight:600}
+.btn:hover{filter:brightness(1.08)}.btn.wide{width:100%;margin-top:6px}
+.btn.soft{background:var(--acc-soft);color:var(--acc)}
+.fab{position:absolute;right:16px;bottom:16px;z-index:10;width:56px;height:56px;border:0;border-radius:18px;background:var(--acc);color:var(--acc-tx);display:grid;place-items:center;box-shadow:var(--sh-lift)}
+.fab .i{width:24px;height:24px;stroke-width:2.2}
+.sheet{position:fixed;inset:0;z-index:40;display:none;background:rgba(12,12,10,.42);align-items:flex-end;justify-content:center}
 .sheet.on{display:flex}
-.sheet form{width:min(560px,100%);max-height:94vh;overflow:auto;background:var(--bg);border-radius:18px 18px 0 0;padding:12px 16px calc(16px + var(--tg-safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px;animation:up .2s ease-out}
+.sheet form{width:min(560px,100%);max-height:94vh;overflow:auto;background:var(--bg);border-radius:22px 22px 0 0;padding:10px 16px var(--bot);display:flex;flex-direction:column;gap:12px;animation:up .3s var(--ease)}
 @keyframes up{from{transform:translateY(40px);opacity:.4}}
-.grab{width:40px;height:4px;border-radius:9px;background:var(--mut);opacity:.5;margin:0 auto}
-.seg{display:flex;background:var(--line);border-radius:10px;padding:3px;gap:3px}
-.seg button{flex:1;border:0;background:none;border-radius:8px;padding:8px 4px;cursor:pointer;font-weight:600;color:var(--mut)}
-.seg button[aria-pressed="true"]{background:var(--card);box-shadow:var(--shadow);color:var(--tx)}
-.seg.kind button[data-v="expense"][aria-pressed="true"]{color:var(--out)}.seg.kind button[data-v="income"][aria-pressed="true"]{color:var(--in)}
-.amt{display:flex;align-items:baseline;gap:8px;background:var(--card);border-radius:14px;padding:10px 14px}
-.amt input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:30px;font-weight:800}
-.amt .seg{flex:0 0 auto}.amt .seg button{padding:5px 10px}
+.grab{width:40px;height:4px;border-radius:9px;background:var(--line2);margin:0 auto;flex:none}
+.seg{display:flex;background:var(--col);border-radius:12px;padding:3px;gap:3px}
+.seg button{flex:1;border:0;background:none;border-radius:9px;padding:8px 4px;font-weight:600;color:var(--mut);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--card);box-shadow:var(--sh);color:var(--tx)}
+.seg.kind button[data-v="expense"][aria-pressed="true"]{color:var(--red)}.seg.kind button[data-v="income"][aria-pressed="true"]{color:var(--green)}
+.amt{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px 10px 8px 14px}
+.amt input{flex:1;min-width:0;width:40px;border:0;background:none;outline:none;font-size:28px;font-weight:700;letter-spacing:-.02em}
+.amt .seg{flex:none}.amt .seg button{padding:6px 9px;min-width:34px}
 .cats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.cats button{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:8px 2px;font-size:11px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
+.cats button{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:8px 2px;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px;overflow:hidden}
 .cats button span{font-size:20px}
-.cats button[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset;font-weight:700}
-.sheet label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:5px;font-weight:600}
-.sheet input:not(.num),.sheet select{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 10px;font-weight:400;color:var(--tx)}
+.cats button[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 1.5px var(--acc) inset;font-weight:600}
+.sheet label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:5px;font-weight:600;min-width:0}
+.sheet input:not(.num),.sheet select{width:100%;border:1px solid var(--line2);background:var(--card);border-radius:11px;padding:10px 12px;font-weight:400;font-size:14px;color:var(--tx);outline:none}
+.sheet input:not(.num):focus,.sheet select:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.foot{display:flex;justify-content:space-between;align-items:center}
-.btn{border:0;background:var(--acc);color:#fff;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}
-.del{border:0;background:none;color:var(--out);font-weight:600;cursor:pointer}
-.x{border:0;background:none;font-size:20px;color:var(--mut);cursor:pointer;padding:4px 10px}
-.toast{position:fixed;left:50%;bottom:calc(90px + var(--tg-safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);background:#1d2125;color:#fff;padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;z-index:60;pointer-events:none}
-.toast.on{opacity:.96;transform:translateX(-50%)}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;position:sticky;bottom:calc(-1*var(--bot));margin:0 -16px calc(-1*var(--bot));padding:10px 16px var(--bot);background:var(--bg);border-top:1px solid var(--line)}.foot>span{display:flex;gap:6px;align-items:center}
+.del{border:0;background:none;color:var(--red);font-weight:600;padding:8px 2px}
+.x{border:0;background:none;color:var(--mut);font-weight:600;padding:8px 10px}
+.toast{position:fixed;left:50%;bottom:calc(74px + var(--tg-safe-area-inset-bottom,0px));transform:translate(-50%,16px);display:flex;gap:12px;align-items:center;max-width:calc(100vw - 32px);background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:11px;font-size:13px;font-weight:500;opacity:0;transition:opacity .2s,transform .3s var(--ease);z-index:60;pointer-events:none;box-shadow:var(--sh-lift)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast button{border:0;background:none;color:inherit;font-weight:700;padding:4px 2px;margin:-4px 0;text-decoration:underline;text-underline-offset:3px}.toast.on button{pointer-events:auto}
+@media (max-width:999px){body[data-tab="hist"] .facts{display:none}body[data-tab="hist"] [data-pane]:not([data-pane="hist"]),body[data-tab="an"] [data-pane]:not([data-pane="an"]),body[data-tab="lim"] [data-pane]:not([data-pane="lim"]){display:none}}
+@media (min-width:900px){
+  .app{flex-direction:row-reverse}
+  .nav{flex-direction:column;justify-content:flex-start;gap:14px;width:84px;border-top:0;border-right:1px solid var(--line);padding:calc(var(--top) + 6px) 6px 12px}
+  .nav a{flex:none}
+  .top{padding:var(--top) 20px 12px}.scroll{padding:2px 20px 24px}
+  #newBtn{display:inline-flex}.fab{display:none}.toast{bottom:24px}
+  .sheet{align-items:center}.sheet form{border-radius:22px;max-height:92vh}.grab{display:none}
+}
+@media (min-width:1000px){
+  .views{display:none}
+  .cols{max-width:1180px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+  .chips{flex-wrap:wrap;margin:0 0 10px;padding:0}
+}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
-<body>
-<div class="top">
-  <nav class="tabs"><a id="toBoard" href="#">📋 Доска</a><a class="on">👛 Кошелёк</a><a id="toStats" href="#">📊 Итоги</a><a id="toMem" href="#">🧠 Память</a></nav>
-  <div class="month"><button id="prev" aria-label="Прошлый месяц">‹</button><b id="mon">…</b><button id="next" aria-label="Следующий месяц">›</button></div>
+<body data-tab="hist">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 7v7M12 7v4M16 7v9"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></symbol>
+  <symbol id="i-mem" viewBox="0 0 24 24"><path d="M12 5a3 3 0 0 0-5.8-1A3.5 3.5 0 0 0 4 10a3.6 3.6 0 0 0 .6 6.2A3.5 3.5 0 0 0 12 18zM12 5a3 3 0 0 1 5.8-1A3.5 3.5 0 0 1 20 10a3.6 3.6 0 0 1-.6 6.2A3.5 3.5 0 0 1 12 18zM12 5v13"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+</defs></svg>
+<div class="app">
+ <div class="main">
+  <header class="top">
+    <div class="month"><button class="icon-btn" id="prev" aria-label="Прошлый месяц"><svg class="i" aria-hidden="true"><use href="#i-left"/></svg></button><b id="mon">…</b><button class="icon-btn" id="next" aria-label="Следующий месяц"><svg class="i" aria-hidden="true"><use href="#i-right"/></svg></button></div>
+    <div class="tools"><button class="icon-btn" id="findBtn" aria-label="Поиск" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button><button class="btn" id="newBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Запись</button></div>
+    <nav class="views" id="tabs" aria-label="Части кошелька"><button data-t="hist" aria-pressed="true">Записи</button><button data-t="an" aria-pressed="false">Анализ</button><button data-t="lim" aria-pressed="false">Лимиты</button></nav>
+  </header>
+  <div class="scroll" id="scroll"><div class="cols">
+    <div>
+      <section class="box bal" id="bal"><small>Итог месяца</small><div class="big">…</div></section>
+      <section class="box" id="lim" data-pane="lim"></section>
+      <div data-pane="an">
+        <section class="box" id="cats" hidden></section>
+        <section class="box" id="days" hidden></section>
+        <section class="box" id="months" hidden></section>
+        <section class="box" id="trips" hidden></section>
+      </div>
+    </div>
+    <div data-pane="hist">
+      <label class="search" id="find" hidden><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Поиск по всем записям" autocomplete="off" enterkeyhint="search"></label>
+      <div class="chips" id="chips"></div>
+      <section id="hist"><div class="empty">Загружаю…</div></section>
+    </div>
+  </div></div>
+  <button class="fab" id="fab" aria-label="Добавить"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+ </div>
+ <nav class="nav" aria-label="Разделы">
+  <a id="toBoard" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg></span>Задачи</a>
+  <a href="#" aria-current="page" onclick="return false"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg></span>Кошелёк</a>
+  <a id="toStats" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-stats"/></svg></span>Итоги</a>
+  <a id="toMem" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-mem"/></svg></span>Память</a>
+ </nav>
 </div>
-<div class="wrap">
-  <section class="box bal" id="bal"><small>Итог месяца</small><div class="big">…</div></section>
-  <div class="chips" id="chips"></div>
-  <section class="box" id="cats" hidden></section>
-  <section class="box" id="trips" hidden></section>
-  <section id="hist"><div class="empty">Загружаю…</div></section>
-</div>
-<button class="fab" id="fab" aria-label="Добавить">＋</button>
-<div class="sheet" id="sheet"><form id="f" autocomplete="off">
+<div class="sheet" id="sheet"><form id="f" autocomplete="off" aria-label="Запись">
   <div class="grab"></div>
   <div class="seg kind" id="kind"><button type="button" data-v="expense">− Расход</button><button type="button" data-v="income">+ Приход</button></div>
-  <div class="amt"><input class="num" id="amount" inputmode="decimal" placeholder="0" required><div class="seg" id="cur"><button type="button" data-v="UZS">сум</button><button type="button" data-v="USD">$</button></div></div>
+  <div class="amt"><input class="num" id="amount" inputmode="decimal" placeholder="0" aria-label="Сумма" required><div class="seg" id="cur"><button type="button" data-v="UZS">сум</button><button type="button" data-v="USD">$</button><button type="button" data-v="EUR">€</button><button type="button" data-v="RUB">₽</button></div></div>
+  <div class="chips" id="freq" style="margin-bottom:0"></div>
   <div class="cats" id="catGrid"></div>
+  <label>Комментарий<input id="note" maxlength="500" placeholder="на что именно"></label>
   <div class="row2"><label>Дата<input type="date" id="day"></label><label>Сфера<select id="sphere"></select></label></div>
   <label>🧳 Командировка / поездка<input id="trip" list="tripList" maxlength="80" placeholder="город: Наманган (пусто — не командировка)"></label>
   <datalist id="tripList"></datalist>
-  <label>Комментарий<input id="note" maxlength="500" placeholder="на что именно"></label>
-  <div class="foot"><button type="button" class="del" id="del">🗑 Удалить</button><span><button type="button" class="x" id="close">✕</button> <button class="btn">Сохранить</button></span></div>
+  <div class="foot"><span><button type="button" class="del" id="del">Удалить</button><button type="button" class="x" id="again">Повторить сегодня</button></span><span><button type="button" class="x" id="close">Отмена</button><button class="btn">Сохранить</button></span></div>
 </form></div>
-<div class="toast" id="toast"></div>
+<div class="sheet" id="limSheet"><form id="lf" autocomplete="off" aria-label="Лимит на месяц">
+  <div class="grab"></div>
+  <h3 style="margin:0;font-size:18px">Лимит на месяц</h3>
+  <label>На что<select id="limCat"></select></label>
+  <div class="amt"><input class="num" id="limAmt" inputmode="decimal" placeholder="0" aria-label="Сумма лимита" required><div class="seg" id="limCur"><button type="button" data-v="UZS">сум</button><button type="button" data-v="USD">$</button><button type="button" data-v="EUR">€</button><button type="button" data-v="RUB">₽</button></div></div>
+  <div class="other" id="limHint" style="margin:0"></div>
+  <div class="foot"><button type="button" class="del" id="limDel">Убрать лимит</button><span><button type="button" class="x" id="limNo">Отмена</button><button class="btn">Сохранить</button></span></div>
+</form></div>
+<div class="toast" id="toast" role="status"></div>
 <script>
 (() => {
-  const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s);
+  const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const API0 = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
   // the function runs next to the database (Singapore), not in Frankfurt — see tasks.html
   const REG = '?forceFunctionRegion=ap-southeast-1';
   const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/wallet' + REG : '';
   // the signature survives going board ⇄ wallet inside the same Mini App (telegram-web-app.js keeps it too)
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } } };
+  const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
   const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
   // 09.12, the JUMAVOY Android app: the personal /app link (#c=<chat>&k=<key>) signs the requests instead of Telegram
   const APP = (() => { const m = location.hash.match(/[#&]c=(\d+)&k=([0-9a-f]{32})/); if (m) { ss.set('jv_app', JSON.stringify({ chat: m[1], key: m[2] })); history.replaceState(null, '', location.pathname + location.search); } try { return INIT ? null : JSON.parse(ss.get('jv_app') || 'null'); } catch { return null; } })();
@@ -123,123 +253,244 @@ h3{margin:0 0 10px;font-size:14px}
   }
   const SPH = { personal: '👤 Личное', work: '💼 Работа', family: '👨‍👩‍👧 Семья', friends: '🤝 Друзья', ideas: '💡 Идеи' };
   const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-  let D = null, month = '', filter = '', editing = null;
+  const MONG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  const FX = 'Обмен', cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+  let D = null, ALL = null, FT = new Set(), seq = 0, month = '', filter = '', q = '', findOn = false, tab = 'hist', ck = 'expense', allCats = false, moSel = '', editing = null, lastSaved = null;
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = (v, c) => { const a = Math.abs(+v || 0), s = (Math.round(a * 100) / 100).toLocaleString('ru-RU').replace(/\s/g, ' '); return c === 'USD' ? '$' + s : c === 'EUR' ? '€' + s : c === 'RUB' ? s + ' ₽' : s + ' сум'; };
+  const sgn = (v, c) => (v < 0 ? '−' : v > 0 ? '+' : '') + fmt(v, c);
+  const short = v => v >= 1e6 ? (Math.round(v / 1e5) / 10).toLocaleString('ru-RU') + 'м' : v >= 1e3 ? Math.round(v / 1e3) + 'т' : String(Math.round(v));
   const haptic = k => { try { k === 'ok' ? TG.HapticFeedback.notificationOccurred('success') : TG.HapticFeedback.selectionChanged(); } catch { /* none */ } };
-  const toast = t => { if (!t) return; const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 1800); };
-  if (TG) {
-    TG.ready(); TG.expand();
-    try { if (TG.colorScheme === 'dark') document.documentElement.classList.add('dark'); TG.setHeaderColor(TG.colorScheme === 'dark' ? '#0b3a7a' : '#0c66e4'); } catch { /* old Telegram */ }
-  } else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+  const toast = (t, undo) => {
+    if (!t) return; const el = $('#toast'); el.textContent = t;
+    if (undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Отменить'; b.onclick = () => { el.classList.remove('on'); undo(); }; el.append(b); }
+    el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), undo ? 5000 : 2400);
+  };
+  const paint = () => {
+    const dark = TG && TG.colorScheme ? TG.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.classList.toggle('dark', dark);
+    try { const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); TG.setHeaderColor(bg); TG.setBackgroundColor(bg); } catch { /* not in Telegram */ }
+  };
+  if (TG) { TG.ready(); TG.expand(); try { TG.disableVerticalSwipes && TG.disableVerticalSwipes(); TG.onEvent && TG.onEvent('themeChanged', paint); } catch { /* old Telegram */ } }
+  paint();
   $('#toBoard').href = 'tasks.html' + location.search;
   $('#toStats').href = 'hub.html' + location.search; $('#toMem').href = 'hub.html' + location.search + '#memory';
+  // the agents' bot has no «Итоги» and «Память» of its own
+  if (/team-bot$/.test(API0)) $('#toStats').hidden = $('#toMem').hidden = true;
 
   // speed: a «simple» request (text/plain, the signature in the body) — no «may I?» (OPTIONS) trip before it; the
   // current month is kept on the phone and drawn at once on the next opening, then refreshed from the server
   const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
   const CK = 'wl_cache:' + API0 + ':' + ME;
-  const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-  async function api(body) {
+  async function call(body) {
     const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ month, ...body, ...AUTH() }) });
     const j = await r.json().catch(() => ({ error: 'Сервер ответил ' + r.status }));
     if (!r.ok || j.error) throw new Error(j.error || 'Ошибка ' + r.status);
-    D = j; if (!month) month = j.from.slice(0, 7);
-    if (ME && j.from && j.today && j.from.slice(0, 7) === j.today.slice(0, 7)) ls.set(CK, JSON.stringify(j));
-    draw();
+    return j;
   }
-  const run = (body, ok) => api(body).then(() => toast(ok)).catch(e => toast('⚠️ ' + e.message));
-  const shift = k => { const [y, m] = month.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + k, 1)); month = d.toISOString().slice(0, 7); haptic(); run({ op: 'list' }); };
-  $('#prev').onclick = () => shift(-1); $('#next').onclick = () => shift(1);
+  // only the answer to the last request is drawn: with quick taps on ‹ › an older month could arrive last
+  async function api(body) {
+    const me = ++seq, j = await call(body);
+    if (body.op !== 'list') { ALL = null; if (findOn) loadAll(); }
+    if (me !== seq) return j;
+    D = j; FT = new Set(j.features || []); if (!month) month = j.from.slice(0, 7);
+    if (ME && j.from && j.today && j.from.slice(0, 7) === j.today.slice(0, 7)) ls.set(CK, JSON.stringify(j));
+    draw(); return j;
+  }
+  const run = (body, ok, undo) => api(body).then(j => { toast(ok, undo); return j; }).catch(e => { toast('⚠️ ' + e.message); });
+  function goMonth(m) { const was = month; month = m; moSel = ''; filter = filter.startsWith('day:') || filter.startsWith('trip:') ? '' : filter; haptic(); head(); run({ op: 'list' }).then(j => { if (!j && month === m) { month = was; if (D) draw(); } }); }
+  const shift = k => { const [y, m] = month.split('-').map(Number); goMonth(new Date(Date.UTC(y, m - 1 + k, 1)).toISOString().slice(0, 7)); };
+  $('#prev').onclick = () => month && shift(-1); $('#next').onclick = () => month && shift(1);
+  const head = () => { const [y, m] = month.split('-').map(Number); $('#mon').textContent = `${cap(MON[m - 1])} ${y}`; };
 
-  const visible = () => D.rows.filter(r => !filter || (filter === 'expense' || filter === 'income' ? r.kind === filter : filter === 'trips' ? !!r.trip : filter.startsWith('trip:') ? r.trip === filter.slice(5) : filter.startsWith('cat:') ? r.category === filter.slice(4) : r.sphere === filter));
-  const totals = rows => { const t = {}; for (const r of rows) { const c = t[r.currency] ||= { income: 0, expense: 0 }; c[r.kind] += +r.amount; } return t; };
+  // ── search over every record ever made (the month's own rows until they arrive, or if the server cannot)
+  async function loadAll() { try { const j = await call({ op: 'list', all: true }); if (Array.isArray(j.rows) && !j.from) { ALL = j.rows; if (q) draw(); } } catch { /* the month is searched then */ } }
+  function findToggle(on = !findOn) { findOn = on; $('#find').hidden = !on; $('#findBtn').setAttribute('aria-pressed', String(on)); if (on) { setTab('hist'); $('#q').focus(); if (!ALL) loadAll(); } else { q = ''; $('#q').value = ''; if (D) draw(); } }
+  $('#findBtn').onclick = () => findToggle();
+  $('#q').oninput = e => { q = e.target.value.trim().toLowerCase(); if (D) draw(); };
+  $('#q').onkeydown = e => { if (e.key === 'Escape') findToggle(false); else if (e.key === 'Enter') e.target.blur(); };
+
+  const source = () => q && ALL ? ALL : D.rows;
+  const okF = r => !filter || (filter === 'expense' || filter === 'income' ? r.kind === filter && r.category !== FX : filter === 'trips' ? !!r.trip : filter.startsWith('trip:') ? r.trip === filter.slice(5) : filter.startsWith('cat:') ? r.category === filter.slice(4) : filter.startsWith('day:') ? r.day === filter.slice(4) : r.sphere === filter);
+  const okQ = r => !q || `${r.note || ''} ${r.category} ${r.trip || ''} ${r.amount} ${String(r.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}`.toLowerCase().includes(q);
+  const visible = () => source().filter(r => okF(r) && okQ(r));
+  // the same count as on the server: an exchange changes the balance only
+  const totals = rows => { const t = {}; for (const r of rows) { const c = t[r.currency] ||= { income: 0, expense: 0, balance: 0 }, a = +r.amount; c.balance += r.kind === 'income' ? a : -a; if (r.category !== FX) c[r.kind] += a; } return t; };
+  const order = t => Object.keys(t).sort((a, b) => (a === 'UZS' ? -1 : b === 'UZS' ? 1 : 0));
+  const dm = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) : '';
+  const icon = c => D.icons[c] || '📦';
+
+  function setTab(t) { if (tab === t) return; tab = t; document.body.dataset.tab = t; for (const b of $('#tabs').children) b.setAttribute('aria-pressed', String(b.dataset.t === t)); if (t !== 'hist') { filter = ''; if (findOn) findToggle(false); } $('#scroll').scrollTop = 0; if (D) draw(); }
+  $('#tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (b) { haptic(); setTab(b.dataset.t); } };
+  const pick = f => { filter = f; haptic(); if (!matchMedia('(min-width:1000px)').matches) setTab('hist'); draw(); };
+
   function draw() {
-    const [y, m] = month.split('-').map(Number);
-    $('#mon').textContent = `${MON[m - 1]} ${y}`;
-    const rows = visible(), t = totals(rows), cur = Object.keys(t).sort((a, b) => (a === 'UZS' ? -1 : b === 'UZS' ? 1 : 0)), main = cur[0] || 'UZS', tm = t[main] || { income: 0, expense: 0 }, bal = tm.income - tm.expense;
-    const all = D.all_time[main];
-    $('#bal').innerHTML = `<small>${filter ? 'Итог по фильтру' : 'Итог месяца'}</small><div class="big ${bal < 0 ? 'out' : 'in'}">${bal < 0 ? '−' : '+'}${fmt(bal, main)}</div>
-      <div class="pair"><div><span>Приход</span><b class="in">+${fmt(tm.income, main)}</b></div><div><span>Расход</span><b class="out">−${fmt(tm.expense, main)}</b></div></div>
-      ${cur.slice(1).map(c => `<div class="other">${c}: ${[t[c].income ? `приход <b class="in">+${fmt(t[c].income, c)}</b>` : '', t[c].expense ? `расход <b class="out">−${fmt(t[c].expense, c)}</b>` : ''].filter(Boolean).join(' · ')}</div>`).join('')}
-      ${all ? `<div class="other">За всё время: ${all.balance < 0 ? '−' : '+'}${fmt(all.balance, main)}</div>` : ''}`;
-    const tripsM = [...new Set(D.rows.filter(r => r.trip).map(r => r.trip))];
-    const chips = [['', 'Все'], ['expense', '− Расходы'], ['income', '+ Приходы'], ...Object.entries(SPH).slice(0, 3), ...(tripsM.length ? [['trips', '🧳 Командировки']] : []), ...tripsM.map(x => ['trip:' + x, '🧳 ' + x])];
-    if (filter.startsWith('cat:')) chips.push([filter, (D.icons[filter.slice(4)] || '') + ' ' + filter.slice(4)]);
+    head();
+    const all = D.rows, rows = visible(), t = totals(rows), main = order(totals(all))[0] || 'UZS', cur = order(t), m0 = cur.includes(main) ? main : cur[0] || main, tm = t[m0] || { income: 0, expense: 0, balance: 0 };
+    const tAll = totals(all), life = D.all_time && D.all_time[m0], part = filter || q;
+    if (!FT.has('budget')) { $('#tabs [data-t="lim"]').hidden = true; if (tab === 'lim') return setTab('hist'); } else $('#tabs [data-t="lim"]').hidden = false;
+    // ── the result of the month, next to the same days of the month before
+    const facts = [], P = D.prev && D.prev.totals && D.prev.totals[m0];
+    if (!part) {
+      if (P && P.expense && tm.expense) { const k = Math.round((tm.expense - P.expense) / P.expense * 100); facts.push([`К ${dm(D.prev.from)}–${dm(D.prev.to)}`, `<b class="${k > 0 ? 'out' : 'in'}">${k > 0 ? 'тратите больше на ' + k + '%' : k < 0 ? 'тратите меньше на ' + -k + '%' : 'столько же'}</b>`]); }
+      if (D.per_day && D.per_day[m0]) facts.push(['В среднем в день', `<b>${fmt(Math.round(D.per_day[m0]), m0)}</b>`]);
+      if (D.forecast && D.forecast[m0] > tm.expense) facts.push(['К концу месяца потратите около', `<b>${fmt(Math.round(D.forecast[m0] / (m0 === 'UZS' ? 1000 : 1)) * (m0 === 'UZS' ? 1000 : 1), m0)}</b>`]);
+      if (life) facts.push(['Остаток за всё время', `<b>${sgn(life.balance, m0)}</b>`]);
+    }
+    const hot = part ? [] : (D.budgets || []).filter(b => b.pct >= 80);
+    $('#bal').innerHTML = `<small>${part ? 'Итог по фильтру' : 'Итог месяца'}</small><div class="big ${tm.balance < 0 ? 'out' : ''}">${sgn(tm.balance, m0)}</div>
+      <div class="pair"><div><span>Приход</span><b class="in">+${fmt(tm.income, m0)}</b></div><div><span>Расход</span><b class="out">−${fmt(tm.expense, m0)}</b></div></div>
+      ${cur.filter(c => c !== m0).map(c => `<div class="other">${c}: ${[t[c].income ? `приход <b class="in">+${fmt(t[c].income, c)}</b>` : '', t[c].expense ? `расход <b class="out">−${fmt(t[c].expense, c)}</b>` : '', t[c].income && t[c].expense || Math.abs(t[c].balance - t[c].income + t[c].expense) > 0.004 ? `итог <b>${sgn(t[c].balance, c)}</b>` : ''].filter(Boolean).join(' · ')}</div>`).join('')}
+      ${facts.length ? `<div class="facts">${facts.map(([a, b]) => `<div><span>${a}</span>${b}</div>`).join('')}</div>` : ''}
+      ${hot.map(b => `<button class="warn${b.pct > 100 ? ' over' : ''}" data-lim>${esc(b.category || 'Все расходы')}: ${b.pct > 100 ? `лимит превышен на ${fmt(-b.left, b.currency)}` : `${b.pct}% лимита, осталось ${fmt(b.left, b.currency)}`}</button>`).join('')}`;
+
+    // ── limits
+    const L = D.budgets || [];
+    $('#lim').hidden = !FT.has('budget');
+    $('#lim').innerHTML = `<h3>Лимиты на месяц</h3>${L.map((b, i) => `<div class="cat" data-b="${i}" role="button" tabindex="0"><span class="ic">${b.category ? icon(b.category) : '👛'}</span><span class="nm">${esc(b.category || 'Все расходы')} <small>${b.pct}%</small></span><span class="sm${b.left < 0 ? ' out' : ''}">${b.left < 0 ? 'превышен на ' + fmt(-b.left, b.currency) : 'осталось ' + fmt(b.left, b.currency)}</span><span class="br ${b.pct > 100 ? '' : b.pct >= 80 ? 'mid' : 'ok'}"><i style="width:${Math.min(100, b.pct)}%"></i></span><small style="grid-column:2/4;color:var(--mut)">${fmt(b.spent, b.currency)} из ${fmt(b.limit, b.currency)}</small></div>`).join('') || '<div class="empty" style="padding:8px 4px 14px">Поставьте лимит на еду, бензин или на все расходы. Кошелёк покажет, сколько осталось, и предупредит, когда потрачено 80%.</div>'}<button class="btn soft wide" data-newlim>+ Добавить лимит</button>`;
+
+    // ── categories of the month (an exchange is not among them)
+    const groups = order(tAll).map(c => { const by = {}; for (const r of all) if (r.kind === ck && r.currency === c && r.category !== FX) by[r.category] = (by[r.category] || 0) + +r.amount; return [c, Object.entries(by).sort((a, b) => b[1] - a[1])]; }).filter(g => g[1].length);
+    $('#cats').hidden = !all.length;
+    $('#cats').innerHTML = `<h3>По категориям<span class="mini"><button data-ck="expense" aria-pressed="${ck === 'expense'}">Расходы</button><button data-ck="income" aria-pressed="${ck === 'income'}">Приходы</button></span></h3>` + (groups.map(([c, list]) => { const sum = list.reduce((s, x) => s + x[1], 0) || 1; return (allCats ? list : list.slice(0, 6)).map(([k, v]) => `<div class="cat" data-cat="${esc(k)}" role="button" tabindex="0"><span class="ic">${icon(k)}</span><span class="nm">${esc(k)}<small>${Math.round(v / sum * 100)}%</small></span><span class="sm">${fmt(v, c)}</span><span class="br${ck === 'income' ? ' inc' : ''}"><i style="width:${v / list[0][1] * 100}%"></i></span></div>`).join('') + (list.length > 6 ? `<button class="link" data-more>${allCats ? 'Свернуть' : `Показать все (${list.length})`}</button>` : ''); }).join('<hr style="border:0;border-top:1px solid var(--line)">') || `<div class="empty">${ck === 'income' ? 'Приходов' : 'Расходов'} в этом месяце нет.</div>`);
+
+    // ── spending by day: the darker, the more; a tap shows the day's records
+    const by = {}, inc = {}; for (const r of all) if (r.currency === main && r.category !== FX) { const o = r.kind === 'expense' ? by : inc; o[r.day] = (o[r.day] || 0) + +r.amount; }
+    const [Y, M] = month.split('-').map(Number), nd = new Date(Date.UTC(Y, M, 0)).getUTCDate(), pad = (new Date(Date.UTC(Y, M - 1, 1)).getUTCDay() + 6) % 7, mx = Math.max(1, ...Object.values(by));
+    $('#days').hidden = !Object.keys(by).length && !Object.keys(inc).length;
+    $('#days').innerHTML = `<h3>Расходы по дням<small>${main === 'UZS' ? 'т — тысячи, м — миллионы' : main}</small></h3><div class="wd">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid">${'<span></span>'.repeat(pad)}${[...Array(nd)].map((_, i) => { const d = `${month}-${String(i + 1).padStart(2, '0')}`, v = by[d], say = `${i + 1} ${MONG[M - 1]}: ${v ? 'расход ' + fmt(v, main) : 'расходов нет'}${inc[d] ? ', приход ' + fmt(inc[d], main) : ''}`; return `<button class="dc${d === D.today ? ' today' : ''}${d > D.today ? ' fut' : ''}${filter === 'day:' + d ? ' sel' : ''}" data-day="${d}" title="${say}" aria-label="${say}" style="--ld:${v ? Math.round(6 + v / mx * 34) : 0}%"><b>${i + 1}</b>${v ? `<span>${short(v)}</span>` : inc[d] ? '<i></i>' : ''}</button>`; }).join('')}</div><div class="legend"><span><i style="background:var(--green);border-radius:50%;width:6px;height:6px"></i>только приход</span></div>`;
+
+    // ── six months side by side
+    const mos = (D.months || []).map(x => ({ k: x.month, ...(x.totals[main] || { income: 0, expense: 0, balance: 0 }) })), top = Math.max(1, ...mos.flatMap(x => [x.income, x.expense]));
+    $('#months').hidden = mos.filter(x => x.income || x.expense).length < 2;
+    const sel = mos.find(x => x.k === moSel) || mos.at(-1);
+    if (sel) $('#months').innerHTML = `<h3>Шесть месяцев</h3><div class="mos">${mos.map(x => { const n = cap(MON[+x.k.slice(5) - 1]); return `<button data-mo="${x.k}" aria-pressed="${x.k === sel.k}" aria-label="${n}: приход ${fmt(x.income, main)}, расход ${fmt(x.expense, main)}"><span class="pr"><i class="inc" style="height:${x.income / top * 100}%"></i><i style="height:${x.expense / top * 100}%"></i></span>${n.slice(0, 3)}</button>`; }).join('')}</div><div class="legend"><span><i style="background:var(--green)"></i>Приход <b>${fmt(sel.income, main)}</b></span><span><i style="background:var(--red)"></i>Расход <b>${fmt(sel.expense, main)}</b></span><span>Итог <b>${sgn(sel.balance, main)}</b></span></div>${sel.k !== month ? `<button class="link" data-gomo="${sel.k}">Открыть ${MON[+sel.k.slice(5) - 1]}</button>` : ''}`;
+
+    // ── business trips of this month: the whole trip (every row of its days) — income, expense, what is left in hand
+    let trips = (D.trip_list || []).map(x => ({ n: x.title, sub: `${dm(x.from)}${x.to !== x.from ? '–' + dm(x.to) : ''}${x.live ? ' · идёт' : ''} · ${x.count} зап.`, cur: Object.keys(x.totals || {}), t: x.totals || {} }));
+    if (!D.trip_list) { const tby = {}; for (const r of all) if (r.trip) (tby[r.trip] ||= []).push(r); trips = Object.entries(tby).map(([n, l]) => { const x = totals(l); return { n, sub: '', cur: Object.keys(x), t: x }; }); }
+    $('#trips').hidden = !trips.length;
+    $('#trips').innerHTML = '<h3>Командировки</h3>' + trips.map(x => `<div class="cat" data-trip="${esc(x.n)}" role="button" tabindex="0"><span class="ic">🧳</span><span class="nm">${esc(x.n.replace(/ · \d\d\.\d\d$/, ''))} <small>${esc(x.sub)}</small></span><span class="sm">${x.cur.map(c => sgn(x.t[c].balance, c)).join('<br>')}</span><small style="grid-column:2/4;color:var(--mut)">${x.cur.map(c => `+${fmt(x.t[c].income, c)} / −${fmt(x.t[c].expense, c)}`).join(' · ')} · на руках</small></div>`).join('');
+
+    // ── the chips and the history by day
+    const tripsM = [...new Set(all.filter(r => r.trip).map(r => r.trip))];
+    const chips = [['', 'Все'], ['expense', '− Расходы'], ['income', '+ Приходы'], ...Object.entries(SPH).filter(([k]) => k === filter || all.some(r => r.sphere === k)), ...(tripsM.length > 1 ? [['trips', '🧳 Командировки']] : []), ...tripsM.map(x => ['trip:' + x, '🧳 ' + x])];
+    if (filter.startsWith('cat:')) chips.splice(1, 0, [filter, icon(filter.slice(4)) + ' ' + filter.slice(4) + ' ✕']);
+    if (filter.startsWith('day:')) chips.splice(1, 0, [filter, `${+filter.slice(12)} ${MONG[+filter.slice(9, 11) - 1]} ✕`]);
+    if (filter.startsWith('trip:') && !tripsM.includes(filter.slice(5))) chips.splice(1, 0, [filter, '🧳 ' + filter.slice(5) + ' ✕']);
     $('#chips').innerHTML = chips.map(([k, l]) => `<button class="chip" data-f="${esc(k)}" aria-pressed="${k === filter}">${esc(l)}</button>`).join('');
-    // categories of the expenses (main currency)
-    const by = {}; for (const r of rows) if (r.kind === 'expense' && r.currency === main) by[r.category] = (by[r.category] || 0) + +r.amount;
-    const cats = Object.entries(by).sort((a, b) => b[1] - a[1]), max = cats[0] ? cats[0][1] : 1, sum = cats.reduce((s, x) => s + x[1], 0) || 1;
-    $('#cats').hidden = !cats.length || filter.startsWith('cat:');
-    $('#cats').innerHTML = '<h3>Расходы по категориям</h3>' + cats.slice(0, 8).map(([c, v]) => `<div class="cat" data-cat="${esc(c)}"><span class="ic">${D.icons[c] || '📦'}</span><span class="nm">${esc(c)} <small style="color:var(--mut);font-weight:400">${Math.round(v / sum * 100)}%</small></span><span class="sm">${fmt(v, main)}</span><span class="br"><i style="width:${v / max * 100}%"></i></span></div>`).join('');
-    // business trips of this month: the whole trip (every row of its days) — income, expense, what is left in hand
-    const dmy = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) : '';
-    let trips = (D.trip_list || []).map(t => ({ n: t.title, sub: `${dmy(t.from)}${t.to !== t.from ? '–' + dmy(t.to) : ''}${t.live ? ' · идёт' : ''} · ${t.count} зап.`, cur: Object.keys(t.totals || {}), t: t.totals || {} }));
-    if (!D.trip_list) { const tby = {}; for (const r of D.rows) if (r.trip) { const x = (tby[r.trip] ||= {}), c = (x[r.currency] ||= { income: 0, expense: 0, balance: 0 }); c[r.kind] += +r.amount; c.balance += (r.kind === 'income' ? 1 : -1) * r.amount; }
-      trips = Object.entries(tby).map(([n, t]) => ({ n, sub: '', cur: Object.keys(t), t })); }
-    $('#trips').hidden = !trips.length || !!filter;
-    $('#trips').innerHTML = '<h3>🧳 Командировки</h3>' + trips.map(x => `<div class="cat" data-trip="${esc(x.n)}"><span class="ic">🧳</span><span class="nm">${esc(x.n.replace(/ · \d\d\.\d\d$/, ''))} <small style="color:var(--mut);font-weight:400">${esc(x.sub)}</small></span><span class="sm">${x.cur.map(c => (x.t[c].balance < 0 ? '−' : '+') + fmt(Math.abs(x.t[c].balance), c)).join('<br>')}</span><small style="grid-column:2/4;color:var(--mut)">${x.cur.map(c => `+${fmt(x.t[c].income, c)} / −${fmt(x.t[c].expense, c)}`).join(' · ')} · на руках</small></div>`).join('');
-    // history by day
-    const days = {}; for (const r of rows) (days[r.day] ||= []).push(r);
+    const days = {}; for (const r of rows.slice(0, 600)) (days[r.day] ||= []).push(r);
     const today = D.today, yest = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
-    const dayName = d => d === today ? 'Сегодня' : d === yest ? 'Вчера' : `${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]}`;
+    const dayName = d => d === today ? 'Сегодня' : d === yest ? 'Вчера' : `${+d.slice(8)} ${MONG[+d.slice(5, 7) - 1]}${d.slice(0, 4) !== today.slice(0, 4) ? ' ' + d.slice(0, 4) : ''}`;
     $('#hist').innerHTML = Object.keys(days).length ? Object.entries(days).map(([d, list]) => {
-      const dt = totals(list)[main]; return `<div class="day"><span>${dayName(d)}</span><span>${dt && dt.expense ? '−' + fmt(dt.expense, main) : ''}</span></div>` + list.map(r =>
-        `<div class="it" data-id="${r.id}"><div class="ic">${D.icons[r.category] || '📦'}</div><div class="tx"><b>${esc(r.note || r.category)}</b><span>${[r.note ? esc(r.category) : '', r.sphere !== 'personal' ? SPH[r.sphere] || '' : '', r.trip ? '🧳 ' + esc(r.trip) : ''].filter(Boolean).join(' · ') || (r.kind === 'income' ? 'приход' : 'расход')}</span></div><div class="am ${r.kind === 'income' ? 'in' : 'out'}">${r.kind === 'income' ? '+' : '−'}${fmt(r.amount, r.currency)}</div></div>`).join('');
-    }).join('') : `<div class="empty">Записей нет.<br>Нажмите ＋ или напишите боту: «бензин 200 тысяч», «obedga 60 ming ketdi».</div>`;
+      const dt = totals(list)[main]; return `<div class="day"><span>${dayName(d)}</span><span>${dt ? [dt.income ? '+' + fmt(dt.income, main) : '', dt.expense ? '−' + fmt(dt.expense, main) : ''].filter(Boolean).join(' · ') : ''}</span></div>` + list.map(r =>
+        `<div class="it" data-id="${r.id}" role="button" tabindex="0"><div class="ic">${icon(r.category)}</div><div class="tx"><b>${esc(r.note || r.category)}</b><span>${[r.note ? esc(r.category) : '', r.sphere !== 'personal' ? SPH[r.sphere] || '' : '', r.trip ? '🧳 ' + esc(r.trip) : ''].filter(Boolean).join(' · ') || (r.kind === 'income' ? 'приход' : 'расход')}</span></div><div class="am ${r.category === FX ? 'fx' : r.kind === 'income' ? 'in' : 'out'}">${r.kind === 'income' ? '+' : '−'}${fmt(r.amount, r.currency)}</div></div>`).join('');
+    }).join('') : `<div class="empty">${part ? 'Ничего не нашлось.' : 'Записей нет.<br>Нажмите «+» или напишите боту: «бензин 200 тысяч», «obedga 60 ming ketdi».'}</div>`;
     $('#tripList').innerHTML = (D.trips || []).map(x => `<option value="${esc(x)}">`).join('');
   }
-  $('#chips').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; haptic(); draw(); } };
-  $('#cats').onclick = e => { const c = e.target.closest('[data-cat]'); if (c) { filter = 'cat:' + c.dataset.cat; haptic(); draw(); } };
-  $('#trips').onclick = e => { const c = e.target.closest('[data-trip]'); if (c) { filter = 'trip:' + c.dataset.trip; haptic(); draw(); } };
-  $('#hist').onclick = e => { const it = e.target.closest('[data-id]'); if (it) open(D.rows.find(r => r.id === +it.dataset.id)); };
+  $('#chips').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f === filter ? '' : b.dataset.f; haptic(); draw(); } };
+  $('#cats').onclick = e => { const k = e.target.closest('[data-ck]'), c = e.target.closest('[data-cat]'); if (k) { ck = k.dataset.ck; haptic(); draw(); } else if (e.target.closest('[data-more]')) { allCats = !allCats; draw(); } else if (c) pick('cat:' + c.dataset.cat); };
+  $('#days').onclick = e => { const c = e.target.closest('[data-day]'); if (c) pick(filter === 'day:' + c.dataset.day ? '' : 'day:' + c.dataset.day); };
+  $('#months').onclick = e => { const c = e.target.closest('[data-mo]'), g = e.target.closest('[data-gomo]'); if (c) { moSel = c.dataset.mo; haptic(); draw(); } else if (g) goMonth(g.dataset.gomo); };
+  $('#trips').onclick = e => { const c = e.target.closest('[data-trip]'); if (c) pick('trip:' + c.dataset.trip); };
+  $('#bal').onclick = e => { if (e.target.closest('[data-lim]')) { haptic(); setTab('lim'); } };
+  $('#hist').onclick = e => { const it = e.target.closest('[data-id]'); if (it) { const r = source().find(x => x.id === +it.dataset.id); if (r) open(r); } };
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') return close();
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('[role="button"]')) e.target.click();
+    if (e.code === 'KeyN' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest('input,select') && !$('.sheet.on') && D) { e.preventDefault(); open(null); }
+  });
 
   // ── add / edit sheet
-  const sheet = $('#sheet'), seg = (box, v) => { box.dataset.v = v; box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); };
+  const sheet = $('#sheet'), seg = (box, v) => { box.dataset.v = v; box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); };
+  const tgBack = on => { if (on) $('#toast').classList.remove('on'); try { on ? TG.BackButton.show() : TG.BackButton.hide(); } catch { /* old Telegram */ } };
+  try { TG.BackButton.onClick(() => close()); } catch { /* old Telegram */ }
   $('#sphere').innerHTML = Object.entries(SPH).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-  const catGrid = (kind, sel) => { const list = D.categories[kind]; $('#catGrid').innerHTML = list.map(c => `<button type="button" data-c="${esc(c)}" aria-pressed="${c === sel}"><span>${D.icons[c] || '📦'}</span>${esc(c)}</button>`).join(''); $('#catGrid').dataset.v = list.includes(sel) ? sel : list[0]; if (!list.includes(sel)) $('#catGrid button').setAttribute('aria-pressed', 'true'); };
-  $('#kind').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; seg($('#kind'), b.dataset.v); catGrid(b.dataset.v, ''); haptic(); };
-  $('#cur').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { seg($('#cur'), b.dataset.v); haptic(); } };
-  $('#catGrid').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; $('#catGrid').dataset.v = b.dataset.c; $('#catGrid').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); haptic(); };
-  $('#amount').oninput = e => { const v = e.target.value.replace(/[^\d.,]/g, '').replace(',', '.'), [i, f] = v.split('.'); e.target.value = (i || '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (f !== undefined ? '.' + f.slice(0, 2) : ''); };
+  const catGrid = (kind, sel) => { const list = D.categories[kind], v = list.includes(sel) ? sel : list[0]; $('#catGrid').innerHTML = list.map(c => `<button type="button" data-c="${esc(c)}" aria-pressed="${c === v}"><span>${icon(c)}</span>${esc(c)}</button>`).join(''); $('#catGrid').dataset.v = v; };
+  $('#kind').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; seg($('#kind'), b.dataset.v); catGrid(b.dataset.v, ''); freq(); haptic(); };
+  for (const id of ['#cur', '#limCur']) $(id).onclick = e => { const b = e.target.closest('[data-v]'); if (b) { seg($(id), b.dataset.v); haptic(); } };
+  $('#catGrid').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; $('#catGrid').dataset.v = b.dataset.c; $('#catGrid').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); haptic(); };
+  const spaced = v => { const [i, f] = v.replace(/[^\d.,]/g, '').replace(',', '.').split('.'); return (i || '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (f !== undefined ? '.' + f.slice(0, 2) : ''); };
+  for (const id of ['#amount', '#limAmt']) $(id).oninput = e => { e.target.value = spaced(e.target.value); };
+  const val = id => +$(id).value.replace(/\s/g, '');
+  // what he writes down most often: one tap fills the form
+  function freq() {
+    const kind = $('#kind').dataset.v, by = new Map();
+    if (!editing) for (const r of ALL || D.rows) if (r.kind === kind && r.category !== FX) { const k = [r.category, (r.note || '').toLowerCase(), r.amount, r.currency].join('|'), x = by.get(k) || { r, n: 0 }; x.n++; by.set(k, x); }
+    const list = [...by.values()].filter(x => x.n > 1).sort((a, b) => b.n - a.n).slice(0, 5);
+    freq.list = list; $('#freq').hidden = !list.length;
+    $('#freq').innerHTML = list.map(({ r }, i) => `<button type="button" class="chip" data-q="${i}">${icon(r.category)} ${esc((r.note || r.category).slice(0, 24))} · ${fmt(r.amount, r.currency)}</button>`).join('');
+  }
+  $('#freq').onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const r = freq.list[+b.dataset.q].r; $('#amount').value = spaced(String(+r.amount)); seg($('#cur'), r.currency); catGrid(r.kind, r.category); $('#note').value = r.note || ''; $('#sphere').value = r.sphere; haptic(); };
   function open(r) {
+    if (!D) return;
     editing = r || null;
     const kind = r ? r.kind : (filter === 'income' ? 'income' : 'expense');
-    seg($('#kind'), kind); seg($('#cur'), r ? r.currency : 'UZS'); catGrid(kind, r ? r.category : '');
-    $('#amount').value = r ? String(+r.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : '';
-    $('#day').value = r ? r.day : (month === D.today.slice(0, 7) ? D.today : month + '-01');
-    $('#sphere').value = r ? r.sphere : (SPH[filter] ? filter : 'personal');
+    seg($('#kind'), kind); seg($('#cur'), r ? r.currency : 'UZS'); catGrid(kind, r ? r.category : filter.startsWith('cat:') ? filter.slice(4) : '');
+    $('#amount').value = r ? spaced(String(+r.amount)) : '';
+    $('#day').value = r ? r.day : filter.startsWith('day:') ? filter.slice(4) : (month === D.today.slice(0, 7) ? D.today : month + '-01');
+    $('#sphere').value = r ? r.sphere : (SPH[filter] ? filter : filter.startsWith('trip:') ? 'work' : 'personal');
     $('#trip').value = r ? r.trip || '' : (filter.startsWith('trip:') ? filter.slice(5) : ''); $('#note').value = r ? r.note || '' : '';
-    $('#del').style.visibility = r ? 'visible' : 'hidden';
-    sheet.classList.add('on'); haptic();
+    $('#del').hidden = $('#again').hidden = !r; freq();
+    sheet.classList.add('on'); tgBack(true); haptic();
     if (!r) setTimeout(() => $('#amount').focus(), 220);
   }
-  const close = () => { sheet.classList.remove('on'); editing = null; };
-  $('#fab').onclick = () => open(null);
-  $('#close').onclick = close; sheet.onclick = e => { if (e.target === sheet) close(); };
+  const close = () => { sheet.classList.remove('on'); $('#limSheet').classList.remove('on'); editing = null; tgBack(false); };
+  $('#fab').onclick = $('#newBtn').onclick = () => open(null);
+  $('#close').onclick = $('#limNo').onclick = close; for (const s of $$('.sheet')) s.onclick = e => { if (e.target === s) close(); };
   $('#trip').oninput = () => { if ($('#trip').value && $('#sphere').value === 'personal' && !editing) $('#sphere').value = 'work'; };
+  // after a new expense: say it when a limit is nearly used up
+  const limitSay = (j, body) => { const b = body.kind === 'expense' && j && (j.budgets || []).filter(x => x.currency === body.currency && (!x.category || x.category === body.category) && x.pct >= 80).sort((a, c) => c.pct - a.pct)[0]; return b ? `${b.category || 'Все расходы'}: ${b.pct > 100 ? 'лимит превышен на ' + fmt(-b.left, b.currency) : b.pct + '% лимита на месяц'}` : ''; };
+  function send(body, was) {
+    haptic('ok');
+    const op = was ? { op: 'edit', id: was.id, ...body } : { op: 'add', ...body };
+    return run(op, '').then(j => {
+      if (!j) { if (!$('.sheet.on')) { const keep = { ...body, id: was && was.id }; open(keep); if (!was) { editing = null; $('#del').hidden = $('#again').hidden = true; } } return; } // not saved: the form comes back filled
+      const other = body.day.slice(0, 7) !== month ? ` за ${+body.day.slice(8)} ${MONG[+body.day.slice(5, 7) - 1]}` : '';
+      toast(limitSay(j, body) || (was ? 'Сохранено' : body.kind === 'income' ? 'Приход записан' + other : 'Расход записан' + other));
+    });
+  }
   $('#f').onsubmit = e => {
     e.preventDefault();
-    const amount = +$('#amount').value.replace(/\s/g, ''); if (!(amount > 0)) return toast('Введите сумму');
-    const body = { kind: $('#kind').dataset.v, amount, currency: $('#cur').dataset.v, category: $('#catGrid').dataset.v, day: $('#day').value, sphere: $('#sphere').value, trip: $('#trip').value.trim(), note: $('#note').value.trim() };
-    const was = editing; close(); haptic('ok');
-    run(was ? { op: 'edit', id: was.id, ...body } : { op: 'add', ...body }, was ? 'Сохранено' : body.kind === 'income' ? '💵 Приход записан' : '✍️ Расход записан');
+    const amount = val('#amount'); if (!(amount > 0)) return toast('Введите сумму');
+    const body = { kind: $('#kind').dataset.v, amount, currency: $('#cur').dataset.v, category: $('#catGrid').dataset.v, day: $('#day').value || D.today, sphere: $('#sphere').value, trip: $('#trip').value.trim(), note: $('#note').value.trim() };
+    const was = editing; close(); send(body, was);
   };
+  $('#again').onclick = () => { if (!editing) return; const r = editing; close(); send({ kind: r.kind, amount: +r.amount, currency: r.currency, category: r.category, day: D.today, sphere: r.sphere, trip: '', note: r.note || '' }, null); };
   $('#del').onclick = () => {
-    if (!editing) return; const r = editing, go = () => { close(); run({ op: 'del', id: r.id }, '🗑 Удалено'); };
+    if (!editing) return; const r = editing, go = () => { close(); run({ op: 'del', id: r.id }, '').then(j => j && toast('Удалено', j.undo ? () => run({ op: 'undo', undo: j.undo }, 'Вернули на место') : undefined)); };
+    if (FT.has('undo')) return go(); // «Отменить» is better than a question
     if (TG && TG.showConfirm) TG.showConfirm('Удалить запись?', ok => ok && go()); else if (confirm('Удалить запись?')) go();
   };
 
-  if (!INIT || !API) { $('#hist').innerHTML = '<div class="empty">Откройте кошелёк из бота JUMAVOY: кнопка «👛 Hamyon» или команда /hamyon.</div>'; $('#fab').hidden = true; return; }
+  // ── a limit for the month
+  let limOld = null;
+  function openLim(b) {
+    limOld = b || null;
+    const used = new Set((D.budgets || []).map(x => x.category + x.currency));
+    $('#limCat').innerHTML = [['', '👛 Все расходы'], ...D.categories.expense.filter(c => c !== FX).map(c => [c, icon(c) + ' ' + c])].map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
+    $('#limCat').value = b ? b.category : ['', ...D.categories.expense].find(c => !used.has(c + 'UZS')) || ''; $('#limCat').disabled = !!b;
+    $('#limAmt').value = b ? spaced(String(b.limit)) : ''; seg($('#limCur'), b ? b.currency : 'UZS'); $('#limCur').style.pointerEvents = b ? 'none' : '';
+    $('#limDel').style.visibility = b ? 'visible' : 'hidden'; limHint();
+    $('#limSheet').classList.add('on'); tgBack(true); haptic(); if (!b) setTimeout(() => $('#limAmt').focus(), 220);
+  }
+  // what is usual: the spending of the month before helps to choose the sum
+  function limHint() { const c = $('#limCat').value, v = D.rows.filter(r => r.kind === 'expense' && r.currency === 'UZS' && r.category !== FX && (!c || r.category === c)).reduce((s, r) => s + +r.amount, 0); $('#limHint').textContent = v ? `В этом месяце уже потрачено ${fmt(v, 'UZS')}.` : ''; }
+  $('#limCat').onchange = limHint;
+  $('#lim').onclick = e => { const b = e.target.closest('[data-b]'); if (b) openLim(D.budgets[+b.dataset.b]); else if (e.target.closest('[data-newlim]')) openLim(null); };
+  $('#lf').onsubmit = e => { e.preventDefault(); const amount = val('#limAmt'); if (!(amount > 0)) return toast('Введите сумму'); const body = { op: 'budget', category: $('#limCat').value, currency: $('#limCur').dataset.v, amount }; close(); run(body, 'Лимит сохранён'); };
+  $('#limDel').onclick = () => { const b = limOld; close(); if (b) run({ op: 'budget', category: b.category, currency: b.currency, amount: 0 }, 'Лимит убран', () => run({ op: 'budget', category: b.category, currency: b.currency, amount: b.limit }, 'Вернули лимит')); };
+
+  if (!(INIT || APP) || !API) { $('#hist').innerHTML = '<div class="empty">Откройте кошелёк из бота JUMAVOY: кнопка «👛 Hamyon» или команда /hamyon.</div>'; $('#fab').hidden = $('#newBtn').hidden = $('#findBtn').hidden = true; return; }
   // the current month from the phone at once (it is the same month as now), the fresh one from the server right after
   try {
     const c = ME && JSON.parse(ls.get(CK) || 'null'), now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
-    if (c && Array.isArray(c.rows) && c.from && c.from.slice(0, 7) === now) { D = c; month = now; draw(); }
+    if (c && Array.isArray(c.rows) && c.from && c.from.slice(0, 7) === now) { D = c; FT = new Set(c.features || []); month = now; draw(); }
   } catch { /* no cache */ }
   run({ op: 'list' });
-  // the board's data in the background, so «📋 Доска» opens at once too
-  setTimeout(() => { try { fetch(API0 + '/tasks' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', ...AUTH() }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && Array.isArray(j.tasks) && ME) ls.set('tk_cache:' + API0 + ':' + ME, JSON.stringify({ tasks: j.tasks, today: j.today })); }).catch(() => {}); } catch { /* offline */ } }, 1500);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.classList.contains('on')) run({ op: 'list' }); });
+  // the board's data in the background, so the board opens at once too
+  setTimeout(() => { try { fetch(API0 + '/tasks' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', ...AUTH() }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && Array.isArray(j.tasks) && ME) ls.set('tk_cache:' + API0 + ':' + ME, JSON.stringify({ tasks: j.tasks, today: j.today, features: j.features || [] })); }).catch(() => {}); } catch { /* offline */ } }, 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('.sheet.on')) run({ op: 'list' }); });
 })();
 </script>
 </body>

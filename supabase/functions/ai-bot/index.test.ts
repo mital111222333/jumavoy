@@ -3431,3 +3431,95 @@ D.test('18.12 report: names are matched fast (the live run was cut off by the CP
   const g = AD.resolver(["To'raqo'rg'on Doston Gulnoz", "To'raqo'rg'on Doston Gulnoz Spets", 'Uychi Sardor Xizrobod']);
   eq([g('Doston Gulnoz'), g('Uychi Sardor Hizrobod'), g('Doston'), g('Namangan Alisher Bozor')], ["To'raqo'rg'on Doston Gulnoz", 'Uychi Sardor Xizrobod', null, null], 'spelling');
 });
+
+// ── 18.12: what he does in the apps himself, the assistant knows; one count for the «Итоги» page and for the assistant
+const day18 = (k: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date(Date.now() + k * 864e5));
+const clean18 = () => { DB.ai_wallet = []; DB.ai_tasks = []; DB.ai_reminders = []; DB.ai_messages = DB.ai_messages.filter((r: any) => !/^(trips|appch|wbudget|undo):/.test(String(r.tools || ''))); M.lifeForget(111); };
+const block18 = async () => M.lifeBlock(await M.lifeData(111, true)).replace(/[\u00a0\u202f]/g, ' ');
+
+D.test('18.12 📋 the board: every change is in the assistant\'s journal in words; reminders, undo, overdue in one tap', async () => {
+  clean18();
+  const T0 = day18(0), T3 = day18(3), T5 = day18(5), dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+  const a = await M.tasksOp(111, { op: 'add', title: 'Shartnoma imzolash', due: T3, priority: 2, at: `${T3}T10:30` });
+  eq(a.status, 200, 'added'); const id = a.body.id;
+  assert(a.body.features.includes('remind') && a.body.tasks.find((t: any) => t.id === id).remind, 'the card has its reminder: ' + JSON.stringify(a.body));
+  // another day → the reminder goes with the card, the same hour; the journal says from where to where
+  await M.tasksOp(111, { op: 'edit', id, due: T5 });
+  const r = DB.ai_reminders.filter((x: any) => x.task_id === id);
+  eq([r.length, r[0].due_at.slice(0, 16)], [1, `${T5}T05:30`], 'the reminder moved with the card');
+  await M.tasksOp(111, { op: 'edit', id, status: 'doing' });
+  let b = await block18();
+  assert(b.includes(`изменил задачу #${id} «Shartnoma imzolash»: срок: ${dm(T3)} → ${dm(T5)}; затем статус: нужно сделать → в процессе`), b);
+  // deleted → gone with its reminder → «Вернуть» puts both back
+  const d = await M.tasksOp(111, { op: 'del', id });
+  assert(d.body.undo > 0 && !DB.ai_tasks.length && !DB.ai_reminders.length, 'deleted with the reminder: ' + JSON.stringify(d.body));
+  const u = await M.tasksOp(111, { op: 'undo', undo: d.body.undo });
+  eq([u.status, DB.ai_tasks.length, DB.ai_reminders.length, DB.ai_reminders[0]?.task_id === u.body.id], [200, 1, 1, true], 'back with the reminder');
+  eq((await M.tasksOp(111, { op: 'undo', undo: d.body.undo })).status, 410, 'only once');
+  b = await block18(); assert(/УДАЛИЛ задачу/.test(b) && /ВЕРНУЛ удалённую задачу/.test(b), b);
+  // the reminder off, the card stays; a time that has passed is refused
+  await M.tasksOp(111, { op: 'remind', id: u.body.id, at: null }); eq([DB.ai_reminders.length, DB.ai_tasks.length], [0, 1], 'only the reminder goes');
+  eq((await M.tasksOp(111, { op: 'remind', id: u.body.id, at: `${day18(-1)}T10:00` })).status, 400, 'the past is refused');
+  // overdue → today, all at once
+  for (const t of ['A', 'B']) await M.tasksOp(111, { op: 'add', title: t, due: day18(-2) });
+  const late = DB.ai_tasks.filter((t: any) => t.due < T0).map((t: any) => t.id);
+  const mv = await M.tasksOp(111, { op: 'reschedule', ids: late, due: T0 });
+  eq([mv.body.moved, DB.ai_tasks.filter((t: any) => t.due === T0).length], [2, 2], 'both on today');
+  assert(/перенёс на .* задачи \(2\)/.test(await block18()), 'in the journal');
+  // two quick taps: both lines stay
+  await Promise.all([M.tasksOp(111, { op: 'add', title: 'Tez bir' }), M.tasksOp(111, { op: 'add', title: 'Tez ikki' })]);
+  b = (await block18()).split('📋 Открытые')[0]; assert(/Tez bir/.test(b) && /Tez ikki/.test(b), 'both in the journal: ' + b);
+});
+
+D.test('18.12 parts follow the status: «готово» ticks them, «вернуть» unticks a finished card', async () => {
+  clean18();
+  const a = await M.tasksOp(111, { op: 'add', title: 'Reja', steps: ['x', 'y'] }), id = a.body.id;
+  await M.tasksOp(111, { op: 'move', id, status: 'done' });
+  eq(DB.ai_tasks[0].steps.map((s: any) => s.d), [true, true], 'ticked');
+  await M.tasksOp(111, { op: 'edit', id, status: 'todo', due: day18(0) });
+  eq([DB.ai_tasks[0].progress, DB.ai_tasks[0].steps.map((s: any) => s.d)], [0, [false, false]], 'unticked');
+});
+
+D.test('18.12 📊 the page, the assistant\'s block and my_results name the same numbers; an exchange is not income; limits', async () => {
+  clean18();
+  const T0 = day18(0), w = (x: any) => M.walletOp(111, { op: 'add', day: T0, ...x });
+  await w({ kind: 'income', amount: 5000000, category: 'Зарплата' });
+  await w({ kind: 'expense', amount: 1800000, category: 'Еда', note: 'bozor' });
+  await w({ kind: 'expense', amount: 1200000, category: 'Обмен', note: 'ayirboshlash' });
+  await w({ kind: 'income', amount: 100, currency: 'USD', category: 'Обмен', note: 'ayirboshlash' });
+  const t = await M.tasksOp(111, { op: 'add', title: 'Hisobot topshirish', due: T0 }); await M.tasksOp(111, { op: 'move', id: t.body.id, status: 'done' });
+  const bud = await M.walletOp(111, { op: 'budget', category: 'Еда', amount: 2000000 });
+  eq([bud.status, bud.body.budgets], [200, [{ category: 'Еда', currency: 'UZS', limit: 2000000, spent: 1800000, left: 200000, pct: 90 }]], 'the limit');
+  eq((await M.walletOp(111, { op: 'budget', category: 'Единороги', amount: 5 })).status, 400, 'unknown category');
+  const page = (await M.meOp(111, { op: 'dashboard', full: true }))!.body, res = await M.TOOLS.my_results.run(null, {}, { chatId: 111 });
+  eq([page.wallet.UZS.income, page.wallet.UZS.expense, page.wallet.UZS.balance, page.wallet.USD.income], [5000000, 1800000, 2000000, 0], 'the exchange only moves the balance');
+  eq([res.wallet.UZS.income, res.wallet.UZS.expense, res.tasks.done], [page.wallet.UZS.income, page.wallet.UZS.expense, page.period.tasks.done], 'the same numbers');
+  eq([bud.body.totals.UZS.income, bud.body.totals.UZS.expense], [5000000, 1800000], 'and the wallet page too');
+  const b = await block18();
+  assert(/сделано задач 1,/.test(b) && /приход 5 000 000 сум, расход 1 800 000 сум/.test(b) && /«Hisobot topshirish»/.test(b) && /Еда 1 800 000 сум из 2 000 000 сум \(90%\)/.test(b) && /поставил лимит на месяц: Еда/.test(b), b);
+  assert(/Hisobot topshirish/.test(M.TPL.my_results(res)) && /🟡 Еда/.test(M.TPL.my_results(res)), M.TPL.my_results(res));
+  for (const q of ['подведи итоги за неделю', 'natijalarim qanaqa', 'что я сделал вчера']) assert(M.toolsFor(q, '').some((x: any) => x.name === 'my_results'), q);
+  // set in words: the same limits; 0 takes it away
+  const s = await M.TOOLS.wallet_budget.run(null, { amount: 10000000 }, { chatId: 111 });
+  eq(s.budgets.map((x: any) => x.category), ['', 'Еда'], 'all spending first');
+  await M.TOOLS.wallet_budget.run(null, { category: 'ovqat', amount: 0 }, { chatId: 111 });
+  eq((await M.walletOp(111, { op: 'list' })).body.budgets.length, 1, 'taken away');
+  // a deleted row comes back
+  const id = DB.ai_wallet.find((r: any) => r.category === 'Еда').id, del = await M.walletOp(111, { op: 'del', id });
+  eq(del.body.totals.UZS.expense, 0, 'gone'); const un = await M.walletOp(111, { op: 'undo', undo: del.body.undo });
+  eq([un.status, un.body.totals.UZS.expense], [200, 1800000], 'back');
+  // an edit in the app says what it was
+  await M.walletOp(111, { op: 'edit', id: DB.ai_wallet.find((r: any) => r.category === 'Еда').id, amount: 1900000 });
+  const e = await block18(); assert(/было −1 800 000 сум · Еда .*теперь −1 900 000 сум/.test(e), 'was → now: ' + e);
+});
+
+D.test('18.12 periods: half a month against the same half before; a week against the week before; a past month carries no later debts', () => {
+  eq(M.periodBeforeT('2026-12-01', '2026-12-31', '2026-12-18'), { from: '2026-11-01', to: '2026-11-18' }, 'the same 18 days');
+  eq(M.periodBeforeT('2026-11-01', '2026-11-30', '2026-12-18'), { from: '2026-10-01', to: '2026-10-31' }, 'a whole month');
+  eq(M.periodBeforeT('2026-03-01', '2026-03-31', '2026-03-30'), { from: '2026-02-01', to: '2026-02-28' }, 'a short month');
+  eq(M.periodBeforeT('2026-12-14', '2026-12-20', '2026-12-20'), { from: '2026-12-07', to: '2026-12-13' }, 'a week');
+  const t = [{ status: 'todo', due: '2026-10-05' }, { status: 'todo', due: '2026-11-05' }, { status: 'todo', due: null }, { status: 'done', done_day: '2026-11-30', due: '2026-11-29' }];
+  const nov = M.periodStatsT(t, [], { from: '2026-11-01', to: '2026-11-30', today: '2026-12-18' }).tasks;
+  eq([nov.done, nov.left, nov.on_time_pct], [1, 1, 0], 'November');
+  eq(M.periodStatsT(t, [], { from: '2026-12-01', to: '2026-12-31', today: '2026-12-18' }).tasks.left, 3, 'this month carries the overdue and the undated');
+});

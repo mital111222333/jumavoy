@@ -8,7 +8,7 @@
 |---|---|
 | `supabase/functions/ai-bot` | JUMAVOY владельца (Telegram @MitalAI_bot). Подробно: `HANDOFF.md` там же |
 | `supabase/functions/team-bot` | JUMAVOY для агентов (каждый видит только свой кабинет) |
-| `tasks.html`, `wallet.html` | Mini App: 📋 доска задач и 👛 кошелёк (GitHub Pages) |
+| `tasks.html`, `wallet.html`, `hub.html` | Mini App: 📋 доска с календарём и архивом, 👛 кошелёк с лимитами, 📊 итоги и 🧠 память (GitHub Pages) |
 | `jumavoy/`, `android/` | веб-приложение и Android-обёртка (APK — релиз `jumavoy-app`) |
 | `supabase/migrations` | миграции таблиц бота (`ai_*`, `team_*`, `crm_inbox`, `ai_outbox`) |
 | `tests/` | проверки страниц в headless Chrome (не в CI) |

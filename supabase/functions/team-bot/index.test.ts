@@ -1307,3 +1307,10 @@ Deno.test('18.12: requests to the bot during a report are not report answers', (
     "Keyingi shu haftada qaytaman, qaytishimda Golden Booster 5W-30 moydan bir dona ko'rgazma olib kelaman."];
   for (const t of rep) if (V.offVisit(t)) throw new Error('is a report: ' + t);
 });
+
+Deno.test('18.12 the day report takes the money from LINKO, the cabinet may be hours old', () => {
+  const cab = { cards: { 'Fozil': { ord: [{ d: '2026-12-17', s: 5 }] } }, clients: [] };
+  const money = DY.linkoMoney([{ kind: 'order', client: 'Iqbol', sum: 1110.6, cur: 'USD' }, { kind: 'order', client: 'Iqbol', sum: 358.704, cur: 'USD' }, { kind: 'pay', client: 'Iqbol', sum: 9e5, cur: 'UZS' }]);
+  const r = DY.dayReport({ day: '2026-12-17', agent: 'A', cab, visits: [], linko: null, planned: null, money });
+  eq([r.totals.orders, r.clients.length], [1469.3, 1]);
+});

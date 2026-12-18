@@ -30,6 +30,7 @@ import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, r
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
+import { moneyDay, nkey as moneyKey } from '../_shared/agentday.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 export const cleanSecret = (v: any) => String(v || '').replace(INVISIBLE, '').trim().replace(/^["'«“]+|["'»”]+$/g, '').trim();
@@ -1275,7 +1276,7 @@ const RCFG = {
   remind: () => R.hhmm(env('TEAM_REPORT_REMIND'), R.REPORT_REMIND),
   deadline: () => R.hhmm(env('TEAM_REPORT_DEADLINE'), R.REPORT_DEADLINE),
   polish: () => env('TEAM_REPORT_POLISH', 'on') !== 'off',
-  tgDigest: () => env('TEAM_REPORT_TG', 'on') !== 'off',
+  tgDigest: () => env('TEAM_REPORT_TG', 'off') === 'on',
   crmUrl: () => `${env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, '')}#/reports`,
   visits: () => env('TEAM_VISIT_REPORT', 'on') !== 'off',
   // LINKO visits: the CRM auto-loader writes them to the private data repository (the same GH_TOKEN the owner's JUMAVOY reads)
@@ -1327,6 +1328,21 @@ export async function linkoVisits(day: string): Promise<any | null> {
     } else { await r.body?.cancel().catch(() => {}); if (r.status !== 404) console.warn('report: visits', day, r.status); }
   } catch (e) { console.warn('report: visits', day, redact((e as Error).message)); }
   VISITS.set(day, { at: Date.now(), v }); return v;
+}
+// LINKO's documents of one day, per agent; null — LINKO is not available (then the cabinets' numbers stay)
+async function linkoMoneyDay(day: string) {
+  const tok = RCFG.ghToken(); if (!tok) return null;
+  const get = async (path: string) => {
+    const r = await fetchT(`https://api.github.com/repos/${q(RCFG.ghOwner())}/${q(RCFG.ghRepo())}/contents/${path}`, { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'jumavoy' } }, 30000);
+    if (!r.ok) { await r.body?.cancel().catch(() => {}); throw new Error(`${path} ${r.status}`); }
+    return path.endsWith('.gz') ? JSON.parse(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).text()) : r.json();
+  };
+  const arc = (f: string) => `archive/${day.slice(0, 4)}/${day.slice(5, 7)}/${day}/${f}.json.gz`;
+  const one = async (f: string) => { const j = await get(`linko-${f}.json`); return j?.from && j.from <= day ? j : await get(arc(f)); };
+  try {
+    const [fast, extra] = await Promise.all([one('fast'), one('extra').catch(() => null)]);
+    return fast?.data ? moneyDay(fast.data, extra?.data?.returns, day) : null;
+  } catch (e) { console.warn('day: LINKO money', day, redact((e as Error).message)); return null; }
 }
 // the names the speech model must hear right: yesterday's visited clients and today's route first
 const reportNames = (rep: any) => [...new Set<string>([...(rep?.facts?.visited || []).map((v: any) => v.client), ...(rep?.facts?.route_today || [])].filter(Boolean))];
@@ -1985,13 +2001,13 @@ export async function buildDayReports(day: string, opt: { users?: string[]; repl
   let agents = await teamAgents();
   if (opt.users) agents = agents.filter(a => opt.users!.includes(a.user_id));
   if (!agents.length) return { rows: [] as any[], inserted: 0, visits: [] as any[] };
-  const [file, visits] = await Promise.all([linkoVisits(day),
+  const [file, lm, visits] = await Promise.all([linkoVisits(day), linkoMoneyDay(day),
     sb(`team_visit_reports?day=eq.${day}&user_id=in.(${agents.map(a => a.user_id).join(',')})&select=user_id,agent,client,crm_client,status,started_at,ended_at,minutes,data,flags`).catch(() => [])]);
   const rows: any[] = [];
   for (const a of agents) {
     const cab = await cabinetOf(a.user_id); if (!cab) continue;
     const agent = cab.agent || a.name;
-    const data = DY.dayReport({ day, agent, cab, visits: (visits || []).filter((v: any) => v.user_id === a.user_id), linko: R.visitedOf(file, agent), planned: RT.plannedOf(cab, a.user_id, day) ?? R.plannedOf(file, agent), hm: (iso: string) => localParts(new Date(iso)).time });
+    const data = DY.dayReport({ day, agent, cab, money: lm ? DY.linkoMoney(lm.get(moneyKey(agent))?.docs || []) : undefined, visits: (visits || []).filter((v: any) => v.user_id === a.user_id), linko: R.visitedOf(file, agent), planned: RT.plannedOf(cab, a.user_id, day) ?? R.plannedOf(file, agent), hm: (iso: string) => localParts(new Date(iso)).time });
     rows.push({ user_id: a.user_id, supervisor_id: a.supervisor_id, owner_id: a.owner, agent, day, data, built_at: nowIso() });
   }
   if (!rows.length) return { rows, inserted: 0, visits: visits || [] };

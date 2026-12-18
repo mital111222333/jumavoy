@@ -25,6 +25,7 @@ export type DayIn = {
   linko: { client: string; acts: string[]; why: string }[] | null; // report.ts visitedOf (null: no LINKO file)
   planned: string[] | null;            // report.ts plannedOf of that day (LINKO route)
   hm?: (iso: string) => string;        // local HH:MM
+  money?: Map<string, { client: string; ord: number; paid: number; ret: number }>; // LINKO (linkoMoney); none — the cabinet
 };
 
 // the money of that day at each client, from the cabinet (LINKO numbers in the CRM)
@@ -38,10 +39,22 @@ export function moneyOf(cab: any, day: string) {
   return out;
 }
 
+// the same shape from LINKO's own documents (18.12: the cabinets lag behind LINKO by hours, the 9:00 report showed $0 instead of $1469.30)
+export function linkoMoney(docs: { kind: string; client: string; sum: number; cur: string }[]) {
+  const out = new Map<string, { client: string; ord: number; paid: number; ret: number }>();
+  for (const d of docs) {
+    if (d.cur !== 'USD') continue;
+    const k = nkey(d.client), e = out.get(k) || { client: d.client, ord: 0, paid: 0, ret: 0 }; out.set(k, e);
+    if (d.kind === 'order') e.ord += d.sum; else if (d.kind === 'pay') e.paid += d.sum; else e.ret += d.sum;
+  }
+  for (const e of out.values()) { e.ord = r2(e.ord); e.paid = r2(e.paid); e.ret = r2(e.ret); }
+  return out;
+}
+
 export function dayReport(o: DayIn) {
   const hm = o.hm || ((iso: string) => String(iso || '').slice(11, 16));
   const crm = new Map<string, any>((Array.isArray(o.cab?.clients) ? o.cab.clients : []).map((c: any) => [nkey(c.name), c]));
-  const money = moneyOf(o.cab, o.day);
+  const money = o.money || moneyOf(o.cab, o.day);
   const plannedKeys = new Set((o.planned || []).map(nkey));
   const by = new Map<string, any>();
   const entry = (name: string) => {

@@ -340,10 +340,13 @@ D.test('telegram flow: access, commands, memory, reminders, notebook, NotebookLM
 
   // cron tick: both reminders fire once, the daily one moves to tomorrow; the morning brief fires once in its hour
   const hourNow = +new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
-  D.env.set('MORNING_HOUR', String(hourNow)); D.env.set('EVENING_HOUR', String((hourNow + 1) % 24)); D.env.set('ALERT_HOUR', String((hourNow + 2) % 24));
+  D.env.set('MORNING_AT', String(hourNow)); TG_IDS = true; D.env.set('EVENING_HOUR', String((hourNow + 1) % 24)); D.env.set('ALERT_HOUR', String((hourNow + 2) % 24));
   const r1 = await M.tick();
   eq(r1.reminders, 2, 'both reminders sent'); eq(r1.morning, 'sent', 'morning brief sent');
   const r2 = await M.tick();
+  TG_IDS = false;
+  assert(sentTexts().filter(t => t.startsWith('☀️ План на')).length === 1 && !sentTexts().some(t => /BUGUN ·/.test(t)), 'the morning is one message');
+  assert(SENT.some(s => s.method === 'pinChatMessage'), 'and it is pinned');
   eq(r2.reminders, 0, 'not sent twice'); eq(r2.morning, undefined, 'brief not sent twice');
   const daily = DB.ai_reminders.find(r => r.repeat === 'daily');
   assert(daily.sent_at == null && Date.parse(daily.due_at) > Date.now(), 'daily reminder rescheduled');
@@ -802,9 +805,6 @@ D.test('outside world: weather, CBU rate, news — commands and the morning brie
   await tgPost({ text: '/brief' }); const b = lastText();
   assert(/🌤 Фергана \+2°…\+11° пасмурно/.test(b) && /💱 ЦБ: \$1 = 11\s980 сум/.test(b) && /📰 Новости:/.test(b) && /spot\.uz/.test(b), 'brief has weather, rate, news: ' + b.slice(0, 600));
   assert(!/📅|✉️/.test(b), 'no Google block while Google is not connected');
-  const db = await M.loadDB(true);
-  const sp = M.briefSpeech(db, 111, { weather: await M.weatherFor([{ name: 'Фергана', lat: 1, lon: 1 }]), rates: await M.cbuRates(), news: [], google: null });
-  assert(/Доброе утро/.test(sp) && /В Фергане от 2 до 11 градусов, пасмурно/.test(sp) && /Доллар по курсу ЦБ — 11980 сумов/.test(sp) && /Дожимать по оплате/.test(sp), 'spoken brief: ' + sp);
 });
 
 D.test('web research: quick answer with sources from one request, deep = sub-questions + synthesis', async () => {
@@ -2416,7 +2416,7 @@ D.test('25.11 ideas from Mark LVII: routines (time in words, quiet hours, late c
   eq(M.nextFire({ type: 'once', at: '2026-11-24T10:00' }, at8), null, 'a past one-off never fires');
   eq([M.hhmm('8'), M.hhmm('8.30'), M.hhmm('25:00'), M.hhmm('20:5')], ['08:00', '08:30', '', '20:05'], 'times in words');
   // built-in routines: changed time, grace window, quiet hours
-  const cfg = { builtin: { morning: { times: ['08:30'] }, watch: { times: ['06:00', '12:00'] } }, quiet: { from: '23:00', to: '07:00' }, custom: [], seq: 0 };
+  const cfg = { builtin: { morning: { times: ['08:30'] }, watch: { on: true, times: ['06:00', '12:00'] } }, quiet: { from: '23:00', to: '07:00' }, custom: [], seq: 0 };
   const keys = (time: string) => M.builtinDue(cfg, { date: '2026-11-25', time }).map((x: any) => x.key);
   assert(!keys('08:10').includes('morning:2026-11-25') && keys('08:40').includes('morning:2026-11-25'), 'the morning plan at 8:30, not 8:00');
   assert(keys('11:20').includes('morning:2026-11-25'), 'missed → still sent within 3 hours');
@@ -3124,7 +3124,9 @@ D.test('05.12 ✍️ content for MITAL Academy: material of the real week, 3 ano
   assert(!r.posts.some((p: any) => /998/.test(p.text)), 'no phone numbers');
   assert(sentTexts().some((t: string) => /✍️ MITAL ACADEMY/.test(t)) && sentTexts().some((t: string) => /📝 Post 1: Moyim bor dedi/.test(t)), sentTexts().join(' | '));
   assert(DB.ai_notebook.some((x: any) => /Kurs keysi \(rahbar\): Vaʼdani buzgan mijoz/.test(x.title) && x.sphere === 'ideas'), 'case saved');
-  const cfg = { builtin: {}, quiet: null, custom: [], seq: 0 };
+  // 18.12: off by default — comes back when the owner switches it on
+  assert(!M.builtinDue({ builtin: {}, quiet: null, custom: [], seq: 0 }, { date: '2026-12-06', time: '11:05' }).some((x: any) => x.name === 'content'), 'Sunday is quiet by default');
+  const cfg = { builtin: { content: { on: true } }, quiet: null, custom: [], seq: 0 };
   assert(M.builtinDue(cfg, { date: '2026-12-06', time: '11:05' }).some((x: any) => x.key === 'content:2026-12-06'), 'Sunday 11:00');
   GEM = () => say('ok'); NB_RESET();
 });
@@ -3348,4 +3350,75 @@ Deno.test('18.12: «эслаб кол» without saving and a promised write with
   assert(/ЗАПОМНИТЬ/.test(M.selfCheck("Said aka, uzr! Bu ma'lumotni hozir xotiraga yozib qo'yaman:", [], 'наклейка олдим эслаб кол отчетга кошарсан 1034 маруфхожи')), 'remember asked');
   assert(/обещаешь сделать/.test(M.selfCheck("Xo'p bo'ladi, Said aka, darhol hamyonga qo'shib qo'yaman.", [], 'Ха')), 'future promise');
   M.selfCheck('🧠 Eslab qoldim #81', ['remember'], 'эслаб кол') === '' || (() => { throw new Error('saved is fine'); })();
+});
+
+// ───── 18.12: the 9:00 report about yesterday ─────
+import * as AD from '../_shared/agentday.ts';
+import * as AH from '../_shared/agenthtml.ts';
+const DAY17 = '2026-12-17', U17 = (d: string, t: string) => Date.parse(`${d}T${t}:00+05:00`), Z17 = (t: string) => new Date(U17(DAY17, t)).toISOString(), H17 = (i: string) => new Date(Date.parse(i) + 5 * 3600e3).toISOString().slice(11, 16);
+const who17 = (p: string, a: string) => ({ [p + '.first_name']: a.split(' ')[0], [p + '.second_name']: a.split(' ')[1] });
+const fast17 = {
+  orders: [
+    { id: 5528, created_date: DAY17 + ' 14:40:00', status: 3, total_price: 832.61, fact_price: 832.608, 'client.name': 'Rishton Lazizbek', 'currency.name': 'USD', ...who17('user', 'Qahramonjon Abduxakimov') },
+    { id: 5530, created_date: DAY17 + ' 17:28:00', status: 3, total_price: 754.24, fact_price: 754.236, 'client.name': 'Toshloq Shukurillo', 'currency.name': 'USD', ...who17('user', 'Qahramonjon Abduxakimov') },
+    { id: 5531, created_date: DAY17 + ' 17:30:00', status: 5, total_price: 999, 'client.name': 'Toshloq Shukurillo', ...who17('user', 'Qahramonjon Abduxakimov') },
+    { id: 5540, created_date: '2026-12-18 09:00:00', status: 3, total_price: 10, 'client.name': 'Rishton Lazizbek', ...who17('user', 'Qahramonjon Abduxakimov') },
+  ],
+  items: [{ order_id: 5528, product_name: 'Liman <ATF>', amount: 12, price: 69.384 }],
+  pays: [{ id: 9, type: 1, amount: 81.9000819, created_date: DAY17 + ' 22:10:00', 'client.name': 'Margilon Akvapark', 'currency.name': 'USD', ...who17('user', 'Qahramonjon Abduxakimov') },
+    { id: 10, type: 4, amount: 832.61, created_date: DAY17 + ' 14:40:00', 'client.name': 'Rishton Lazizbek', ...who17('user', 'Qahramonjon Abduxakimov') },
+    { id: 11, type: 1, amount: 500000, created_date: DAY17 + ' 12:00:00', 'client.name': 'Rishton Lazizbek', 'currency.name': 'UZS', ...who17('user', 'Qahramonjon Abduxakimov') }],
+};
+const visit17 = (name: string, plans: any[]) => ({ market: { name }, plans });
+const day17 = (over: any = {}) => {
+  const money = AD.moneyDay(fast17, [], DAY17).get(AD.nkey('Qahramonjon Abduxakimov'))!;
+  return AD.agentDay({ day: DAY17, agent: 'Qahramonjon Abduxakimov', money, km: 144.64, route: null,
+    stops: [{ a: new Date(U17(DAY17, '00:00')).toISOString(), b: Z17('08:30'), lat: 40.1, lon: 71.1 }, { a: Z17('13:42'), b: Z17('15:13'), lat: 40.35, lon: 71.28 }, { a: Z17('16:00'), b: Z17('16:20'), lat: 40.5, lon: 71.5 }, { a: Z17('17:00'), b: Z17('17:10'), lat: 40.9, lon: 71.9 }],
+    linko: [visit17('Rishton Lazizbek', [{ type: 'visit', status: 'done', done_time: DAY17 + ' 13:45:00' }, { type: 'service_time', status: 'done', text: 'Обслуживание заняло 1 час 52 минут' }]), visit17('Rishton Hofizbek', [{ type: 'visit', status: 'pending' }]), visit17('Oltiariq Asilbek', [{ type: 'no_plan_visit', status: 'done', done_time: DAY17 + ' 16:05:00' }])],
+    reports: [], zones: [{ name: 'Rishton Lazizbek', lat: 40.35, lon: 71.2801 }, { name: 'Oltiariq Asilbek', lat: 40.5, lon: 71.5 }, { name: 'Uy', lat: 40.1, lon: 71.1 }],
+    clients: ['Rishton Lazizbek', 'Rishton Lazizbek Spets', 'Rishton Hofizbek', 'Oltiariq Asilbek', 'Toshloq Shukurillo', 'Margilon Akvapark'], debts: new Map([['rishton lazizbek', 100]]), hm: H17, utc: U17, ...over });
+};
+D.test('18.12 report: LINKO money to the cent, minutes from GPS, on the route / off it / skipped', () => {
+  const a = day17(), t = a.totals;
+  eq([t.orders, t.orders_n, t.paid, t.paid_n, t.paid_uzs], [1586.84, 2, 81.9, 1, 500000], 'the exact sums of the day; the cancelled, the next day and the order debits are not counted; soums apart');
+  eq(a.cancelled.map((d: any) => d.id), ['5531'], 'a cancelled order is shown apart');
+  eq(a.onRoute.map((e: any) => [e.client, e.minutes, e.service]), [['Rishton Lazizbek', 91, 112]], 'on the route with GPS minutes');
+  eq(a.offRoute.map((e: any) => [e.client, e.minutes]), [['Oltiariq Asilbek', 20]], 'an unplanned LINKO visit is not the route');
+  eq(a.skipped, ['Rishton Hofizbek'], 'skipped');
+  eq(a.noVisit.map((e: any) => e.client), ['Toshloq Shukurillo', 'Margilon Akvapark'], 'money without a visit is not lost');
+  eq(a.other.map((s: any) => s.min), [10], 'an unknown stop');
+  eq(day17({ route: ['Rishton Hofizbek', 'Oltiariq Asilbek'] }).totals.on, 1, 'the owner\'s route comes before LINKO\'s plan');
+  const g = day17({ stops: null }); assert(!g.hasGps && g.onRoute[0].minutes === 112, 'no GPS → LINKO\'s service time');
+});
+D.test('18.12 report: every document is checked with MitalCRM; a late cabinet is not called a mismatch', () => {
+  const docs = () => AD.moneyDay(fast17, [], DAY17).get(AD.nkey('Qahramonjon Abduxakimov'))!.docs.filter(d => d.cur === 'USD');
+  const cab = (at: string, sum: number) => [{ updated_at: at, data: { cards: { 'Rishton Lazizbek': { ord: [{ d: DAY17, s: sum, id: 5528 }] }, 'Toshloq Shukurillo': { ord: [] } } } }];
+  const st = (c: any[]) => Object.fromEntries(AD.crmCheck(docs(), c, DAY17, U17).map(d => [d.id, d.crm]));
+  eq(st(cab('2026-12-18T04:43:00Z', 832.608)), { 5528: 'ok', 5530: 'diff', 9: 'none' }, 'same / missing in the CRM / a client of no cabinet');
+  eq(st(cab('2026-12-17T10:00:00Z', 832.61))['5530'], 'stale', 'the CRM has not loaded it yet');
+  eq(st(cab('2026-12-18T04:43:00Z', 800))['5528'], 'diff', 'another sum');
+});
+D.test('18.12 report: the HTML works without scripts and escapes everything', () => {
+  const a = day17(), h = AH.reportHtml([a], { day: DAY17, linkoAt: 'x', crmAt: 'y', made: 'z' }), c = AH.reportCaption([a], DAY17);
+  assert(!/<script|https?:\/\/(?!maps\.google)/.test(h), 'no scripts, nothing from the internet');
+  assert(h.includes('Liman &lt;ATF&gt;') && !h.includes('<ATF>'), 'escaped');
+  assert(h.includes('$1\u00a0586,84') && h.includes('Rishton Hofizbek') && !/undefined|NaN/.test(h), 'sums and the skipped client');
+  assert(c.length <= 1024 && /Заказы \$1 586,84 \(2\), оплаты \$81,90 \(1\)/.test(c), c);
+});
+D.test('18.12 at 9:00: the file comes once; Monday tells about Saturday; the extra messages are off by default', async () => {
+  eq(M.reportDays('2026-12-18'), ['2026-12-17'], 'Friday → Thursday'); eq(M.reportDays('2026-12-21'), ['2026-12-19', '2026-12-20'], 'Monday → Saturday and Sunday');
+  for (const k of ['MORNING_AT', 'EVENING_HOUR', 'ALERT_HOUR']) D.env.delete(k);
+  const due = (time: string) => M.builtinDue({ builtin: {}, quiet: null, custom: [], seq: 0 }, { date: '2026-12-18', time }).map((x: any) => x.name);
+  eq(due('08:30'), [], 'nothing at 8:00'); eq(due('09:01'), ['morning', 'report'], 'the plan and the report');
+  for (const t of ['10:05', '11:05', '12:05', '13:05', '14:05', '16:05', '18:05']) eq(due(t).filter((x: string) => !['morning', 'report'].includes(x)), [], 'silence at ' + t);
+  eq(due('19:01'), ['evening'], 'the evening stays');
+  (fast as any).from = ago(60); DB.field_days = []; DB.team_visit_reports = []; DB.agent_cabinets = [];
+  GHGZ[`archive/${ago(1).slice(0, 4)}/${ago(1).slice(5, 7)}/${ago(1)}/visits.json.gz`] = await gz({ day: ago(1), agents: {} });
+  try {
+    await M.loadDB(true); SENT.length = 0;
+    const r = await M.TOOLS.agent_day_file.run(null, {}, { chatId: 111 });
+    const f = SENT.filter(s => s.method === 'sendDocument');
+    assert(r.sent && f.length === 1 && /^<!DOCTYPE html>/.test(f[0].body.document) && /300,00/.test(f[0].body.caption), JSON.stringify(r));
+    assert((await M.TOOLS.agent_day_file.run(null, { day: '2999-01-01' }, { chatId: 111 })).error, 'a future day');
+  } finally { delete (fast as any).from; delete DB.field_days; delete DB.team_visit_reports; delete DB.agent_cabinets; await M.loadDB(true); }
 });

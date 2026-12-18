@@ -3422,3 +3422,12 @@ D.test('18.12 at 9:00: the file comes once; Monday tells about Saturday; the ext
     assert((await M.TOOLS.agent_day_file.run(null, { day: '2999-01-01' }, { chatId: 111 })).error, 'a future day');
   } finally { delete (fast as any).from; delete DB.field_days; delete DB.team_visit_reports; delete DB.agent_cabinets; await M.loadDB(true); }
 });
+
+D.test('18.12 report: names are matched fast (the live run was cut off by the CPU limit)', () => {
+  const syl = ['dil', 'shod', 'bek', 'mur', 'od', 'jon', 'say', 'aziz', 'kam', 'ol', 'rus', 'tam'], w = (n: number) => syl[n % 12] + syl[(n * 7 + 3) % 12] + syl[(n >> 3) % 12];
+  const clients = Array.from({ length: 600 }, (_, i) => `${w(i)} ${w(i * 5 + 1)} ${w(i * 11 + 2)} ${i}`), t0 = performance.now(), f = AD.resolver(clients);
+  for (let i = 0; i < 1000; i++) f(`${w(i * 3)} ${w(i * 13 + 5)}`);
+  assert(performance.now() - t0 < 1500, 'took ' + (performance.now() - t0)); assert(AD.resolver(clients) === f, 'one index for all agents');
+  const g = AD.resolver(["To'raqo'rg'on Doston Gulnoz", "To'raqo'rg'on Doston Gulnoz Spets", 'Uychi Sardor Xizrobod']);
+  eq([g('Doston Gulnoz'), g('Uychi Sardor Hizrobod'), g('Doston'), g('Namangan Alisher Bozor')], ["To'raqo'rg'on Doston Gulnoz", 'Uychi Sardor Xizrobod', null, null], 'spelling');
+});

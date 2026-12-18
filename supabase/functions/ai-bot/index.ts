@@ -7892,15 +7892,17 @@ async function agentReportTick(due: { late: number } | undefined, date: string, 
   if (!await once(`reptry:${date}:${Math.floor(due.late / 5)}`)) return 0; // tried again every 5 minutes, not every minute
   let sent = 0;
   for (const day of reportDays(date)) {
-    if (!await once(`report:${day}`)) continue;
+    // marked only AFTER it is sent: a run killed by the server in the middle is tried again (reptry keeps two runs apart)
+    if ((await sb(`ai_events?key=eq.${q(`report:${day}`)}&select=key`))?.length) continue;
     try {
       const r = await agentReport(day, due.late >= 30);
-      if (isoWd(day) === 7 && !r.agents.some(a => a.totals.visited || a.check.all)) continue;
+      if (isoWd(day) === 7 && !r.agents.some(a => a.totals.visited || a.check.all)) { await once(`report:${day}`); continue; }
       for (const c of chats) await sendAgentReport(c, r);
+      await once(`report:${day}`);
       if (r.agents.some(a => a.check.stale)) await once(`repstale:${day}`);
       sent++;
     } catch (e) {
-      await unonce(`report:${day}`); console.warn('agent report', day, redact((e as Error).message));
+      console.warn('agent report', day, redact((e as Error).message));
       if (due.late >= 60 && await once(`repfail:${day}`)) for (const c of chats) await say(c, `⚠️ Отчёт за ${dm(day)} пока не собрался: ${redact((e as Error).message)}. До 12:00 пробую дальше сам.`);
     }
   }
@@ -8375,7 +8377,8 @@ async function tick() {
     if (!await pinDayPlan(c, db, false)) throw new Error('утренний план не отправился');
     if (L.wd === 'Mon') await sendExport(db, c).catch(e => console.warn('export', e.message)); // weekly fresh source for NotebookLM
   });
-  await agentReportTick(bdue.get(`report:${L.date}`), L.date, chats).then(k => { if (k) res.report = k; }).catch(e => console.warn('agent report', redact((e as Error).message)));
+  // not in the same run as the morning plan: the server gives a run about 2 s of CPU — the file goes a minute later
+  await agentReportTick(res.morning ? undefined : bdue.get(`report:${L.date}`), L.date, chats).then(k => { if (k) res.report = k; }).catch(e => console.warn('agent report', redact((e as Error).message)));
   await agentRecheck(L, chats).catch(e => console.warn('recheck', redact((e as Error).message)));
   if (rcfg) await slot('noorders', CFG.hour('ALERT_HOUR', 11), async (db, c) => { const t = noOrdersAlert(db); if (t) await say(c, t); });
   await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => { await say(c, eveningBrief(db)); const cg = await collectBrief(db, c).catch(() => ''); if (cg) { KB.set(c, collectKeyboard()); await say(c, cg); } });

@@ -78,22 +78,44 @@ export function crmCheck(docs: Doc[], cabs: { data: any; updated_at: string }[],
 export const family = (s: any) => nkey(s).split(' ').filter(w => !['spets', 'spes', 'shartnoma'].includes(w)).join(' ');
 const phon = (s: any) => nkey(s).replace(/q/g, 'k').replace(/o/g, 'a').replace(/(.)\1+/g, '$1');
 const grams = (s: string) => { const g = new Set<string>(); const t = ` ${s} `; for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; };
-const dice = (a: string, b: string) => { if (a === b) return 1; const A = grams(a), B = grams(b); let k = 0; for (const x of A) if (B.has(x)) k++; return (2 * k) / (A.size + B.size || 1); };
+// The server allows about 2 s of CPU for everything. Comparing each zone with each client took 4.5 s (18.12, the live run was cut off),
+// so the words of all clients are indexed by their letter pairs once, and one index serves all agents.
+const RES = new WeakMap<string[], (name: string) => string | null>();
 export function resolver(clients: string[]) {
-  const exact = new Map(clients.map(c => [nkey(c), c])), list = clients.map(c => ({ c, w: phon(c).split(' ').filter(Boolean) })), memo = new Map<string, string | null>();
-  return (name: string): string | null => {
+  const ready = RES.get(clients); if (ready) return ready;
+  const exact = new Map(clients.map(c => [nkey(c), c])), memo = new Map<string, string | null>();
+  const fam = clients.map(family), words = clients.map(c => phon(c).split(' ').filter(Boolean));
+  const vocab = new Map<string, number>(), size: number[] = [], owners: number[][] = [], index = new Map<string, number[]>(), scored = new Map<string, Map<number, number>>();
+  words.forEach((ws, c) => { for (const w of new Set(ws)) {
+    let id = vocab.get(w);
+    if (id === undefined) { vocab.set(w, id = size.length); const g = grams(w); size.push(g.size); owners.push([]); for (const x of g) { const l = index.get(x); if (l) l.push(id); else index.set(x, [id]); } }
+    owners[id].push(c);
+  } });
+  // one word → every client that has a similar word (Dice ≥ 0.55) with the best similarity
+  const like = (w: string) => {
+    let m = scored.get(w); if (m) return m;
+    scored.set(w, m = new Map());
+    const g = grams(w), cnt = new Map<number, number>();
+    for (const x of g) for (const id of index.get(x) || []) cnt.set(id, (cnt.get(id) || 0) + 1);
+    for (const [id, k] of cnt) { const d = 2 * k / (g.size + size[id]); if (d >= 0.55) for (const c of owners[id]) if (d > (m.get(c) || 0)) m.set(c, d); }
+    return m;
+  };
+  const find = (name: string): string | null => {
     const k = nkey(name); if (!k) return null;
     if (exact.has(k)) return exact.get(k)!;
     if (memo.has(k)) return memo.get(k)!;
     const q = phon(name).split(' ').filter(w => w.length > 2 && !['aka', 'uka'].includes(w));
     let res: string | null = null;
     if (q.length >= 2) {
-      const sc = list.map(x => { const hit = q.map(w => Math.max(0, ...x.w.map(y => dice(w, y)))); return { c: x.c, s: hit.some(h => h < 0.55) ? 0 : hit.reduce((a, b) => a + b, 0) / q.length - Math.max(0, x.w.length - q.length) * 0.03 }; }).sort((a, b) => b.s - a.s);
-      const rival = sc.find(x => family(x.c) !== family(sc[0].c)); // the accounts of one shop are not rivals
-      if (sc[0]?.s >= 0.8 && sc[0].s - (rival?.s || 0) >= 0.02) res = sc[0].c;
+      const hits = q.map(like), sc: { i: number; s: number }[] = [];
+      for (const c of hits[0].keys()) { let sum = 0; for (const h of hits) { const d = h.get(c); if (!d) { sum = -1; break; } sum += d; } if (sum > 0) sc.push({ i: c, s: sum / q.length - Math.max(0, words[c].length - q.length) * 0.03 }); }
+      sc.sort((a, b) => b.s - a.s || a.i - b.i);
+      const rival = sc.find(x => fam[x.i] !== fam[sc[0].i]); // the accounts of one shop are not rivals
+      if (sc[0]?.s >= 0.8 && sc[0].s - (rival?.s || 0) >= 0.02) res = clients[sc[0].i];
     }
     memo.set(k, res); return res;
   };
+  RES.set(clients, find); return find;
 }
 
 // ── one agent's day ──

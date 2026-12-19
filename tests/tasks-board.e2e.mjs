@@ -287,7 +287,7 @@ check('agents: the time stays in the words (no reminder there)', (await lastOp(g
 await g.tap('.card[data-id="2"] .t'); await wait(150); check('agents: no reminder field', await g.$eval('#remRow', e => e.hidden));
 
 // a full phone: a tap makes no date formatters by the hundred (it froze for 1–2 s), the same answer does not redraw
-const f = await page('dark', 390, 800, true, 'ai-bot', '');
+const f = await page('dark', 390, 800, true, 'ai-bot', '#calendar');
 const made = await f.evaluate(async () => { const O = Intl.DateTimeFormat; let k = 0; Intl.DateTimeFormat = new Proxy(O, { construct(t, a) { k++; return new t(...a); } }); for (const m of ['year', 'week', 'month', 'day', 'month']) document.querySelector(`#views [data-cm="${m}"]`).click(); Intl.DateTimeFormat = O; return k; });
 check('speed: dates are not formatted anew on every tap', made < 15, made + ' formatters in 5 taps');
 const kept = await f.evaluate(async () => { const x = document.querySelector('.grid'), n = __ops.length; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 300)); return __ops.length > n && x.isConnected; });
@@ -307,13 +307,25 @@ check('a tab is held and dragged: «В процессе» comes first', await na
 check('dragging a column sends nothing to the server', !(await ops(s)).length);
 await shot(s, 'cols-done');
 await s.reload(); await s.waitForSelector('.card'); await wait(300); await still(s); check('…and it is remembered', (await names(s)).startsWith('В процессе,Сегодня'));
-await s.tap('.strip .tab[data-col="today"]'); await still(s); await s.tap('.card[data-id="2"] [data-chk]'); await wait(650); await shot(s, 'salute');
+check('the board opens on «Сегодня», though another column stands first', await s.$eval('.tab.on', t => t.dataset.col) === 'today' && await s.$eval('.col[data-col="today"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3));
+await s.tap('.card[data-id="2"] [data-chk]'); await wait(650); await shot(s, 'salute');
 check('done: fireworks and praise', !!(await s.$('canvas.fx')) && /Сегодня сделано: 2/.test(await s.$eval('.yay', e => e.textContent)), await s.$eval('.yay', e => e.textContent));
 await s.waitForFunction(() => !document.querySelector('.fx,.yay'), { timeout: 4000 }).catch(() => {}); check('…and they go away by themselves', !(await s.$('.fx,.yay')));
 await s.tap('.card[data-id="1"] .t'); await wait(150); await s.click('#segSt [data-v="doing"]'); await s.click('#edit .foot .btn'); await s.waitForSelector('.yay.go', { timeout: 2000 }).catch(() => {}); await wait(250); await shot(s, 'start');
 check('started: «Поехали!»', /Поехали/.test(await s.$eval('.yay.go', e => e.textContent).catch(() => '')));
 await s.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]); await toCol(s, 'doing'); await still(s); await s.tap('.card[data-id="4"] [data-chk]'); await wait(80);
 check('reduced motion: the words without fireworks', !!(await s.$('.yay:not(.go)')) && !(await s.$('canvas.fx'))); check('no page errors (evening)', !(await s.evaluate(() => __errors.length))); await s.evaluate(() => localStorage.clear()); await s.close();
+
+// the bot's «Доска» button: no # in the link → the board, today
+const bt = await page('dark', 390, 800, true, 'ai-bot', ''); check('the link of the bot opens the board on «Сегодня»', (await bt.$eval('#ttl', e => e.textContent)) === 'Доска' && await bt.$eval('.tab.on', t => t.dataset.col) === 'today'); await bt.close();
+// a page kept by Telegram for 10 minutes finds the newer one by itself, once
+let LM = new Date(Date.now() - 864e5), ver = 'old', gets = 0;
+const us = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'last-modified': LM.toUTCString(), 'cache-control': 'max-age=600' }); if (q.method === 'HEAD') return r.end(); if (q.url.startsWith('/tasks')) gets++; r.end(fs.readFileSync(path.join(ROOT, 'tasks.html'), 'utf8').replace('<html', `<html data-ver="${ver}"`)); }).listen(8779);
+const up = await browser.newPage(), url = 'http://localhost:8779/tasks.html?app=1', verOf = () => up.evaluate(() => document.documentElement.dataset.ver);
+await up.goto(url); await wait(300); check('the same version: no reload', await verOf() === 'old' && gets === 1, gets + ' loads');
+LM = new Date(Date.now() - 36e5); ver = 'new'; await up.goto('about:blank'); await up.goto(url).catch(() => {});
+await up.waitForFunction(() => document.documentElement.dataset.ver === 'new', { timeout: 4000 }).catch(() => {}); await wait(500);
+check('a newer version is taken by itself, once', await verOf() === 'new' && gets === 2, gets + ' loads'); await up.close(); us.closeAllConnections(); us.close();
 
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
@@ -350,11 +362,11 @@ check('dark theme', await k.evaluate(() => document.documentElement.classList.co
 await shot(k, 'dark');
 await k.close();
 // the home is the month; the list under it is today's
-const c = await page('dark', 390, 800, true, 'ai-bot', ''); check('opens on the month, today chosen', (await c.$$('.dc')).length >= 28 && await c.$eval('.dc.sel', (e, t) => e.dataset.date === t, T)); await shot(c, 'new-dark-calendar');
+const c = await page('dark', 390, 800, true, 'ai-bot', '#calendar'); check('#calendar opens on the month, today chosen', (await c.$$('.dc')).length >= 28 && await c.$eval('.dc.sel', (e, t) => e.dataset.date === t, T)); await shot(c, 'new-dark-calendar');
 for (const m of ['year', 'week', 'day']) { await go(c, m); await shot(c, 'dark-' + m); }
 await c.click('#menuBtn'); await shot(c, 'dark-menu'); await c.keyboard.press('Escape');
 const my = await page('dark', 390, 800, true, 'ai-bot', '#my'); await shot(my, 'dark-my');
-const nar = await page('dark', 320, 620, true, 'ai-bot', ''); check('a narrow phone: the switch and the menu fit', await nar.$$eval('#views button,.nav a,.nav button', b => b.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && x.scrollWidth <= x.clientWidth + 1; }))); await shot(nar, 'dark-narrow');
+const nar = await page('dark', 320, 620, true, 'ai-bot', '#calendar'); check('a narrow phone: the switch and the menu fit', await nar.$$eval('#views button,.nav a,.nav button', b => b.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && x.scrollWidth <= x.clientWidth + 1; }))); await shot(nar, 'dark-narrow');
 const kd = await page('dark', 1440, 860, false);
 await shot(kd, 'desktop-dark'); for (const m of ['year', 'month', 'week', 'day']) { await go(kd, m); await shot(kd, 'desktop-dark-' + m); } 
 

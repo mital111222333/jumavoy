@@ -2,6 +2,22 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<!-- Telegram keeps a page for 10 minutes: an open page asks whether there is a newer one and takes it by itself (once per version) -->
+<script>(() => {
+  const was = Date.parse(document.lastModified), key = 'jv_upd:' + location.pathname; let last = 0;
+  const look = () => {
+    if (document.hidden || Date.now() - last < 60000) return; last = Date.now();
+    const x = new XMLHttpRequest(); x.open('HEAD', location.pathname); x.setRequestHeader('Cache-Control', 'no-cache');
+    x.onload = () => {
+      const h = x.getResponseHeader('Last-Modified'), a = document.activeElement;
+      if (x.status !== 200 || !(Date.parse(h) - was > 1000) || document.querySelector('.sheet.on') || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName))) return;
+      try { if (sessionStorage.getItem(key) === h) return; sessionStorage.setItem(key, h); } catch { return; }
+      location.reload();
+    };
+    x.send();
+  };
+  look(); document.addEventListener('visibilitychange', look);
+})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Доска JUMAVOY</title>
 <!-- Telegram Mini App: the JUMAVOY task board (ai_tasks), redesigned 02.12.2026.
@@ -14,7 +30,7 @@
      button that understands «завтра в 10:00 !», search, «Отменить» after every move, the reminder inside the card, overdue →
      today in one tap, one bottom menu with the wallet, results and memory. What the server cannot do yet (the agents' bot) is
      hidden: see FT (features in the answer of /tasks).
-     19.12.2026: the calendar is the home (like the calendar of his phone): Год / Месяц / Неделя / День on one switch, where
+     19.12.2026: the page opens on the board, at «Сегодня»; #calendar (like the calendar of his phone): Год / Месяц / Неделя / День on one switch, where
      «День» is «Мой день», today as a timeline. The board is its own page, «Доска» in the bottom menu, in the same look. The spheres, the archive and the full screen are under «⋮». #my, #board, #archive open that page at once.
      Data goes to <function url>/tasks (passed as ?api=…), signed with Telegram initData. -->
 <!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
@@ -439,7 +455,7 @@ body.drag .fab{display:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.yay{animation:none}}
 </style>
 </head>
-<body data-view="calendar">
+<body data-view="board">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
   <symbol id="i-week" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M7 14h10M7 18h6"/></symbol>
@@ -650,7 +666,7 @@ body.drag .fab{display:none}
   // the archive are kept on the device and drawn at once next time, then refreshed (per bot and per person)
   const ME = APP ? APP.chat : (() => { try { return JSON.parse(new URLSearchParams(INIT).get('user') || '{}').id || ''; } catch { return ''; } })();
   const CK = 'tk_cache:' + API0 + ':' + ME, HK = 'tk_hist:' + API0 + ':' + ME;
-  let FT = new Set(), seq = 0, snap = '[]', q = '', comp = null, tasks = [], hist = new Map(), histReady = false, view = 'calendar', editing = null, busy = 0, arc = { y: '', m: '' }, aq = '';
+  let FT = new Set(), seq = 0, snap = '[]', q = '', comp = null, tasks = [], hist = new Map(), histReady = false, view = 'board', editing = null, busy = 0, arc = { y: '', m: '' }, aq = '';
   let filter = ls.get('tk_filter') || ''; if (!['', 'rem', ...Object.keys(SPH)].includes(filter)) filter = '';
   const slim = t => ({ id: t.id, title: t.title, note: t.note || '', sphere: t.sphere, priority: t.priority, due: t.due, done_at: t.done_at });
   // every finished task, by id: the open board's answer is the freshest word on the cards it has
@@ -869,7 +885,7 @@ body.drag .fab{display:none}
     doing: 'Перетащите сюда то, что уже начали.',
     done: 'Сделанное за этот месяц собирается здесь.' };
   function drawBoard(L) {
-    const board = $('#board'), keep = Object.fromEntries($$('.col').map(c => [c.dataset.col, c.querySelector('.list').scrollTop])), sx = board.scrollLeft, me = moEnd();
+    const board = $('#board'), keep = Object.fromEntries($$('.col').map(c => [c.dataset.col, c.querySelector('.list').scrollTop])), sx = board.scrollLeft, first = !board.querySelector('.col'), me = moEnd();
     board.innerHTML = cols().map(c => {
       const list = L[c.k];
       let body = c.k === 'month'
@@ -883,7 +899,7 @@ body.drag .fab{display:none}
     }).join('');
     $$('.col').forEach(c => { c.querySelector('.list').scrollTop = keep[c.dataset.col] || 0; });
     drawLive(L.doing);
-    board.scrollLeft = sx;
+    if (first && !gridMode()) toCol(board.querySelector('.col[data-col="today"]')); else board.scrollLeft = sx; // the board opens on «Сегодня», wherever he put it
     $('#strip').innerHTML = cols().map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.name}</span></button>`).join('');
     markTab();
   }
@@ -1419,7 +1435,7 @@ body.drag .fab{display:none}
 
   if (!(INIT || APP) || !API.startsWith('http')) { $('#cal').hidden = true; $('#board').hidden = false; $('#board').innerHTML = '<div class="msg">Откройте доску из бота JUMAVOY: кнопка «📋 Doska» слева от поля ввода.</div>'; return; }
   if (fsTG && ls.get('tk_fs') === '1' && !isFs()) { try { TG.requestFullscreen(); } catch { /* old Telegram */ } }
-  { const h = location.hash.match(/^#(my|board|archive)\b/); if (h) view = h[1]; }
+  { const h = location.hash.match(/^#(my|board|calendar|archive)\b/); if (h) view = h[1]; }
   if (cached) render(); // the last board at once; the fresh one replaces it in a moment
   run({ op: 'list' }).then(loadHist);
   // the wallet's data is fetched in the background, so the «Кошелёк» tab opens at once too

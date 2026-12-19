@@ -10,13 +10,14 @@ Uzbekistan). Russian UI; task titles are often in Uzbek or Russian.
 - The same owner at a computer (Telegram Desktop), planning the day and week: wants the board full screen with
   every column visible at once.
 
-## The calendar (the home of `tasks.html`, 19.12.2026)
+## The calendar (`tasks.html#calendar`, 19.12.2026)
 - Looks like the calendar of the owner's phone: black and orange, one switch **Год / Месяц / Неделя / День**.
   It opens on the month with the list of the chosen day.
 - **День** opens **Мой день**: today as a timeline: overdue, all day, morning, day, evening, in progress, done.
 - Spheres, the archive and full screen are under «⋮».
 
-## The task board (**Доска** in the bottom menu)
+## The task board (**Доска** in the bottom menu, the first screen of `tasks.html`)
+- The bot's «Доска» button opens it on **Сегодня**, wherever that column stands.
 - A kanban in the look of «Мой день»: coloured column heads, tasks on a dotted line. A phone swipes the columns sideways (anywhere on the board).
 - The order of the columns is his own: hold a head or a tab and drag it sideways (kept on each device).
 - A started task shows its stage on the card and in the plate over the columns; a finished one is met with fireworks.

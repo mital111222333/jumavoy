@@ -2,6 +2,22 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<!-- Telegram keeps a page for 10 minutes: an open page asks whether there is a newer one and takes it by itself (once per version) -->
+<script>(() => {
+  const was = Date.parse(document.lastModified), key = 'jv_upd:' + location.pathname; let last = 0;
+  const look = () => {
+    if (document.hidden || Date.now() - last < 60000) return; last = Date.now();
+    const x = new XMLHttpRequest(); x.open('HEAD', location.pathname); x.setRequestHeader('Cache-Control', 'no-cache');
+    x.onload = () => {
+      const h = x.getResponseHeader('Last-Modified'), a = document.activeElement;
+      if (x.status !== 200 || !(Date.parse(h) - was > 1000) || document.querySelector('.sheet.on') || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName))) return;
+      try { if (sessionStorage.getItem(key) === h) return; sessionStorage.setItem(key, h); } catch { return; }
+      location.reload();
+    };
+    x.send();
+  };
+  look(); document.addEventListener('visibilitychange', look);
+})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Кошелёк JUMAVOY</title>
 <!-- Telegram Mini App: the wallet (ai_wallet) — expenses and income by month, categories, business trips, history.
@@ -275,7 +291,7 @@ input{caret-color:var(--acc)}
   };
   if (TG) { TG.ready(); TG.expand(); try { TG.disableVerticalSwipes && TG.disableVerticalSwipes(); TG.onEvent && TG.onEvent('themeChanged', paint); } catch { /* old Telegram */ } }
   paint();
-  $('#toBoard').href = 'tasks.html' + location.search; $('#toKan').href = 'tasks.html' + location.search + '#board';
+  $('#toBoard').href = 'tasks.html' + location.search + '#calendar'; $('#toKan').href = 'tasks.html' + location.search + '#board';
   $('#toStats').href = 'hub.html' + location.search; $('#toMem').href = 'hub.html' + location.search + '#memory';
   // the agents' bot has no «Итоги» and «Память» of its own
   if (/team-bot$/.test(API0)) $('#toStats').hidden = $('#toMem').hidden = true;

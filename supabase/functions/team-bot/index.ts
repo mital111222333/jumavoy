@@ -1928,7 +1928,7 @@ export async function visitTick() {
   const ids = [...byUser.keys()].join(',');
   // today's visits of linked agents: still going, or ended in the last 40 min
   const vis = (await sb(`field_visits?day=eq.${day}&agent_user=in.(${ids})&or=(ended_at.is.null,ended_at.gte.${q(since)})&select=id,day,agent_user,supervisor_id,place_name,planned,started_at,ended_at,outcome&order=started_at`).catch(e => { console.warn('visit: field', redact(e.message)); return []; })) || [];
-  const asked = (await sb(`team_visit_reports?day=eq.${day}&select=id,visit_id,user_id,client,ended_at,status`).catch(() => [])) || [];
+  const asked = (await sb(`team_visit_reports?day=eq.${day}&select=id,visit_id,user_id,client,crm_client,ended_at,status`).catch(() => [])) || [];
   // a question sent while the agent was still inside: once he leaves, the visit's real end, length and LINKO marks are written in
   const going = asked.filter((r: any) => !r.ended_at);
   if (going.length) {
@@ -1949,12 +1949,14 @@ export async function visitTick() {
     const who = await whoIs(chatId); if (!who) continue;
     const cab = await cabinetOf(fv.agent_user);
     const hit = cab ? findClient(cab, fv.place_name)[0] : null, crm = hit && hit.s >= 0.75 ? hit.x : null;
+    if (flow && V.sameClientAgain(fv, crm, asked)) continue; // the same shop by another GPS point, or he stepped out for a while
     const mem = cab ? await clientMem(fv.agent_user, cab, crm, fv.place_name, p.date).catch(() => null) : null;
     const facts: any = V.visitFacts(cab, crm, fv.outcome || [], p.date), agent = cab?.agent || who.name;
     if (mem) facts.memory = V.memoryFacts(mem); // the extraction checks what was promised last time
     const row = await sb('team_visit_reports?on_conflict=visit_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
       body: { visit_id: fv.id, user_id: fv.agent_user, chat_id: chatId, supervisor_id: who.supervisor_id || fv.supervisor_id || null, agent, day: fv.day || p.date, client: fv.place_name, crm_client: crm, planned: !!fv.planned, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes, facts } }).catch(e => { console.warn('visit: insert', redact(e.message)); return null; });
     if (!row?.length) continue;
+    asked.push({ status: 'asked', ...row[0], user_id: fv.agent_user, client: fv.place_name, crm_client: crm, ended_at: fv.ended_at || null });
     const qv = { agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes };
     if (flow) await FL.arrived(fv, chatId, cab, crm).catch(e => console.warn('visit: arrived', redact((e as Error).message))); // a visit first seen after it ended starts the day too
     const r = await tg('sendMessage', { chat_id: chatId, text: flow ? await FL.questions(qv, facts, [crm, fv.place_name], fv.agent_user, V.historyQuestions(mem)) : V.visitQuestions(qv, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });

@@ -46,6 +46,15 @@ export function visitsToAsk(vis: any[], asked: any[], nowMs: number) {
   return out;
 }
 
+// 19.12: one client can have several GPS points («Nurmuhammad chimyon», «Nurmuhammad chimyon 1») and the agent steps out and comes back —
+// asked three times in two hours. The same CRM client (or point) soon after the last visit is not asked again; while the first
+// questions still wait for an answer, «soon» is an hour and a half.
+export function sameClientAgain(fv: any, crm: string | null, asked: any[]) {
+  const start = Date.parse(fv.started_at);
+  return asked.some(r => r.user_id === fv.agent_user && r.visit_id !== fv.id && !['skipped', 'missed'].includes(r.status) && (r.client === fv.place_name || (!!crm && r.crm_client === crm))
+    && (!r.ended_at || start - Date.parse(r.ended_at) <= (r.status === 'asked' ? 90 : VISIT.REASK_GAP_MIN) * 60000));
+}
+
 const LINKO_UZ: Record<string, string> = { order: '🛒 zakaz', payment: "💵 to'lov", order_return: '↩ qaytarish', rejection: '✋ rad', march_report: '📷 foto' };
 const linkoLine = (out: any[]) => (Array.isArray(out) ? out : []).filter(o => o?.status === 'done' && LINKO_UZ[o.type])
   .map(o => o.type === 'rejection' && o.text ? `✋ rad: ${clip(String(o.text).replace(/^\s*Отказ:\s*/i, ''), 80)}` : LINKO_UZ[o.type]).join(', ');

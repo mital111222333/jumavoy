@@ -1468,3 +1468,16 @@ Deno.test('19.12 the panel: only his own clients, reports and prices; edit, stal
     eq((await api({ op: 'day' })).body.report.clients.length >= 1, true);
   } finally { flowOff(); }
 });
+
+Deno.test("19.12 one shop with two GPS points is asked once; another client or a late return is asked", () => {
+  const at = (t: string) => `2026-12-19T${t}:00+05:00`, r = { visit_id: 1, user_id: 'u', client: 'Nurmuhammad chimyon', crm_client: 'Chimyon Nurmuhammad', ended_at: at('11:05'), status: 'asked' };
+  const fv = (id: number, place_name: string, s: string, agent_user = 'u') => ({ id, place_name, agent_user, started_at: at(s) }), crm = 'Chimyon Nurmuhammad';
+  ok(V.sameClientAgain(fv(2, 'Nurmuhammad chimyon 1', '11:08'), crm, [r]), 'another point of the same client');
+  ok(V.sameClientAgain(fv(3, 'Nurmuhammad chimyon', '11:28'), crm, [r]), 'came back, the questions still wait');
+  ok(V.sameClientAgain(fv(3, 'Nurmuhammad chimyon', '11:28'), null, [{ ...r, crm_client: null }]), 'not in the CRM: by the point');
+  ok(!V.sameClientAgain(fv(4, 'Iqbol', '11:08'), 'Iqbol', [r]), 'another client');
+  ok(!V.sameClientAgain(fv(5, 'New shop', '11:08'), null, [{ ...r, crm_client: null }]), 'two unknown shops are not one');
+  ok(!V.sameClientAgain(fv(6, 'Nurmuhammad chimyon', '15:00'), crm, [r]), 'hours later it is a new visit');
+  ok(!V.sameClientAgain(fv(7, 'Nurmuhammad chimyon', '12:00'), crm, [{ ...r, status: 'done' }]), 'reported already: a new visit');
+  ok(!V.sameClientAgain(fv(8, 'Nurmuhammad chimyon', '11:08', 'other'), crm, [r]), 'another agent');
+});

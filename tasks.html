@@ -123,7 +123,7 @@ body:not([data-view="board"]) .strip{display:none}
 .cht p{margin:2px 0 0;font-size:12.5px;color:rgba(255,255,255,.82);line-height:1.35}
 .cht .late{color:#fff;font-weight:600}
 .n{font-size:27px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.list{flex:1;min-height:60px;overflow-y:auto;overscroll-behavior:contain;padding:14px 0 96px;display:flex;flex-direction:column;scrollbar-width:none}.list::-webkit-scrollbar{display:none}
+.list{flex:1;min-height:60px;overflow-y:auto;overscroll-behavior:auto contain;/* sideways goes on to the board: a swipe works anywhere */padding:14px 0 96px;display:flex;flex-direction:column;scrollbar-width:none}.list::-webkit-scrollbar{display:none}
 .card{position:relative;flex:none;display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:17px;padding:13px 14px;box-shadow:var(--sh);cursor:grab;user-select:none;-webkit-user-select:none;touch-action:manipulation;transition:box-shadow .18s var(--ease),transform .18s var(--ease)}
 .card:hover{box-shadow:var(--sh-hi)}
 .card:active{transform:scale(.99)}
@@ -176,12 +176,38 @@ body:not([data-view="board"]) .strip{display:none}
 .late-btn{flex:none;display:flex;align-items:center;gap:8px;border:0;background:var(--red-soft);color:var(--red);border-radius:12px;padding:9px 12px;font-weight:600;font-size:13px;text-align:left;width:100%}
 .late-btn:hover{filter:brightness(.97)}
 .dayp{flex:0 0 100%;height:6px;border-radius:9px;background:rgba(255,255,255,.22);overflow:hidden;margin-top:11px}.dayp i{display:block;height:100%;border-radius:9px;background:#fff}
-.board .card{background:none;border:0;box-shadow:none;border-radius:0;padding:0 0 12px;gap:12px;align-items:stretch}
+.board .card{background:none;border:0;box-shadow:none;border-radius:0;padding:0 0 12px;gap:12px;align-items:stretch;content-visibility:auto;contain-intrinsic-size:auto 92px}
 .board .card:not(.ghost)::before{content:"";position:absolute;left:14px;top:0;bottom:0;border-left:2px dotted var(--line2)}
 .board .chk,body[data-view="board"] .ghost .chk{position:relative;flex:0 0 30px;height:30px;align-self:center;margin-bottom:0;background:var(--bg);border:2px solid var(--sc)}
 .board .chk .i{width:15px;height:15px;stroke-width:2.2}
 .board .chk:hover,.board .done .chk{background:var(--green);border-color:var(--green);color:var(--bg)}
 .board .cb,body[data-view="board"] .ghost .cb{background:var(--col);border-radius:20px;padding:13px 15px}
+.col-h,.tab{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}.col-h{cursor:grab}
+.lift{opacity:.45}.tab.lift{opacity:1;background:var(--acc-soft);color:var(--acc);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.cg{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-130%) rotate(-2deg);display:flex;align-items:center;gap:9px;padding:11px 17px;border-radius:99px;color:#fff;font-weight:600;font-size:15px;background:linear-gradient(140deg,var(--c),var(--c2));box-shadow:var(--sh-lift)}
+/* at what stage a started task is: seen on the card itself */
+.stg{display:block;margin-bottom:9px;padding:9px 11px 10px;border-radius:13px;background:var(--amber-soft);color:var(--amber);font-size:12.5px;line-height:1.35}
+.stg-h{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-variant-numeric:tabular-nums}
+.segs{display:flex;gap:3px;margin-top:7px}.segs i{position:relative;flex:1;min-width:0;height:6px;border-radius:9px;background:var(--line2);overflow:hidden}
+.segs i b{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--amber)}
+.segs .cur::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--amber),transparent);transform:translateX(-100%);animation:flow 1.9s ease-in-out infinite}
+@keyframes flow{to{transform:translateX(100%)}}
+.stg-n{margin-top:7px;color:var(--tx);font-weight:500;overflow-wrap:anywhere}
+.col[data-col="doing"] .ci .i{animation:turn 7s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+/* the started tasks over the columns of a phone, whatever column is on the screen */
+.live{order:5;width:calc(100% + 32px);margin:0 -16px -2px;padding:0 16px;display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 16px;scrollbar-width:none}.live::-webkit-scrollbar{display:none}
+body:not([data-view="board"]) .live{display:none}
+.lv{flex:0 0 86%;min-width:0;scroll-snap-align:start;display:flex;align-items:center;gap:11px;border:0;border-radius:18px;padding:8px 13px 8px 9px;text-align:left;background:var(--amber-soft)}.lv:only-child{flex-basis:100%}
+.lv .ring{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--amber);font-variant-numeric:tabular-nums;background:radial-gradient(closest-side,var(--bg) 78%,transparent 80%),conic-gradient(var(--amber) calc(var(--p)*1%),var(--line2) 0)}
+.lv>span:last-child{flex:1;min-width:0}.lv strong,.lv small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lv strong{font-size:14px;font-weight:600}.lv small{font-size:12.5px;font-weight:600;color:var(--amber)}
+/* the salute for a finished task, the start of a new one */
+.fx{position:fixed;inset:0;width:100%;height:100%;z-index:70;pointer-events:none}
+.yay{position:fixed;left:50%;top:34%;z-index:71;pointer-events:none;width:max-content;max-width:calc(100vw - 40px);padding:17px 26px 18px;border-radius:26px;text-align:center;color:#fff;background:linear-gradient(140deg,#2c6b4b,#1b4330);box-shadow:var(--sh-lift);transform:translate(-50%,-50%);animation:yay 2.1s var(--ease) both}
+.yay.go{background:linear-gradient(140deg,#80591c,#503610)}
+.yay b{display:block;font-size:25px;font-weight:700;letter-spacing:-.02em;line-height:1.2}.yay span{display:block;margin-top:4px;font-size:14px;color:rgba(255,255,255,.86);overflow-wrap:anywhere}
+@keyframes yay{0%{opacity:0;transform:translate(-50%,-30%) scale(.86)}16%,80%{opacity:1;transform:translate(-50%,-50%)}100%{opacity:0;transform:translate(-50%,-62%)}}
 :root:not(.dark) .board .cb{background:var(--card);box-shadow:var(--sh)}
 .board .t{font-size:15.5px}
 body[data-view="board"] .ghost{background:none;border:0;box-shadow:none;padding:0;gap:12px;align-items:stretch}body[data-view="board"] .ghost .cb{background:var(--card);box-shadow:var(--sh-lift)}
@@ -391,7 +417,7 @@ body.drag .fab{display:none}
   .wide .dc .cnt{display:block;position:absolute;top:8px;right:10px}
   .wide .dots{display:none}.wide .evs{display:flex;flex-direction:column;gap:3px;min-height:0}
   .wide .cal-day{flex:0 0 350px}
-  .strip{display:none}
+  .strip,.live{display:none}
   .board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;overflow:hidden;padding:4px 20px 0}.list{padding-bottom:20px}
   .board .card{gap:9px}.board .chk{flex-basis:24px;height:24px}.board .card:not(.ghost)::before{left:11px}.board .cb{padding:11px 13px}.board .t{font-size:14.5px}.board .add{margin-left:26px}.board .ph,.board .composer{margin-left:33px}
   .archive{padding:6px 20px 20px}
@@ -410,7 +436,7 @@ body.drag .fab{display:none}
   .sheet form{width:460px;max-height:none;height:100%;border-radius:0;border-left:1px solid var(--line2);padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)) 24px 20px;animation-name:side}
   .grab{display:none}
 }
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.yay{animation:none}}
 </style>
 </head>
 <body data-view="calendar">
@@ -457,6 +483,7 @@ body.drag .fab{display:none}
       <button class="btn" id="newBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Задача</button>
     </div>
     <nav class="strip" id="strip" aria-label="Колонки"></nav>
+    <div class="live" id="live" aria-label="Сейчас в процессе"></div>
   </header>
   <div class="menu" id="menu" hidden><h3>Показывать</h3><div class="chips" id="chips"></div><hr>
     <button class="go" data-view="archive"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Архив сделанного</button>
@@ -562,6 +589,9 @@ body.drag .fab{display:none}
     { k: 'month', name: 'Месяц', icon: 'month', c: '#64508f', c2: '#3d3059' },
     { k: 'doing', name: 'В процессе', icon: 'doing', c: '#80591c', c2: '#503610' },
     { k: 'done', name: 'Готово', icon: 'done', c: '#2c6b4b', c2: '#1b4330' }];
+  // his own order of the columns, kept on the device: a head (or a tab of the phone) is held and dragged sideways
+  let order = (ls.get('tk_cols') || '').split(','); if ([...order].sort().join() !== COLS.map(c => c.k).sort().join()) order = COLS.map(c => c.k);
+  const cols = () => order.map(k => COLS.find(c => c.k === k));
   const PR = [['0', 'Обычная'], ['1', 'Важная'], ['2', 'Срочная']];
 
   // ── dates: plain YYYY-MM-DD strings; «today» comes from the server (Tashkent)
@@ -675,7 +705,7 @@ body.drag .fab{display:none}
   // optimistic: the card moves at once, the server confirms (or the board is redrawn from its answer).
   // Between horizons the date changes: Сегодня → today, Неделя → until Sunday, Месяц → no date (or the later one it had)
   const MOVED = { today: 'На сегодня', week: 'На эту неделю', month: 'На этот месяц', doing: 'В процессе', done: 'Готово!' };
-  function move(id, col) {
+  function move(id, col, at) {
     let t = tasks.find(x => x.id === id);
     if (!t) { const h = findTask(id); if (!h) return render(); t = h; tasks.push(t); }
     if (bucket(t) === col) return render();
@@ -693,7 +723,7 @@ body.drag .fab{display:none}
       body = { op: 'edit', id, due }; if (!open) body.status = 'todo';
       Object.assign(t, { status: 'todo', due, done_at: null }); hist.delete(id);
     }
-    render(); haptic(col === 'done' ? 'ok' : 'medium');
+    render(); haptic(col === 'done' ? 'ok' : 'medium'); if (col === 'done' || col === 'doing') cheer(col, t, at);
     run(body, MOVED[col], back);
   }
   // «Отменить»: the card goes back to what it was (the status, the date, the ticks)
@@ -705,6 +735,33 @@ body.drag .fab{display:none}
       if (x) { Object.assign(x, w, { steps: w.steps || [] }); w.status === 'done' ? hist.set(x.id, slim(x)) : hist.delete(x.id); render(); }
       run(body, 'Отменено');
     };
+  }
+  // ── the salute: a finished task — fireworks and a word of praise, a started one — a wave of sparks. The canvas lives 2 s
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  function cheer(to, t, at) {
+    const day = tashDay(new Date().toISOString()), n = [...hist.values()].filter(x => tashDay(x.done_at) === day).length, left = tasks.filter(onToday).length, g = to === 'doing' ? stageOf(t) : null;
+    $$('.yay,.fx').forEach(x => x.remove());
+    const b = document.createElement('div'); b.className = 'yay' + (g ? ' go' : ''); b.setAttribute('role', 'status');
+    b.innerHTML = g ? `<b>Поехали! 🚀</b><span>${g.name ? g.say + ': ' + esc(g.name) : esc(t.title)}</span>` : `<b>${left ? ['Молодец!', 'Отлично!', 'Так держать!', 'Есть!'][(n + 3) % 4] : 'Всё на сегодня сделано!'} 🎉</b><span>Сегодня сделано: ${n}</span>`;
+    document.body.append(b); setTimeout(() => b.remove(), 2100);
+    if (calm.matches) return;
+    const c = document.createElement('canvas'), W = innerWidth, H = innerHeight, k = Math.min(devicePixelRatio || 1, 2), x = c.getContext('2d'), P = [], R = Math.random;
+    c.className = 'fx'; c.width = W * k; c.height = H * k; x.scale(k, k); document.body.append(c);
+    const o = at || { x: W / 2, y: H * .4 }, burst = (X, Y, N, wait, V, C) => { for (let i = 0; i < N; i++) { const a = i / N * 6.283 + R() * .2, v = V * (.35 + R() * .65); P.push({ X, Y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, wait, life: .8 + R() * .6, r: 1.6 + R() * 2.2, c: C[i % C.length] }); } };
+    if (g) burst(o.x, o.y, 46, 0, 250, ['#f2b955', '#ff8a4c', '#ffe2a6']);
+    else { const C = ['#ff6a42', '#f2b955', '#62cf93', '#5fa8dc', '#e57fb6', '#a58bf0']; burst(o.x, o.y, 44, 0, 330, C); burst(W * .22, H * .26, 40, .22, 300, C.slice(1)); burst(W * .8, H * .2, 40, .42, 300, C.slice(2)); burst(W * .5, H * .14, 40, .64, 320, C); }
+    let t0 = 0;
+    const frame = now => {
+      t0 ||= now; const s = (now - t0) / 1000; x.clearRect(0, 0, W, H);
+      if (g && s < .7) { x.globalAlpha = 1 - s / .7; x.strokeStyle = '#f2b955'; x.lineWidth = 3; for (const d of [0, .14]) if (s > d) { x.beginPath(); x.arc(o.x, o.y, (s - d) * 320, 0, 6.283); x.stroke(); } }
+      for (const p of P) {
+        const a = s - p.wait, f = a / p.life; if (a < 0 || f >= 1) continue;
+        const e = (1 - Math.exp(-2.6 * a)) / 2.6, tail = (1 - Math.exp(-2.6 * Math.max(0, a - .05))) / 2.6; // the air slows the spark down, then it falls
+        x.globalAlpha = 1 - f * f; x.strokeStyle = p.c; x.lineWidth = p.r; x.lineCap = 'round'; x.beginPath(); x.moveTo(p.X + p.vx * tail, p.Y + p.vy * tail + 130 * a * a); x.lineTo(p.X + p.vx * e, p.Y + p.vy * e + 130 * a * a + .1); x.stroke();
+      }
+      if (s < (g ? 1.5 : 2.1) && c.isConnected) requestAnimationFrame(frame); else c.remove();
+    };
+    requestAnimationFrame(frame);
   }
   // another day, from the calendar or a button: the status stays
   function setDue(id, due) {
@@ -771,6 +828,17 @@ body.drag .fab{display:none}
     L.done = [...hist.values()].filter(t => visible(t) && tashDay(t.done_at).slice(0, 7) === ym()).sort(byDone);
     return L;
   }
+  // the stage of a started task: the first part that is not ticked
+  function stageOf(t) {
+    const S = Array.isArray(t.steps) ? t.steps : [], i = S.findIndex(s => !s.d), p = S.length ? pctOf(S) : t.progress || 0;
+    return { S, i, p, say: i >= 0 ? `Этап ${i + 1} из ${S.length}` : 'В работе', name: i >= 0 ? S[i].t : '' };
+  }
+  const stage = t => { const g = stageOf(t); return `<div class="stg"><div class="stg-h"><span>${g.say}</span><span>${g.p}%</span></div><div class="segs" aria-hidden="true">${g.S.length ? g.S.map((s, k) => `<i${k === g.i ? ' class="cur"' : ''}>${s.d ? '<b style="width:100%"></b>' : ''}</i>`).join('') : `<i class="cur"><b style="width:${g.p}%"></b></i>`}</div>${g.name ? `<div class="stg-n">${esc(g.name)}</div>` : ''}</div>`; };
+  let liveWas = '';
+  function drawLive(T) {
+    const h = T.map(t => { const g = stageOf(t); return `<button class="lv" data-open="${t.id}"><span class="ring" style="--p:${g.p}">${g.p}%</span><span><strong>${esc(t.title)}</strong><small>${g.say}${g.name ? ': ' + esc(g.name) : ''}</small></span></button>`; }).join('');
+    $('#live').hidden = !T.length; if (h !== liveWas) { const x = $('#live').scrollLeft; $('#live').innerHTML = liveWas = h; $('#live').scrollLeft = x; }
+  }
   const remAt = iso => { const d = tashDay(iso); return (d === today ? '' : dShort(d) + ', ') + hm(iso); };
   const dueText = d => d <= wkEnd() ? fd(d, { weekday: 'short', day: 'numeric', month: 'short' }).replace('.', '') : dShort(d);
   function card(t, col) {
@@ -780,12 +848,12 @@ body.drag .fab{display:none}
     else if (t.remind) m.push(`<span class="m rem">${ico('bell')}${t.remind.sent && !t.remind.repeat ? 'было ' : ''}${remAt(t.remind.at)}${t.remind.repeat ? ico('repeat') : ''}</span>`);
     else if (t.due) m.push(`<span class="m${late ? ' pill late' : now ? ' pill now' : ''}">${ico('clock')}${late ? 'просрочено · ' + dShort(t.due) : now ? 'сегодня' : dueText(t.due)}</span>`);
     const S = !done && Array.isArray(t.steps) && t.steps.length ? t.steps : null, sd = S ? S.filter(s => s.d).length : 0;
-    if (S) m.push(`<span class="m" title="Выполнено частей: ${sd} из ${S.length}"><span class="pg"><i style="width:${pctOf(S)}%"></i></span>${sd}/${S.length} · ${pctOf(S)}%</span>`);
-    else if (col === 'doing' && t.progress > 0) m.push(`<span class="m"><span class="pg"><i style="width:${t.progress}%"></i></span>${t.progress}%</span>`);
-    const next = S && S.find(s => !s.d), nx = next ? `<div class="nx"><b>Дальше:</b> ${esc(next.t)}</div>` : '';
+    const go = !done && t.status === 'doing';
+    if (go) { /* the stage is on top of the card */ } else if (S) m.push(`<span class="m" title="Выполнено частей: ${sd} из ${S.length}"><span class="pg"><i style="width:${pctOf(S)}%"></i></span>${sd}/${S.length} · ${pctOf(S)}%</span>`);
+    const next = !go && S && S.find(s => !s.d), nx = next ? `<div class="nx"><b>Дальше:</b> ${esc(next.t)}</div>` : '';
     if (t.note) m.push(`<span class="m" title="Есть описание">${ico('note')}</span>`);
     if (!SPH[filter]) m.push(`<span class="m"><span class="dot" style="--sc:${sphOf(t)[1]}"></span>${sphOf(t)[0]}</span>`);
-    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb"><div class="t">${esc(t.title)}</div>${nx}<div class="meta">${m.join('')}</div></div></article>`;
+    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb">${go ? stage(t) : ''}<div class="t">${esc(t.title)}</div>${nx}<div class="meta">${m.join('')}</div></div></article>`;
   }
   function colSub(k, L) {
     if (k === 'today') { const late = L.today.filter(t => t.due && t.due < today).length; return late ? `<b class="late">Просрочено: ${late}</b>` : 'Срок — сегодня'; }
@@ -801,8 +869,8 @@ body.drag .fab{display:none}
     doing: 'Перетащите сюда то, что уже начали.',
     done: 'Сделанное за этот месяц собирается здесь.' };
   function drawBoard(L) {
-    const board = $('#board'), keep = $$('.list').map(l => l.scrollTop), sx = board.scrollLeft, me = moEnd();
-    board.innerHTML = COLS.map(c => {
+    const board = $('#board'), keep = Object.fromEntries($$('.col').map(c => [c.dataset.col, c.querySelector('.list').scrollTop])), sx = board.scrollLeft, me = moEnd();
+    board.innerHTML = cols().map(c => {
       const list = L[c.k];
       let body = c.k === 'month'
         ? list.filter(t => !t.due || t.due <= me).map(t => card(t, c.k)).join('') + (list.some(t => t.due > me) ? '<div class="later">Позже</div>' + list.filter(t => t.due > me).map(t => card(t, c.k)).join('') : '')
@@ -813,9 +881,10 @@ body.drag .fab{display:none}
       if (c.k === 'today') { body = lateBtn() + body; const d = L.done.filter(t => tashDay(t.done_at) === today).length, all = d + list.length; if (d) bar = `<div class="dayp" title="Сделано сегодня: ${d} из ${all}"><i style="width:${d / all * 100}%"></i></div>`; }
       return `<section class="col" data-col="${c.k}" style="--c:${c.c};--c2:${c.c2}"><header class="col-h"><span class="ci">${ico(c.icon)}</span><div class="cht"><h2>${c.name}</h2><p>${colSub(c.k, L)}</p></div><span class="n">${list.length}</span>${bar}</header><div class="list">${body}${foot}</div></section>`;
     }).join('');
-    $$('.list').forEach((l, i) => { l.scrollTop = keep[i] || 0; });
+    $$('.col').forEach(c => { c.querySelector('.list').scrollTop = keep[c.dataset.col] || 0; });
+    drawLive(L.doing);
     board.scrollLeft = sx;
-    $('#strip').innerHTML = COLS.map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.name}</span></button>`).join('');
+    $('#strip').innerHTML = cols().map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.name}</span></button>`).join('');
     markTab();
   }
   // the small «добавить» form of a column (or of a day): its text survives any redraw
@@ -976,10 +1045,11 @@ body.drag .fab{display:none}
       if (!done && t.due && t.due < today) m.push(`<span class="m pill late">${ico('clock')}${dShort(t.due)} · ${far(t.due) || 'вчера'}</span>`);
       if (!done && t.priority == 2) m.push(`<span class="m pill urg">${ico('flag')}Срочно</span>`); else if (!done && t.priority == 1) m.push(`<span class="m pill imp">${ico('flag')}Важно</span>`);
       if (t === next) m.push('<span class="m">следующая</span>');
-      if (S || (!done && t.status === 'doing' && t.progress > 0)) { const p = S ? pctOf(S) : t.progress; m.push(`<span class="m"><span class="pg"><i style="width:${p}%"></i></span>${p}%</span>`); }
+      const go = !done && t.status === 'doing';
+      if (S && !go) { const p = pctOf(S); m.push(`<span class="m"><span class="pg"><i style="width:${p}%"></i></span>${p}%</span>`); }
       if (!done && t.remind && t.remind.repeat) m.push(`<span class="m">${ico('repeat')}повторяется</span>`);
       m.push(`<span class="m">${sphOf(t)[0]}</span>`);
-      return `<article class="card${done ? ' done' : ''}${t === next ? ' next' : ''}${!done && h && h < now ? ' gone' : ''}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><span class="tm">${h}</span><button class="chk${!done && h ? ' bell' : ''}" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico(!done && h ? 'bell' : 'check')}</button><div class="bub"><div class="t">${esc(t.title)}</div><div class="meta">${m.join('')}</div></div></article>`;
+      return `<article class="card${done ? ' done' : ''}${t === next ? ' next' : ''}${!done && h && h < now ? ' gone' : ''}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><span class="tm">${h}</span><button class="chk${!done && h ? ' bell' : ''}" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico(!done && h ? 'bell' : 'check')}</button><div class="bub">${go ? stage(t) : ''}<div class="t">${esc(t.title)}</div><div class="meta">${m.join('')}</div></div></article>`;
     };
     const sec = (k, name, L, done, foot = '') => !L.length && !foot ? '' : `<button class="sec" data-sec="${k}" aria-expanded="${!mySh.has(k)}">${name}${L.length ? `<small>${L.length}</small>` : ''}${ico('right')}</button>${mySh.has(k) ? '' : `<div class="line">${L.map(t => row(t, done)).join('')}</div>${foot}`}`;
     box.innerHTML = `<div class="heroes"><div class="hero"><small>Сделано сегодня</small><strong class="n1">${all ? `${F.length} из ${all}` : 'Свободный день'}</strong><span class="sp"></span><small>${left ? 'Осталось: ' + count(left) : all ? 'Всё сделано 🎉' : 'На сегодня ничего не запланировано'}</small><div class="hb"><i style="width:${all ? F.length / all * 100 : 0}%"></i></div></div>
@@ -1008,7 +1078,7 @@ body.drag .fab{display:none}
   }
   board.addEventListener('scroll', () => { cancelAnimationFrame(markTab.f); markTab.f = requestAnimationFrame(markTab); }, { passive: true });
   $('#strip').addEventListener('click', e => {
-    const b = e.target.closest('[data-tab]'); if (!b) return;
+    const b = e.target.closest('[data-tab]'); if (!b || drag.moved) return;
     const col = board.querySelector(`.col[data-col="${b.dataset.col}"]`);
     if (col) toCol(col, true);
     haptic('sel');
@@ -1033,7 +1103,7 @@ body.drag .fab{display:none}
     if (drag.moved) return; // the click that ends a drag
     const c = e.target.closest('.card'); if (!c) return;
     const t = findTask(+c.dataset.id); if (!t) return;
-    if (e.target.closest('[data-chk]')) return move(t.id, t.status === 'done' ? bucket({ status: 'todo', due: t.due }) : 'done');
+    if (e.target.closest('[data-chk]')) { const b = e.target.closest('[data-chk]').getBoundingClientRect(); return move(t.id, t.status === 'done' ? bucket({ status: 'todo', due: t.due }) : 'done', { x: b.left + b.width / 2, y: b.top + b.height / 2 }); }
     open(t);
   });
 
@@ -1042,6 +1112,12 @@ body.drag .fab{display:none}
   const drag = { on: false, moved: false };
   let press = null;
   mainBox.addEventListener('pointerdown', e => {
+    const h = view === 'board' && e.target.closest('.col-h,.tab');
+    if (h && !(e.button > 0)) {
+      drag.moved = false; press = { col: h.closest('[data-col]').dataset.col, el: h, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse' };
+      if (press.touch) press.timer = setTimeout(() => colStart(e.clientX, e.clientY), 350);
+      return;
+    }
     const c = e.target.closest('.card,.ev[data-id]'); if (!c || view === 'my' || (view === 'calendar' && c.classList.contains('done')) || e.target.closest('[data-chk]') || e.button > 0) return;
     drag.moved = false;
     press = { id: +c.dataset.id, el: c, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse' };
@@ -1059,8 +1135,34 @@ body.drag .fab{display:none}
   addEventListener('pointerup', e => { if (press && e.pointerId === press.pid) end(e.clientX, e.clientY); });
   addEventListener('pointercancel', () => { if (press) end(); });
   addEventListener('touchmove', e => { if (drag.on) e.preventDefault(); }, { passive: false });
-  mainBox.addEventListener('contextmenu', e => { if (e.target.closest('.card,.ev')) e.preventDefault(); });
+  mainBox.addEventListener('contextmenu', e => { if (e.target.closest('.card,.ev,.col-h,.tab')) e.preventDefault(); });
+  // a column is moved by as many places as the finger went sideways (a place is a tab on a phone, a column on a computer)
+  const colEls = k => $$(`.tab[data-col="${k}"],.col[data-col="${k}"]`);
+  const colPaint = o => o.forEach((k, i) => colEls(k).forEach(el => { if (gridMode() || el.classList.contains('tab')) el.style.order = i; }));
+  function colStart(x, y) {
+    if (!press || drag.on) return;
+    const c = COLS.find(c => c.k === press.col), g = drag.ghost = document.createElement('div');
+    drag.on = drag.moved = true; drag.col = press.col; drag.order = order; drag.x0 = press.x;
+    drag.step = (gridMode() ? $('.col') : $('.tab')).getBoundingClientRect().width + (gridMode() ? 16 : 2);
+    g.className = 'cg'; g.style.cssText = `--c:${c.c};--c2:${c.c2}`; g.innerHTML = ico(c.icon) + c.name; document.body.append(g);
+    colEls(press.col).forEach(el => el.classList.add('lift')); document.body.classList.add('drag'); haptic('medium');
+    colFollow(x, y);
+  }
+  function colFollow(x, y) {
+    drag.ghost.style.left = Math.max(90, Math.min(innerWidth - 90, x)) + 'px'; drag.ghost.style.top = Math.max(60, y) + 'px';
+    const i = Math.max(0, Math.min(order.length - 1, order.indexOf(drag.col) + Math.round((x - drag.x0) / drag.step))), o = order.filter(k => k !== drag.col);
+    o.splice(i, 0, drag.col); if (o.join() === drag.order.join()) return;
+    drag.order = o; colPaint(o); haptic('sel');
+  }
+  function colEnd(ok) {
+    const k = drag.col, moved = ok && drag.order.join() !== order.join();
+    drag.ghost.remove(); drag.col = null; drag.on = false; document.body.classList.remove('drag'); setTimeout(() => { drag.moved = false; }, 50);
+    if (moved) { order = drag.order; ls.set('tk_cols', order.join()); }
+    render(); if (!moved) return;
+    if (!gridMode()) toCol(board.querySelector(`.col[data-col="${k}"]`)); haptic('ok'); toast('Порядок колонок сохранён');
+  }
   function start(x, y) {
+    if (press && press.col) return colStart(x, y);
     if (!press || drag.on) return;
     const r = press.el.getBoundingClientRect();
     drag.on = true; drag.moved = true; drag.dx = x - r.left; drag.dy = y - r.top;
@@ -1075,6 +1177,7 @@ body.drag .fab{display:none}
   }
   const targetAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest(drag.cal ? '[data-date]' : '[data-col]'); };
   function follow(x, y) {
+    if (drag.col) return colFollow(x, y);
     drag.x = x; drag.y = y;
     drag.ghost.style.left = (x - drag.dx) + 'px'; drag.ghost.style.top = (y - drag.dy) + 'px';
     const tg = targetAt(x, y);
@@ -1098,13 +1201,14 @@ body.drag .fab{display:none}
     clearTimeout(press && press.timer);
     const p = press; press = null;
     if (!drag.on) return;
+    if (drag.col) return colEnd(x != null);
     cancelAnimationFrame(drag.raf);
     const tg = x != null ? targetAt(x, y) : null;
     drag.ghost.remove(); drag.ph.remove(); $$('.over').forEach(c => c.classList.remove('over'));
     document.body.classList.remove('drag');
     drag.on = false;
     setTimeout(() => { drag.moved = false; }, 50);
-    if (tg && p) drag.cal ? setDue(p.id, tg.dataset.date) : move(p.id, tg.dataset.col); else render();
+    if (tg && p) drag.cal ? setDue(p.id, tg.dataset.date) : move(p.id, tg.dataset.col, { x, y }); else render();
   }
 
   // ── the archive: every finished task, by year → month → day; «Вернуть» puts it back on today's list
@@ -1219,7 +1323,7 @@ body.drag .fab{display:none}
     }
     drawSteps(); render();
     const done = t.status === 'done' && was !== 'done';
-    if (done) haptic('ok');
+    if (done) { haptic('ok'); cheer('done', t); }
     run({ op: 'edit', id: t.id, steps: t.steps }, done ? 'Все части выполнены — задача готова!' : msg);
   }
   $('#stRow').addEventListener('click', e => {
@@ -1261,6 +1365,7 @@ body.drag .fab{display:none}
     }
     close();
     const p = run(body, rem ? '' : st === 'done' && was !== 'done' ? 'Готово!' : 'Сохранено');
+    if (st !== was && st !== 'todo') p.then(j => j && cheer(st, tasks.find(x => x.id === id) || t0));
     if (rem) p.then(j => j && run(rem, rem.at ? `Напомню: ${dayWord(rem.at.slice(0, 10))}, ${at}` : 'Напоминание убрано'));
   };
   $('#del').onclick = () => {

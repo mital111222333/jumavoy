@@ -17,7 +17,9 @@ Uzbekistan). Russian UI; task titles are often in Uzbek or Russian.
 - Spheres, the archive and full screen are under «⋮».
 
 ## The task board (**Доска** in the bottom menu)
-- A kanban in the look of «Мой день»: coloured column heads, tasks on a dotted line. A phone swipes the columns sideways.
+- A kanban in the look of «Мой день»: coloured column heads, tasks on a dotted line. A phone swipes the columns sideways (anywhere on the board).
+- The order of the columns is his own: hold a head or a tab and drag it sideways (kept on each device).
+- A started task shows its stage on the card and in the plate over the columns; a finished one is met with fireworks.
 - Planning horizons are the core idea: **Сегодня → Неделя → Месяц**, then **В процессе** and **Готово**.
   The horizon of an open task comes from its due date (overdue or today → Сегодня, until Sunday → Неделя,
   later or no date → Месяц); moving a card between horizons changes its date.

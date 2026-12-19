@@ -60,6 +60,8 @@ const ops = p => p.evaluate(() => __ops.filter(o => o.op !== 'list' && o.op !== 
 const colOf = (p, id) => p.evaluate(i => document.querySelector(`.card[data-id="${i}"]`)?.closest('.col')?.dataset.col || null, id);
 const center = (p, sel) => p.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 20) }; });
 const wait = ms => new Promise(r => setTimeout(r, ms));
+// the sideways scroll has come to rest
+const still = p => p.evaluate(async () => { const b = document.querySelector('.board'); let x = -1, n = 0; while (n < 8) { await new Promise(r => requestAnimationFrame(r)); n = b.scrollLeft === x ? n + 1 : 0; x = b.scrollLeft; } });
 const toCol = async (p, k) => { await p.evaluate(k => document.querySelector(`.col[data-col="${k}"]`).scrollIntoView({ inline: 'start' }), k); await wait(350); };
 const go = async (p, m) => { await p.evaluate(m => document.querySelector(m === 'board' ? '.nav [data-view=board]' : `#views [data-cm="${m}"]`).click(), m); await wait(150); };
 const menu = async (p, sel) => { await p.click('#menuBtn'); await wait(60); await p.click('#menu ' + sel); await wait(150); };
@@ -107,7 +109,7 @@ check('Месяц → Сегодня: the date becomes today', (await colOf(p, 3
 // a short swipe is a scroll, not a drag
 await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
 const n0 = (await ops(p)).length, c3 = await center(p, '.col[data-col="today"] .card');
-await touch('touchStart', c3.x, c3.y); await touch('touchMove', c3.x - 60, c3.y); await touch('touchEnd'); await wait(150);
+await touch('touchStart', c3.x, c3.y); await touch('touchMove', c3.x - 60, c3.y); await touch('touchEnd'); await still(p);
 check('a quick swipe does not move a card', (await ops(p)).length === n0);
 // quick add at the bottom of Сегодня
 await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
@@ -172,7 +174,8 @@ await shot(p, 'steps');
 await p.click('#steps [data-rm="4"]'); await wait(150);
 await p.click('#cancel'); await wait(100);
 const c6 = await p.$eval('.card[data-id="6"]', e => e.textContent.replace(/\s+/g, ' '));
-check('the card shows 1/4 · 25% and the next part', /1\/4 · 25%/.test(c6) && /Дальше: Narxlarni kelishish/.test(c6), c6);
+check('the card itself shows the stage: «Этап 2 из 4», 25%, its name', /Этап 2 из 4\s*25%\s*Narxlarni kelishish/.test(c6) && (await p.$$('.card[data-id="6"] .segs i')).length === 4, c6);
+check('…and so does the plate over the columns', /Этап 2 из 4: Narxlarni kelishish/.test(await p.$eval('#live [data-open="6"]', e => e.textContent)));
 await shot(p, 'steps-card');
 await p.tap('.card[data-id="6"] .t'); await wait(200);
 for (const i of [1, 2, 3]) { await p.click(`#steps [data-tick="${i}"]`); await wait(120); }
@@ -290,6 +293,28 @@ check('speed: dates are not formatted anew on every tap', made < 15, made + ' fo
 const kept = await f.evaluate(async () => { const x = document.querySelector('.grid'), n = __ops.length; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 300)); return __ops.length > n && x.isConnected; });
 check('speed: nothing new from the server — nothing is redrawn', kept); await f.close();
 
+// 19.12, evening: a swipe anywhere on the board, his own order of the columns, the salute
+const s = await page('dark'), sc = await s.createCDPSession(), tt = (type, x, y) => sc.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+for (const [n, y] of [['head', (await center(s, '.col-h')).y], ['card', (await center(s, '.col[data-col="today"] .card .cb')).y], ['empty place below', 640]]) {
+  await s.$eval('.board', b => { b.scrollLeft = 0; }); await still(s);
+  await tt('touchStart', 300, y); for (let i = 1; i <= 12; i++) { await tt('touchMove', 300 - i * 20, y); await wait(12); } await tt('touchEnd'); await still(s);
+  check('a swipe on the ' + n + ' turns the board', await s.$eval('.col[data-col="week"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3));
+}
+await s.$eval('.board', b => { b.scrollLeft = 0; }); await still(s);
+const names = p => p.$$eval('.col h2', h => h.map(x => x.textContent).join()), hd = await center(s, '.tab[data-col="doing"]');
+await tt('touchStart', hd.x, hd.y); await s.waitForSelector('.cg', { timeout: 2000 }).catch(() => {}); for (let i = 1; i <= 10; i++) { await tt('touchMove', hd.x - i * 21.5, hd.y); await wait(15); } await shot(s, 'cols-drag'); await tt('touchEnd'); await still(s);
+check('a tab is held and dragged: «В процессе» comes first', await names(s) === 'В процессе,Сегодня,Неделя,Месяц,Готово' && (await s.$$eval('.strip .tab', t => t.map(x => x.dataset.col).join())) === 'doing,today,week,month,done' && !(await s.$('.cg,.lift')), await names(s));
+check('dragging a column sends nothing to the server', !(await ops(s)).length);
+await shot(s, 'cols-done');
+await s.reload(); await s.waitForSelector('.card'); await wait(300); await still(s); check('…and it is remembered', (await names(s)).startsWith('В процессе,Сегодня'));
+await s.tap('.strip .tab[data-col="today"]'); await still(s); await s.tap('.card[data-id="2"] [data-chk]'); await wait(650); await shot(s, 'salute');
+check('done: fireworks and praise', !!(await s.$('canvas.fx')) && /Сегодня сделано: 2/.test(await s.$eval('.yay', e => e.textContent)), await s.$eval('.yay', e => e.textContent));
+await s.waitForFunction(() => !document.querySelector('.fx,.yay'), { timeout: 4000 }).catch(() => {}); check('…and they go away by themselves', !(await s.$('.fx,.yay')));
+await s.tap('.card[data-id="1"] .t'); await wait(150); await s.click('#segSt [data-v="doing"]'); await s.click('#edit .foot .btn'); await s.waitForSelector('.yay.go', { timeout: 2000 }).catch(() => {}); await wait(250); await shot(s, 'start');
+check('started: «Поехали!»', /Поехали/.test(await s.$eval('.yay.go', e => e.textContent).catch(() => '')));
+await s.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]); await toCol(s, 'doing'); await still(s); await s.tap('.card[data-id="4"] [data-chk]'); await wait(80);
+check('reduced motion: the words without fireworks', !!(await s.$('.yay:not(.go)')) && !(await s.$('canvas.fx'))); check('no page errors (evening)', !(await s.evaluate(() => __errors.length))); await s.evaluate(() => localStorage.clear()); await s.close();
+
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
 check('desktop: all five columns fit on the screen', await d.$$eval('.col', cs => cs.length === 5 && cs.every(c => c.getBoundingClientRect().right <= innerWidth)));
@@ -301,6 +326,9 @@ await d.mouse.up(); await wait(200);
 check('mouse drag → «Готово»', (await colOf(d, 4)) === 'done');
 check('the drop did not open the sheet', !(await d.$eval('#sheet', e => e.classList.contains('on'))));
 await shot(d, 'desktop');
+const hA = await center(d, '.col[data-col="done"] .col-h'), hB = await center(d, '.col[data-col="today"] .col-h');
+await d.mouse.move(hA.x, hA.y); await d.mouse.down(); for (let i = 1; i <= 10; i++) await d.mouse.move(hA.x + (hB.x - hA.x) * i / 10, hA.y); await d.mouse.up(); await wait(100);
+check('desktop: a column is dragged by its head', (await d.$$eval('.col', c => c.map(x => x.dataset.col).join())) === 'done,today,week,month,doing');
 await d.click('.card[data-id="6"] .t'); await wait(450);
 check('desktop: the sheet comes from the side', await d.$eval('#edit', f => { const r = f.getBoundingClientRect(); return r.right >= innerWidth - 1 && r.width < 500 && r.height >= innerHeight - 1; }));
 await shot(d, 'desktop-sheet');

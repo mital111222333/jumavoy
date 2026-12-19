@@ -2,6 +2,7 @@
 // В процессе / Готово), horizons by due date, tap-to-done, drag by mouse and by a finger (also onto the phone's tabs),
 // quick add per column, the card sheet, filters, the archive by month and year, desktop grid, dark theme.
 // 18.12: the calendar, «+» with the date in words, search, «Отменить», the reminder in the card, overdue → today, the agents' bot.
+// 19.12: the calendar is the home (year / month / week / day / tasks on one switch), «Мой день», the columns one under another.
 // telegram-web-app.js and the API are stubbed.
 //   npm i puppeteer-core@23 && node tests/tasks-board.e2e.mjs          (CHROME=<path to chrome>, screenshots → OUT or tmp)
 import puppeteer from 'puppeteer-core';
@@ -43,14 +44,14 @@ const MOCK = `(() => { window.__ops = []; window.__errors = []; addEventListener
     return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }); };
 })();`;
 const results = []; const check = (n, ok, info = '') => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + n + (info ? '  — ' + info : '')); };
-async function page(scheme, w = 390, h = 800, touch = true, fn = 'ai-bot') {
+async function page(scheme, w = 390, h = 800, touch = true, fn = 'ai-bot', hash = '#board') {
   const p = await browser.newPage();
   await p.setViewport({ width: w, height: h, isMobile: touch, hasTouch: touch, deviceScaleFactor: 2 });
   p.on('pageerror', e => console.log('  pageerror:', e.message));
   await p.setRequestInterception(true);
   p.on('request', r => r.url().startsWith('https://telegram.org/') ? r.respond({ status: 200, contentType: 'text/javascript', body: stub(scheme) }) : r.continue());
   await p.evaluateOnNewDocument(MOCK);
-  await p.goto('http://localhost:8771/tasks.html?api=' + encodeURIComponent('https://abc.supabase.co/functions/v1/' + fn));
+  await p.goto('http://localhost:8771/tasks.html?api=' + encodeURIComponent('https://abc.supabase.co/functions/v1/' + fn) + hash);
   await p.waitForSelector('.card');
   await wait(300); // the archive (op: history) arrives right after the board; the font loads
   return p;
@@ -59,6 +60,9 @@ const ops = p => p.evaluate(() => __ops.filter(o => o.op !== 'list' && o.op !== 
 const colOf = (p, id) => p.evaluate(i => document.querySelector(`.card[data-id="${i}"]`)?.closest('.col')?.dataset.col || null, id);
 const center = (p, sel) => p.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 20) }; });
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const toCol = async (p, k) => { await p.evaluate(k => document.querySelector(`.col[data-col="${k}"]`).scrollIntoView({ block: 'center' }), k); await wait(150); };
+const go = async (p, m) => { await p.evaluate(m => document.querySelector(`#views [data-cm="${m}"]`).click(), m); await wait(150); };
+const menu = async (p, sel) => { await p.click('#menuBtn'); await wait(60); await p.click('#menu ' + sel); await wait(150); };
 const shot = (p, n) => p.screenshot({ path: path.join(OUT, `board-${n}.png`) });
 
 // 1) phone, light theme
@@ -73,7 +77,8 @@ check('a far date sits under «Позже» in Месяц', await p.$eval('.col[
 const b1 = await p.$eval('.card[data-id="1"]', e => e.textContent);
 check('labels: urgent, overdue, description', /Срочно/.test(b1) && /просрочено/.test(b1) && !!(await p.$('.card[data-id="1"] .pill.late')) && !!(await p.$('.card[data-id="1"] [title="Есть описание"]')), b1.replace(/\s+/g, ' '));
 check('reminder badge', !!(await p.$('.card[data-id="3"] .m.rem')));
-check('columns swipe sideways (phone: one column ~ the screen)', await p.$eval('.board', b => b.scrollWidth > b.clientWidth * 3));
+check('phone: the columns go one under another, nothing sideways', await p.$eval('.board', b => b.scrollWidth <= b.clientWidth) && await p.$$eval('.col', c => c.every((x, i) => !i || x.offsetTop > c[i - 1].offsetTop)));
+check('«Готово» is folded at first', await p.$eval('.col[data-col="done"]', c => !c.querySelector('.card').offsetHeight));
 check('the column tabs on top, with counts', (await p.$$eval('.strip .tab', ts => ts.map(t => t.textContent))).join('|') === '2Сегодня|1Неделя|2Месяц|1В процессе|1Готово');
 check('all five tabs fit on the phone screen (each is a drop target)', await p.$$eval('.strip .tab', ts => ts.every(t => { const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1; })));
 // tap the circle → done
@@ -95,23 +100,23 @@ check('long press lifts the card', await fingerTo('.card[data-id="1"]', tabDoing
 check('finger drag onto the «В процессе» tab', (await colOf(p, 1)) === 'doing' && (await ops(p)).some(o => o.op === 'move' && o.id === 1 && o.status === 'doing'), 'now in ' + await colOf(p, 1));
 check('no ghost left', !(await p.$('.ghost')) && !(await p.$('.ph')));
 // Месяц → Сегодня sets the date to today: swipe to the month column, drag the card onto the «Сегодня» tab
-await p.evaluate(() => { const b = document.querySelector('.board'); b.scrollLeft = document.querySelector('.col[data-col="month"]').offsetLeft - 16; }); await wait(250);
+await toCol(p, 'month');
 await fingerTo('.card[data-id="3"]', await center(p, '.tab[data-col="today"]'));
 check('Месяц → Сегодня: the date becomes today', (await colOf(p, 3)) === 'today' && (await ops(p)).some(o => o.op === 'edit' && o.id === 3 && o.due === T && !o.status), JSON.stringify((await ops(p)).find(o => o.id === 3)));
 // a short swipe is a scroll, not a drag
-await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
+await p.evaluate(() => { document.querySelector('.board').scrollTop = 0; }); await wait(150);
 const n0 = (await ops(p)).length, c3 = await center(p, '.col[data-col="today"] .card');
 await touch('touchStart', c3.x, c3.y); await touch('touchMove', c3.x - 60, c3.y); await touch('touchEnd'); await wait(150);
 check('a quick swipe does not move a card', (await ops(p)).length === n0);
 // quick add at the bottom of Сегодня
-await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; });
+await p.evaluate(() => { document.querySelector('.board').scrollTop = 0; });
 await p.tap('.col[data-col="today"] [data-add]');
 await p.type('.composer textarea', 'Yangi mijoz bilan uchrashuv'); await p.keyboard.press('Enter'); await wait(200);
 check('quick add in Сегодня gets today\'s date', (await ops(p)).some(o => o.op === 'add' && o.title === 'Yangi mijoz bilan uchrashuv' && o.status === 'todo' && o.due === T) && await p.$$eval('.col[data-col="today"] .card', cs => cs.some(c => /Yangi mijoz/.test(c.textContent))));
 check('the composer stays open for the next card', !!(await p.$('.composer textarea')));
 await p.keyboard.press('Escape'); await wait(50);
 // open a card → sheet → «В процессе» + urgent → save
-await p.evaluate(() => { document.querySelector('.board').scrollLeft = document.querySelector('.col[data-col="week"]').offsetLeft - 16; }); await wait(250);
+await toCol(p, 'week');
 await p.tap('.card[data-id="6"] .t'); await wait(200);
 await shot(p, 'sheet');
 check('a tap opens the card', await p.$eval('#sheet', e => e.classList.contains('on')));
@@ -120,18 +125,18 @@ await p.click('#edit .btn'); await wait(150);
 const ed = (await ops(p)).find(o => o.op === 'edit' && o.id === 6);
 check('sheet saves status and priority', ed && ed.status === 'doing' && ed.priority === 2 && (await colOf(p, 6)) === 'doing', JSON.stringify(ed));
 // «Когда: Неделя» in the sheet sets the date to Sunday
-await p.evaluate(() => { document.querySelector('.board').scrollLeft = document.querySelector('.col[data-col="month"]').offsetLeft - 16; }); await wait(250);
+await toCol(p, 'month');
 await p.tap('.card[data-id="8"] .t'); await wait(200);
 await p.click('#segSt [data-v="week"]');
 check('«Когда» sets the date', (await p.$eval('#edit [name=due]', e => e.value)) === WE);
 await p.click('#edit .btn'); await wait(150);
 check('…and the card moves to Неделя', (await colOf(p, 8)) === 'week' && (await ops(p)).some(o => o.op === 'edit' && o.id === 8 && o.due === WE && !o.status));
 // filters
-await p.tap('.chip[data-f="family"]'); await wait(80);
+await menu(p, '.chip[data-f="family"]');
 check('sphere filter', (await p.$$eval('.card', cs => cs.length)) === 1);
-await p.tap('.chip[data-f=""]'); await wait(50);
+check('the filter is named under the title', /Семья/.test(await p.$eval('#flt', e => e.textContent))); await p.tap('#flt .chip'); await wait(50);
 // the archive
-await p.tap('[data-view="archive"]'); await wait(120);
+await menu(p, '[data-view="archive"]');
 await shot(p, 'archive');
 const months = await p.$$eval('#months .mo', ms => ms.map(m => m.textContent));
 check('archive: «Весь год», then this month marked «идёт»', /Весь \d{4} год/.test(months[0]) && /идёт/.test(months[1]), months.join(' | '));
@@ -143,10 +148,10 @@ check('«Вернуть» puts it back on today', (await ops(p)).some(o => o.op 
 await p.tap('#years [data-y="' + T.slice(0, 4) + '"]').catch(() => {}); await wait(80);
 await p.type('#aq', 'agent'); await wait(80);
 check('archive search', /Найдено: 1/.test(await p.$eval('#arcMain h2', e => e.textContent)), await p.$eval('#arcMain h2', e => e.textContent));
-await p.tap('[data-view="board"]'); await wait(80);
+await go(p, 'board');
 check('the returned task is on the board, today', (await colOf(p, 7)) === 'today');
 // the parts of a task (подзадачи): split into 4, tick one → 25 % done, 75 % left; all four → the task is done
-await p.evaluate(() => { document.querySelector('.board').scrollLeft = document.querySelector('.col[data-col="doing"]').offsetLeft - 16; }); await wait(250);
+await toCol(p, 'doing');
 await p.tap('.card[data-id="6"] .t'); await wait(200);
 check('parts: «Разделить на» shown for a task without parts', await p.$eval('#split', e => !e.hidden));
 await p.click('#split [data-n="4"]'); await wait(150);
@@ -180,7 +185,7 @@ const n = await page('light');
 const lastOp = async (p, op) => (await ops(p)).filter(o => o.op === op).at(-1);
 const say = p => p.$eval('#toast', e => e.textContent);
 const undoTap = async p => { await p.evaluate(() => document.querySelector('#toast button').click()); await wait(150); };
-check('one menu below: Задачи, Кошелёк, Итоги, Память — all on the screen', await n.$$eval('.nav a', as => as.length === 4 && as.every(a => { const r = a.getBoundingClientRect(); return r.width > 40 && r.right <= innerWidth && r.bottom <= innerHeight; })));
+check('one menu below: Календарь, Мой день, Кошелёк, Итоги, Память — all on the screen', await n.$$eval('.nav a,.nav button', as => as.length === 5 && as.every(a => { const r = a.getBoundingClientRect(); return r.width > 40 && r.right <= innerWidth && r.bottom <= innerHeight; })));
 await n.tap('.card[data-id="2"] [data-chk]'); await wait(150);
 check('«Отменить» after «готово» is offered', /Отменить/.test(await say(n)));
 await undoTap(n);
@@ -211,10 +216,10 @@ check('no connection: the card returns to its place', (await colOf(n, 2)) === 't
 await n.evaluate(() => { __fail = false; });
 // search
 await n.tap('#findBtn'); await n.type('#q', 'hisobot'); await wait(150);
-check('search over the board', (await n.$$eval('.card:not(.done)', c => c.map(x => x.dataset.id))).join() === '4' && await n.$eval('.board', b => b.scrollLeft > 100));
+check('search over the board', (await n.$$eval('.card:not(.done)', c => c.map(x => x.dataset.id))).join() === '4' && await n.$eval('.card[data-id="4"]', e => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 50; }));
 await n.tap('#findBtn'); await wait(80); check('search off: everything is back', (await n.$$eval('.card', c => c.length)) > 6);
 // the calendar
-await n.tap('[data-view="calendar"]'); await wait(200);
+await n.tap('.nav [data-view="calendar"]'); await wait(200);
 await shot(n, 'new-calendar');
 const cnt = d => n.$eval(`.dc[data-date="${d}"] .cnt`, e => e.textContent).catch(() => '');
 check('calendar: today is chosen, with its list', await n.$eval(`.dc[data-date="${T}"]`, e => e.classList.contains('sel') && e.classList.contains('today')) && (await n.$$('.cal-day > .card')).length > 1);
@@ -228,14 +233,29 @@ check('adding on that day', (await lastOp(n, 'add')).due === TOM && (await lastO
 await n.keyboard.press('Escape'); await wait(60);
 // a finger drags a card without a date onto a day
 const cd = await n.createCDPSession(), tch = (type, x, y) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-await n.$eval('.tray .card[data-id="3"]', e => e.scrollIntoView({ block: 'center' })); await wait(150);
+check('a task with only a reminder stands on the day of the reminder', !(await n.$('.tray .card[data-id="3"]')));
+const free = await n.$$eval('.tray .card', c => +c.find(x => /без даты/.test(x.textContent)).dataset.id);
+await n.$eval(`.tray .card[data-id="${free}"]`, e => e.scrollIntoView({ block: 'center' })); await wait(150);
 const far = await n.$$eval('.dc:not(.past):not(.today)', d => d.at(-1).dataset.date);
-const A = await center(n, '.tray .card[data-id="3"]'), B = await center(n, `.dc[data-date="${far}"]`);
+const A = await center(n, `.tray .card[data-id="${free}"]`), B = await center(n, `.dc[data-date="${far}"]`);
 await tch('touchStart', A.x, A.y); await wait(350); for (let i = 1; i <= 8; i++) { await tch('touchMove', A.x + (B.x - A.x) * i / 8, A.y + (B.y - A.y) * i / 8); await wait(20); } await wait(40); await tch('touchEnd'); await wait(200);
-check('a card without a date is dragged onto a day', (await lastOp(n, 'edit')).id === 3 && (await lastOp(n, 'edit')).due === far, JSON.stringify(await lastOp(n, 'edit')));
-await n.tap('[data-sh="1"]'); await wait(100); const h2 = await n.$eval('.cal-h h2', e => e.textContent); await n.tap('[data-now]'); await wait(100);
-check('next month and back to today', h2 !== await n.$eval('.cal-h h2', e => e.textContent) && await n.$eval(`.dc[data-date="${T}"]`, e => e.classList.contains('sel')), h2);
-await n.tap('[data-cm="week"]'); await wait(100); check('the week: seven days', (await n.$$('.dc')).length === 7); await shot(n, 'new-week'); await n.tap('[data-cm="month"]'); await wait(100);
+check('a card without a date is dragged onto a day', (await lastOp(n, 'edit')).id === free && (await lastOp(n, 'edit')).due === far, JSON.stringify(await lastOp(n, 'edit')));
+const swipe = async (x, y, dx, dy) => { await tch('touchStart', x, y); for (let i = 1; i <= 4; i++) await tch('touchMove', x + dx * i / 4, y + dy * i / 4); await tch('touchEnd'); await wait(450); };
+await swipe(300, 250, -160, 0); const h2 = await n.$eval('#ttl', e => e.textContent); await n.tap('#nowBtn'); await wait(100);
+check('a swipe: next month, and back to today', h2 !== await n.$eval('#ttl', e => e.textContent) && await n.$eval(`.dc[data-date="${T}"]`, e => e.classList.contains('sel')), h2);
+await swipe(200, 330, 0, -120); check('a swipe up: the month folds into the week, day by day', (await n.$$('.dc')).length === 7 && (await n.$$('.wkd')).length === 7); await shot(n, 'new-week');
+await n.tap('[data-pull]'); await wait(100); check('…and the handle opens the month', (await n.$$('.dc')).length >= 28);
+// the year
+await n.tap('#views [data-cm="year"]'); await wait(150); await shot(n, 'new-year');
+check('the year: twelve months fit in width, this one is marked', (await n.$$('.ym')).length === 12 && await n.$$eval('.ym', m => m.every(x => x.getBoundingClientRect().right <= innerWidth && x.scrollWidth <= x.clientWidth + 1)) && await n.$eval('.ym.cur', (e, m) => e.dataset.ym === m, T.slice(0, 7)) && (await n.$$('.ym .td')).length === 1);
+const other = T.slice(5, 7) === '02' ? ['03', 'Март'] : ['02', 'Февраль'];
+await n.tap(`.ym[data-ym$="-${other[0]}"]`); await wait(150); check('a tap on a month opens it', (await n.$eval('#ttl', e => e.textContent)).startsWith(other[1])); await n.tap('#nowBtn'); await wait(100);
+// the day by hours
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(80); await n.tap('#views [data-cm="day"]'); await wait(150); await shot(n, 'new-day');
+check('the day: 24 hours, the tasks without an hour on top', (await n.$$('.hr')).length === 24 && /Ombor/.test(await n.$eval('.alld', e => e.textContent)));
+await n.$eval('.hr[data-h="16"]', e => e.scrollIntoView({ block: 'center' })); await n.tap('.hr[data-h="16"] .slot'); await wait(120); await n.type('#qt', 'Bozorga borish'); await n.click('#qa .foot .btn'); await wait(150);
+check('a tap on an hour: a task at that hour', (await lastOp(n, 'add')).at === TOM + 'T16:00' && (await lastOp(n, 'add')).due === TOM, JSON.stringify(await lastOp(n, 'add')));
+await n.tap('#views [data-cm="month"]'); await wait(100);
 // the reminder in the card
 const openCal6 = async () => { await n.$eval('.cal-day > .card[data-id="6"]', e => e.scrollIntoView({ block: 'center' })); await wait(80); await n.tap('.cal-day > .card[data-id="6"] .t'); await wait(150); };
 await n.tap(`.dc[data-date="${TOM}"]`); await wait(100); await openCal6();
@@ -247,14 +267,19 @@ await openCal6(); await n.click('#del'); await wait(200);
 check('deleted at once, with «Отменить»', !(await n.$('.card[data-id="6"]')) && /Отменить/.test(await say(n)));
 await undoTap(n); await wait(100); check('…the card is back', (await lastOp(n, 'undo')).undo === 77 && !!(await n.$('.card[data-id="6"]')));
 // the archive opens a card and has a chart
-await n.tap('[data-view="archive"]'); await wait(150);
+await menu(n, '[data-view="archive"]');
 check('archive: the chart by days', (await n.$$('.abars button')).length >= 28 && await n.$eval(`[data-bar="${T}"]`, e => !e.classList.contains('z')));
 await shot(n, 'new-archive'); await n.tap('#arcMain .arow .at'); await wait(150);
 check('archive: a tap opens the card', await n.$eval('#sheet', e => e.classList.contains('on'))); await n.click('#cancel');
+// «Мой день»
+await n.tap('.nav [data-view="my"]'); await wait(200); await shot(n, 'new-my');
+check('my day: the count, the overdue, the tasks of today', /из/.test(await n.$eval('.hero', e => e.textContent)) && !!(await n.$('.my [data-late]')) && !!(await n.$('.my .card[data-id="2"]')) && !(await n.$('.my .card[data-id="8"]')));
+await n.tap('.my .card[data-id="2"] [data-chk]'); await wait(200); check('my day: a tick', (await lastOp(n, 'move')).id === 2 && !(await n.$('.my .card[data-id="2"]')));
+await n.tap('.my .card[data-id="1"] .t'); await wait(150); check('my day: a tap opens the card', await n.$eval('#sheet', e => e.classList.contains('on'))); await n.click('#cancel');
 check('no page errors (new)', !(await n.evaluate(() => __errors.length)), (await n.evaluate(() => __errors.join('; '))));
 // the agents' bot: no results / memory, nothing its server cannot do
 const g = await page('light', 390, 800, true, 'team-bot');
-check('agents: only their pages', (await g.$$eval('.nav a', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()))).join() === 'Задачи,Кошелёк' && !(await g.$('[data-late]')));
+check('agents: only their pages', (await g.$$eval('.nav a,.nav button', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()))).join() === 'Календарь,Мой день,Кошелёк' && !(await g.$('[data-late]')));
 await g.tap('#fab'); await wait(100); await g.type('#qt', 'встреча завтра в 10:00'); await g.click('#qa .foot .btn'); await wait(150);
 check('agents: the time stays in the words (no reminder there)', (await lastOp(g, 'add')).title === 'встреча в 10:00' && (await lastOp(g, 'add')).due === TOM && !(await lastOp(g, 'add')).at, JSON.stringify(await lastOp(g, 'add')));
 await g.tap('.card[data-id="2"] .t'); await wait(150); check('agents: no reminder field', await g.$eval('#remRow', e => e.hidden));
@@ -262,7 +287,7 @@ await g.tap('.card[data-id="2"] .t'); await wait(150); check('agents: no reminde
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
 check('desktop: all five columns fit on the screen', await d.$$eval('.col', cs => cs.length === 5 && cs.every(c => c.getBoundingClientRect().right <= innerWidth)));
-check('desktop: the full screen button', await d.$eval('#fs', b => !b.hidden));
+await d.click('#menuBtn'); check('desktop: the full screen button', await d.$eval('#fs', b => !b.hidden && b.offsetHeight > 0)); await d.keyboard.press('Escape');
 const a = await center(d, '.card[data-id="4"]'), b = await d.$eval('.col[data-col="done"] .list', e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 40 }; });
 await d.mouse.move(a.x, a.y); await d.mouse.down();
 for (let i = 1; i <= 10; i++) await d.mouse.move(a.x + (b.x - a.x) * i / 10, a.y + (b.y - a.y) * i / 10);
@@ -274,10 +299,10 @@ await d.click('.card[data-id="6"] .t'); await wait(450);
 check('desktop: the sheet comes from the side', await d.$eval('#edit', f => { const r = f.getBoundingClientRect(); return r.right >= innerWidth - 1 && r.width < 500 && r.height >= innerHeight - 1; }));
 await shot(d, 'desktop-sheet');
 await d.keyboard.press('Escape');
-await d.click('[data-view="archive"]'); await wait(100);
+await menu(d, '[data-view="archive"]');
 await shot(d, 'desktop-archive');
 
-await d.click('[data-view="calendar"]'); await wait(200);
+await go(d, 'month');
 await shot(d, 'new-desktop-calendar');
 check('desktop calendar: titles inside the days, the list beside', (await d.$$('.ev[data-id]')).length >= 3 && await d.$eval('.cal-day', e => e.getBoundingClientRect().left > 900 && e.getBoundingClientRect().right <= innerWidth));
 const ea = await center(d, '.ev[data-id="6"]'), eb = await center(d, `.dc[data-date="${T}"]`);
@@ -289,9 +314,15 @@ check('no page errors (desktop)', !(await d.evaluate(() => __errors.length)));
 const k = await page('dark');
 check('dark theme', await k.evaluate(() => document.documentElement.classList.contains('dark')));
 await shot(k, 'dark');
-await k.tap('[data-view="calendar"]'); await wait(150); await shot(k, 'new-dark-calendar');
+await k.close();
+// the home is the month; the list under it is today's
+const c = await page('dark', 390, 800, true, 'ai-bot', ''); check('opens on the month, today chosen', (await c.$$('.dc')).length >= 28 && await c.$eval('.dc.sel', (e, t) => e.dataset.date === t, T)); await shot(c, 'new-dark-calendar');
+for (const m of ['year', 'week', 'day']) { await go(c, m); await shot(c, 'dark-' + m); }
+await c.click('#menuBtn'); await shot(c, 'dark-menu'); await c.keyboard.press('Escape');
+const my = await page('dark', 390, 800, true, 'ai-bot', '#my'); await shot(my, 'dark-my');
+const nar = await page('dark', 320, 620, true, 'ai-bot', ''); check('a narrow phone: the switch and the menu fit', await nar.$$eval('#views button,.nav a,.nav button', b => b.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && x.scrollWidth <= x.clientWidth + 1; }))); await shot(nar, 'dark-narrow');
 const kd = await page('dark', 1440, 860, false);
-await shot(kd, 'desktop-dark');
+await shot(kd, 'desktop-dark'); for (const m of ['year', 'month', 'week', 'day']) { await go(kd, m); await shot(kd, 'desktop-dark-' + m); } await kd.click('.nav [data-view="my"]'); await wait(150); await shot(kd, 'desktop-dark-my');
 
 await browser.close(); srv.close();
 const bad = results.filter(x => !x).length;

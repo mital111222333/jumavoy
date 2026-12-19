@@ -11,12 +11,13 @@ Uzbekistan). Russian UI; task titles are often in Uzbek or Russian.
   every column visible at once.
 
 ## The calendar (the home of `tasks.html`, 19.12.2026)
-- Looks like the calendar of the owner's phone: black and orange, one switch **Год / Месяц / Неделя / День / Задачи**.
-  It opens on the month with the list of the chosen day; «Задачи» is the board below.
-- **Мой день** (bottom menu) is today as a timeline: overdue, all day, morning, day, evening, in progress, done.
+- Looks like the calendar of the owner's phone: black and orange, one switch **Год / Месяц / Неделя / День**.
+  It opens on the month with the list of the chosen day.
+- **День** opens **Мой день**: today as a timeline: overdue, all day, morning, day, evening, in progress, done.
 - Spheres, the archive and full screen are under «⋮».
 
-## The task board
+## The task board (**Доска** in the bottom menu)
+- A kanban in the look of «Мой день»: coloured column heads, tasks on a dotted line. A phone swipes the columns sideways.
 - Planning horizons are the core idea: **Сегодня → Неделя → Месяц**, then **В процессе** and **Готово**.
   The horizon of an open task comes from its due date (overdue or today → Сегодня, until Sunday → Неделя,
   later or no date → Месяц); moving a card between horizons changes its date.

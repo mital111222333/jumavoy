@@ -2,7 +2,7 @@
 // В процессе / Готово), horizons by due date, tap-to-done, drag by mouse and by a finger (also onto the phone's tabs),
 // quick add per column, the card sheet, filters, the archive by month and year, desktop grid, dark theme.
 // 18.12: the calendar, «+» with the date in words, search, «Отменить», the reminder in the card, overdue → today, the agents' bot.
-// 19.12: the calendar is the home (year / month / week / day / tasks on one switch), «Мой день», the columns one under another.
+// 19.12: the calendar is the home (year / month / week / day on one switch), «День» is «Мой день»; the board is a page of its own again («Доска»), swiped sideways.
 // telegram-web-app.js and the API are stubbed.
 //   npm i puppeteer-core@23 && node tests/tasks-board.e2e.mjs          (CHROME=<path to chrome>, screenshots → OUT or tmp)
 import puppeteer from 'puppeteer-core';
@@ -60,8 +60,8 @@ const ops = p => p.evaluate(() => __ops.filter(o => o.op !== 'list' && o.op !== 
 const colOf = (p, id) => p.evaluate(i => document.querySelector(`.card[data-id="${i}"]`)?.closest('.col')?.dataset.col || null, id);
 const center = (p, sel) => p.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 20) }; });
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const toCol = async (p, k) => { await p.evaluate(k => document.querySelector(`.col[data-col="${k}"]`).scrollIntoView({ block: 'center' }), k); await wait(150); };
-const go = async (p, m) => { await p.evaluate(m => document.querySelector(`#views [data-cm="${m}"]`).click(), m); await wait(150); };
+const toCol = async (p, k) => { await p.evaluate(k => document.querySelector(`.col[data-col="${k}"]`).scrollIntoView({ inline: 'start' }), k); await wait(350); };
+const go = async (p, m) => { await p.evaluate(m => document.querySelector(m === 'board' ? '.nav [data-view=board]' : `#views [data-cm="${m}"]`).click(), m); await wait(150); };
 const menu = async (p, sel) => { await p.click('#menuBtn'); await wait(60); await p.click('#menu ' + sel); await wait(150); };
 const shot = (p, n) => p.screenshot({ path: path.join(OUT, `board-${n}.png`) });
 
@@ -77,10 +77,11 @@ check('a far date sits under «Позже» in Месяц', await p.$eval('.col[
 const b1 = await p.$eval('.card[data-id="1"]', e => e.textContent);
 check('labels: urgent, overdue, description', /Срочно/.test(b1) && /просрочено/.test(b1) && !!(await p.$('.card[data-id="1"] .pill.late')) && !!(await p.$('.card[data-id="1"] [title="Есть описание"]')), b1.replace(/\s+/g, ' '));
 check('reminder badge', !!(await p.$('.card[data-id="3"] .m.rem')));
-check('phone: the columns go one under another, nothing sideways', await p.$eval('.board', b => b.scrollWidth <= b.clientWidth) && await p.$$eval('.col', c => c.every((x, i) => !i || x.offsetTop > c[i - 1].offsetTop)));
-check('«Готово» is folded at first', await p.$eval('.col[data-col="done"]', c => !c.querySelector('.card').offsetHeight));
+check('phone: the columns stand side by side, the next one peeks in, the page itself does not move', await p.$eval('.board', b => b.scrollWidth > b.clientWidth * 3 && document.documentElement.scrollWidth <= innerWidth) && await p.$$eval('.col', c => c.every((x, i) => !i || x.offsetLeft > c[i - 1].offsetLeft) && c[1].getBoundingClientRect().left < innerWidth - 10));
 check('the column tabs on top, with counts', (await p.$$eval('.strip .tab', ts => ts.map(t => t.textContent))).join('|') === '2Сегодня|1Неделя|2Месяц|1В процессе|1Готово');
 check('all five tabs fit on the phone screen (each is a drop target)', await p.$$eval('.strip .tab', ts => ts.every(t => { const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1; })));
+await p.tap('.strip .tab[data-col="doing"]'); await p.waitForFunction(() => document.querySelector('.tab.on')?.dataset.col === 'doing' && Math.abs(document.querySelector('.col[data-col=doing]').getBoundingClientRect().left - 16) < 3, { timeout: 3000 }).catch(() => {});
+check('a tap on a tab goes to its column', await p.$eval('.col[data-col="doing"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3)); await toCol(p, 'today');
 // tap the circle → done
 await p.tap('.card[data-id="2"] [data-chk]'); await wait(150);
 check('tap the circle → done', (await colOf(p, 2)) === 'done' && (await ops(p)).some(o => o.op === 'move' && o.id === 2 && o.status === 'done'));
@@ -104,12 +105,12 @@ await toCol(p, 'month');
 await fingerTo('.card[data-id="3"]', await center(p, '.tab[data-col="today"]'));
 check('Месяц → Сегодня: the date becomes today', (await colOf(p, 3)) === 'today' && (await ops(p)).some(o => o.op === 'edit' && o.id === 3 && o.due === T && !o.status), JSON.stringify((await ops(p)).find(o => o.id === 3)));
 // a short swipe is a scroll, not a drag
-await p.evaluate(() => { document.querySelector('.board').scrollTop = 0; }); await wait(150);
+await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
 const n0 = (await ops(p)).length, c3 = await center(p, '.col[data-col="today"] .card');
 await touch('touchStart', c3.x, c3.y); await touch('touchMove', c3.x - 60, c3.y); await touch('touchEnd'); await wait(150);
 check('a quick swipe does not move a card', (await ops(p)).length === n0);
 // quick add at the bottom of Сегодня
-await p.evaluate(() => { document.querySelector('.board').scrollTop = 0; });
+await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
 await p.tap('.col[data-col="today"] [data-add]');
 await p.type('.composer textarea', 'Yangi mijoz bilan uchrashuv'); await p.keyboard.press('Enter'); await wait(200);
 check('quick add in Сегодня gets today\'s date', (await ops(p)).some(o => o.op === 'add' && o.title === 'Yangi mijoz bilan uchrashuv' && o.status === 'todo' && o.due === T) && await p.$$eval('.col[data-col="today"] .card', cs => cs.some(c => /Yangi mijoz/.test(c.textContent))));
@@ -185,7 +186,7 @@ const n = await page('light');
 const lastOp = async (p, op) => (await ops(p)).filter(o => o.op === op).at(-1);
 const say = p => p.$eval('#toast', e => e.textContent);
 const undoTap = async p => { await p.evaluate(() => document.querySelector('#toast button').click()); await wait(150); };
-check('one menu below: Календарь, Мой день, Кошелёк, Итоги, Память — all on the screen', await n.$$eval('.nav a,.nav button', as => as.length === 5 && as.every(a => { const r = a.getBoundingClientRect(); return r.width > 40 && r.right <= innerWidth && r.bottom <= innerHeight; })));
+check('one menu below: Календарь, Доска, Кошелёк, Итоги, Память — all on the screen', await n.$$eval('.nav a,.nav button', as => as.length === 5 && as.every(a => { const r = a.getBoundingClientRect(); return r.width > 40 && r.right <= innerWidth && r.bottom <= innerHeight; })));
 await n.tap('.card[data-id="2"] [data-chk]'); await wait(150);
 check('«Отменить» after «готово» is offered', /Отменить/.test(await say(n)));
 await undoTap(n);
@@ -216,7 +217,7 @@ check('no connection: the card returns to its place', (await colOf(n, 2)) === 't
 await n.evaluate(() => { __fail = false; });
 // search
 await n.tap('#findBtn'); await n.type('#q', 'hisobot'); await wait(150);
-check('search over the board', (await n.$$eval('.card:not(.done)', c => c.map(x => x.dataset.id))).join() === '4' && await n.$eval('.card[data-id="4"]', e => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 50; }));
+check('search over the board', (await n.$$eval('.card:not(.done)', c => c.map(x => x.dataset.id))).join() === '4' && await n.$eval('.card[data-id="4"]', e => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 50 && r.left >= 0 && r.right <= innerWidth; }));
 await n.tap('#findBtn'); await wait(80); check('search off: everything is back', (await n.$$eval('.card', c => c.length)) > 6);
 // the calendar
 await n.tap('.nav [data-view="calendar"]'); await wait(200);
@@ -250,11 +251,9 @@ await n.tap('#views [data-cm="year"]'); await wait(150); await shot(n, 'new-year
 check('the year: twelve months fit in width, this one is marked', (await n.$$('.ym')).length === 12 && await n.$$eval('.ym', m => m.every(x => x.getBoundingClientRect().right <= innerWidth && x.scrollWidth <= x.clientWidth + 1)) && await n.$eval('.ym.cur', (e, m) => e.dataset.ym === m, T.slice(0, 7)) && (await n.$$('.ym .td')).length === 1);
 const other = T.slice(5, 7) === '02' ? ['03', 'Март'] : ['02', 'Февраль'];
 await n.tap(`.ym[data-ym$="-${other[0]}"]`); await wait(150); check('a tap on a month opens it', (await n.$eval('#ttl', e => e.textContent)).startsWith(other[1])); await n.tap('#nowBtn'); await wait(100);
-// the day by hours
-await n.tap(`.dc[data-date="${TOM}"]`); await wait(80); await n.tap('#views [data-cm="day"]'); await wait(150); await shot(n, 'new-day');
-check('the day: 24 hours, the tasks without an hour on top', (await n.$$('.hr')).length === 24 && /Ombor/.test(await n.$eval('.alld', e => e.textContent)));
-await n.$eval('.hr[data-h="16"]', e => e.scrollIntoView({ block: 'center' })); await n.tap('.hr[data-h="16"] .slot'); await wait(120); await n.type('#qt', 'Bozorga borish'); await n.click('#qa .foot .btn'); await wait(150);
-check('a tap on an hour: a task at that hour', (await lastOp(n, 'add')).at === TOM + 'T16:00' && (await lastOp(n, 'add')).due === TOM, JSON.stringify(await lastOp(n, 'add')));
+// «День» is «Мой день»: today, with the switch to go back
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(80); await n.tap('#views [data-cm="day"]'); await wait(150);
+check('«День» opens «Мой день»', (await n.$eval('#ttl', e => e.textContent)) === 'Мой день' && !!(await n.$('.my .hero')) && (await n.$eval('#views [aria-pressed="true"]', e => e.textContent)) === 'День' && (await n.$eval('.nav [aria-pressed="true"]', e => e.textContent)) === 'Календарь');
 await n.tap('#views [data-cm="month"]'); await wait(100);
 // the reminder in the card
 const openCal6 = async () => { await n.$eval('.cal-day > .card[data-id="6"]', e => e.scrollIntoView({ block: 'center' })); await wait(80); await n.tap('.cal-day > .card[data-id="6"] .t'); await wait(150); };
@@ -272,17 +271,24 @@ check('archive: the chart by days', (await n.$$('.abars button')).length >= 28 &
 await shot(n, 'new-archive'); await n.tap('#arcMain .arow .at'); await wait(150);
 check('archive: a tap opens the card', await n.$eval('#sheet', e => e.classList.contains('on'))); await n.click('#cancel');
 // «Мой день»
-await n.tap('.nav [data-view="my"]'); await wait(200); await shot(n, 'new-my');
+await go(n, 'day'); await wait(200); await shot(n, 'new-my');
 check('my day: the count, the overdue, the tasks of today', /из/.test(await n.$eval('.hero', e => e.textContent)) && !!(await n.$('.my [data-late]')) && !!(await n.$('.my .card[data-id="2"]')) && !(await n.$('.my .card[data-id="8"]')));
 await n.tap('.my .card[data-id="2"] [data-chk]'); await wait(200); check('my day: a tick', (await lastOp(n, 'move')).id === 2 && !(await n.$('.my .card[data-id="2"]')));
 await n.tap('.my .card[data-id="1"] .t'); await wait(150); check('my day: a tap opens the card', await n.$eval('#sheet', e => e.classList.contains('on'))); await n.click('#cancel');
 check('no page errors (new)', !(await n.evaluate(() => __errors.length)), (await n.evaluate(() => __errors.join('; '))));
 // the agents' bot: no results / memory, nothing its server cannot do
 const g = await page('light', 390, 800, true, 'team-bot');
-check('agents: only their pages', (await g.$$eval('.nav a,.nav button', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()))).join() === 'Календарь,Мой день,Кошелёк' && !(await g.$('[data-late]')));
+check('agents: only their pages', (await g.$$eval('.nav a,.nav button', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()))).join() === 'Календарь,Доска,Кошелёк' && !(await g.$('[data-late]')));
 await g.tap('#fab'); await wait(100); await g.type('#qt', 'встреча завтра в 10:00'); await g.click('#qa .foot .btn'); await wait(150);
 check('agents: the time stays in the words (no reminder there)', (await lastOp(g, 'add')).title === 'встреча в 10:00' && (await lastOp(g, 'add')).due === TOM && !(await lastOp(g, 'add')).at, JSON.stringify(await lastOp(g, 'add')));
 await g.tap('.card[data-id="2"] .t'); await wait(150); check('agents: no reminder field', await g.$eval('#remRow', e => e.hidden));
+
+// a full phone: a tap makes no date formatters by the hundred (it froze for 1–2 s), the same answer does not redraw
+const f = await page('dark', 390, 800, true, 'ai-bot', '');
+const made = await f.evaluate(async () => { const O = Intl.DateTimeFormat; let k = 0; Intl.DateTimeFormat = new Proxy(O, { construct(t, a) { k++; return new t(...a); } }); for (const m of ['year', 'week', 'month', 'day', 'month']) document.querySelector(`#views [data-cm="${m}"]`).click(); Intl.DateTimeFormat = O; return k; });
+check('speed: dates are not formatted anew on every tap', made < 15, made + ' formatters in 5 taps');
+const kept = await f.evaluate(async () => { const x = document.querySelector('.grid'), n = __ops.length; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 300)); return __ops.length > n && x.isConnected; });
+check('speed: nothing new from the server — nothing is redrawn', kept); await f.close();
 
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
@@ -322,7 +328,7 @@ await c.click('#menuBtn'); await shot(c, 'dark-menu'); await c.keyboard.press('E
 const my = await page('dark', 390, 800, true, 'ai-bot', '#my'); await shot(my, 'dark-my');
 const nar = await page('dark', 320, 620, true, 'ai-bot', ''); check('a narrow phone: the switch and the menu fit', await nar.$$eval('#views button,.nav a,.nav button', b => b.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && x.scrollWidth <= x.clientWidth + 1; }))); await shot(nar, 'dark-narrow');
 const kd = await page('dark', 1440, 860, false);
-await shot(kd, 'desktop-dark'); for (const m of ['year', 'month', 'week', 'day']) { await go(kd, m); await shot(kd, 'desktop-dark-' + m); } await kd.click('.nav [data-view="my"]'); await wait(150); await shot(kd, 'desktop-dark-my');
+await shot(kd, 'desktop-dark'); for (const m of ['year', 'month', 'week', 'day']) { await go(kd, m); await shot(kd, 'desktop-dark-' + m); } 
 
 await browser.close(); srv.close();
 const bad = results.filter(x => !x).length;

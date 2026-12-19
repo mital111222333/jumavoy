@@ -149,7 +149,7 @@ check('search finds an old record with its year', (await x.$$('.it')).length ===
 for (const f of ['wallet.html', 'tasks.html']) { const a = await page('light', f, { app: true, clean: true }); await wait(400); const t = await a.evaluate(() => document.body.innerText), o = await a.evaluate(() => __ops[0]); check(`the app opens ${f}`, !/Откройте/.test(t) && o && o._app && o._app.chat === '111', JSON.stringify(o)); await a.close(); }
 // the agents' bot
 const g = await page('light', 'wallet.html', { fn: 'team-bot', clean: true }); await g.waitForSelector('.it');
-check('agents: no limits, no results / memory', (await g.$$eval('#tabs button', bs => bs.filter(b => b.offsetWidth).map(b => b.textContent))).join() === 'Записи,Анализ' && (await g.$$eval('.nav a', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()).join())) === 'Календарь,Мой день,Кошелёк');
+check('agents: no limits, no results / memory', (await g.$$eval('#tabs button', bs => bs.filter(b => b.offsetWidth).map(b => b.textContent))).join() === 'Записи,Анализ' && (await g.$$eval('.nav a', as => as.filter(a => a.offsetWidth).map(a => a.textContent.trim()).join())) === 'Календарь,Доска,Кошелёк');
 check('no page errors (new)', !(await x.evaluate(() => __errors.length)) && !(await g.evaluate(() => __errors.length)));
 // a computer: the analysis and the history side by side
 const w = await page('light', 'wallet.html', { w: 1440, clean: true }); await w.waitForSelector('.it'); await wait(200); await w.screenshot({ path: OUT + '/wallet-desktop.png' });

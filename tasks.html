@@ -14,15 +14,15 @@
      button that understands «завтра в 10:00 !», search, «Отменить» after every move, the reminder inside the card, overdue →
      today in one tap, one bottom menu with the wallet, results and memory. What the server cannot do yet (the agents' bot) is
      hidden: see FT (features in the answer of /tasks).
-     19.12.2026: the calendar is the home (like the calendar of his phone): Год / Месяц / Неделя / День / Задачи on one switch,
-     where «Задачи» is the old board (on a phone the columns go one under another). «Мой день» in the bottom menu is today as a
-     timeline. The spheres, the archive and the full screen are under «⋮». #my, #board, #archive open that page at once.
+     19.12.2026: the calendar is the home (like the calendar of his phone): Год / Месяц / Неделя / День on one switch, where
+     «День» is «Мой день», today as a timeline. The board is its own page, «Доска» in the bottom menu, in the same look. The spheres, the archive and the full screen are under «⋮». #my, #board, #archive open that page at once.
      Data goes to <function url>/tasks (passed as ?api=…), signed with Telegram initData. -->
 <!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
 <script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- the font does not hold the page: it is drawn at once, Onest comes when it comes -->
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
   --bg:#f7f6f4;--col:#ecebe7;--card:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.16);
@@ -75,7 +75,7 @@ input,textarea{caret-color:var(--acc)}
 .views button{flex:1 1 auto;min-width:0;white-space:nowrap;border:0;background:none;padding:8px 4px;border-radius:99px;font-weight:600;font-size:14px;color:var(--mut);transition:color .15s,background .15s}
 .views button:hover{color:var(--tx)}
 .views [aria-pressed="true"]{background:color-mix(in srgb,var(--tx) 14%,var(--col));color:var(--tx)}
-body[data-view="my"] .views{display:none}
+body[data-view="board"] .views,body[data-view="archive"] .views{display:none}
 .stat{display:none;font-size:13px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
 .tools{margin-left:auto;display:flex;align-items:center;gap:8px}
 #newBtn{display:none;align-items:center;gap:6px;white-space:nowrap}
@@ -109,22 +109,21 @@ body[data-view="my"] .views{display:none}
 .tab.over{background:var(--acc-soft);color:var(--acc);box-shadow:inset 0 0 0 1.5px var(--acc)}
 body:not([data-view="board"]) .strip{display:none}
 
-/* ── the board («Задачи»): one under another on a phone, all five side by side on a computer */
-.board{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;overflow-y:auto;overflow-x:hidden;padding:6px 16px 96px;overscroll-behavior:contain}
-.col{position:relative;flex:none;display:flex;flex-direction:column;background:var(--col);border-radius:22px;transition:box-shadow .15s,background .15s}
-.col.over{box-shadow:inset 0 0 0 2px var(--acc);background:color-mix(in srgb,var(--col) 88%,var(--acc))}
-.col-h{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
-.ci{width:32px;height:32px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--cs);color:var(--c)}
-.ci .i{width:17px;height:17px}
-.cht{min-width:0}
-.cht h2{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
-.cht p{margin:2px 0 0;font-size:12px;color:var(--mut);line-height:1.35}
-.cht .late{color:var(--red);font-weight:600}
-.n{margin-left:auto;font-size:13px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums}
-.fold{display:grid;place-items:center;width:32px;height:32px;margin:-4px -6px -4px 0;border:0;background:none;border-radius:50%;color:var(--mut)}
-.fold .i{transform:rotate(90deg);transition:transform .2s var(--ease)}.shut .fold .i{transform:none}
-.list{flex:1;min-height:20px;padding:2px 10px 6px;display:flex;flex-direction:column;gap:8px}
-@media (max-width:899px){.col.shut .list,.col.shut .add,.col.shut .composer,.col.shut .dayp{display:none}}
+/* ── the board in the look of «Мой день»: every column has a coloured head, its tasks hang on a dotted line.
+   A phone swipes the columns sideways (the next one peeks in), a computer shows all five */
+.board{flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scroll-padding:0 16px;padding:4px 16px 0;scrollbar-width:none;overscroll-behavior:contain}
+.board::-webkit-scrollbar{display:none}body.drag .board{scroll-snap-type:none}
+.col{flex:0 0 min(340px,84vw);min-width:0;min-height:0;display:flex;flex-direction:column;border-radius:24px 24px 0 0;scroll-snap-align:start}
+.col.over{box-shadow:inset 0 0 0 2px var(--acc);background:var(--acc-soft)}
+.col-h{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:76px;padding:14px 17px;border-radius:24px;color:#fff;background:linear-gradient(140deg,var(--c),var(--c2))}
+.ci{width:38px;height:38px;flex:none;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16)}
+.ci .i{width:19px;height:19px}
+.cht{flex:1;min-width:0}
+.cht h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.2}
+.cht p{margin:2px 0 0;font-size:12.5px;color:rgba(255,255,255,.82);line-height:1.35}
+.cht .late{color:#fff;font-weight:600}
+.n{font-size:27px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.list{flex:1;min-height:60px;overflow-y:auto;overscroll-behavior:contain;padding:14px 0 96px;display:flex;flex-direction:column;scrollbar-width:none}.list::-webkit-scrollbar{display:none}
 .card{position:relative;flex:none;display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:17px;padding:13px 14px;box-shadow:var(--sh);cursor:grab;user-select:none;-webkit-user-select:none;touch-action:manipulation;transition:box-shadow .18s var(--ease),transform .18s var(--ease)}
 .card:hover{box-shadow:var(--sh-hi)}
 .card:active{transform:scale(.99)}
@@ -176,7 +175,19 @@ body:not([data-view="board"]) .strip{display:none}
 .add:hover{background:var(--line);color:var(--tx)}
 .late-btn{flex:none;display:flex;align-items:center;gap:8px;border:0;background:var(--red-soft);color:var(--red);border-radius:12px;padding:9px 12px;font-weight:600;font-size:13px;text-align:left;width:100%}
 .late-btn:hover{filter:brightness(.97)}
-.dayp{height:4px;border-radius:9px;background:var(--line2);overflow:hidden;margin:0 14px 10px}.dayp i{display:block;height:100%;border-radius:9px;background:var(--green);transition:width .35s var(--ease)}
+.dayp{flex:0 0 100%;height:6px;border-radius:9px;background:rgba(255,255,255,.22);overflow:hidden;margin-top:11px}.dayp i{display:block;height:100%;border-radius:9px;background:#fff}
+.board .card{background:none;border:0;box-shadow:none;border-radius:0;padding:0 0 12px;gap:12px;align-items:stretch}
+.board .card:not(.ghost)::before{content:"";position:absolute;left:14px;top:0;bottom:0;border-left:2px dotted var(--line2)}
+.board .chk,body[data-view="board"] .ghost .chk{position:relative;flex:0 0 30px;height:30px;align-self:center;margin-bottom:0;background:var(--bg);border:2px solid var(--sc)}
+.board .chk .i{width:15px;height:15px;stroke-width:2.2}
+.board .chk:hover,.board .done .chk{background:var(--green);border-color:var(--green);color:var(--bg)}
+.board .cb,body[data-view="board"] .ghost .cb{background:var(--col);border-radius:20px;padding:13px 15px}
+:root:not(.dark) .board .cb{background:var(--card);box-shadow:var(--sh)}
+.board .t{font-size:15.5px}
+body[data-view="board"] .ghost{background:none;border:0;box-shadow:none;padding:0;gap:12px;align-items:stretch}body[data-view="board"] .ghost .cb{background:var(--card);box-shadow:var(--sh-lift)}
+.board .late-btn{margin-bottom:12px;border-radius:16px;padding:11px 14px}.board .ph{margin:0 0 12px 42px;border-radius:20px}
+.board .later{margin:2px 4px 12px}.board .empty{margin:0 0 8px;border-radius:20px}
+.board .add{margin:0 0 0 34px}.board .composer{margin:0 0 12px 42px}
 .composer{margin:2px 10px 12px}
 .composer textarea{width:100%;display:block;border:1px solid var(--acc);border-radius:12px;padding:10px 12px;background:var(--card);resize:none;outline:none;box-shadow:0 0 0 3px var(--acc-soft);min-height:64px;line-height:1.4}
 .crow{display:flex;align-items:center;gap:6px;margin-top:8px}
@@ -228,20 +239,6 @@ body.drag,body.drag *{cursor:grabbing!important}
 .tray.over{box-shadow:inset 0 0 0 2px var(--acc);border-radius:12px}
 .rp-row{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--tx2);padding:6px 2px}.rp-row .i{color:var(--acc);width:14px;height:14px}
 main:focus,main:focus-visible{outline:none}
-/* the day by hours */
-.cal-day.hours{padding:0 12px 96px}
-.alld{position:sticky;top:0;z-index:2;display:flex;gap:10px;max-height:142px;overflow-y:auto;background:var(--col);padding:12px 0;border-bottom:1px solid var(--line2)}
-.alld>small,.hr>small{flex:none;width:44px;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;text-align:right}
-.alld>small{line-height:1.25;padding-top:5px}
-.slot{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
-.hr{position:relative;display:flex;gap:10px;min-height:54px;cursor:pointer}
-.hr>small{margin-top:-8px}.hr[data-h="0"]>small{visibility:hidden}
-.hr .slot{border-top:1px solid var(--line2);padding:5px 0}.hr[data-h="0"] .slot{border-top:0}
-.hr.nowh::after{content:"";position:absolute;left:54px;right:0;top:var(--at);height:2px;border-radius:2px;background:var(--acc);pointer-events:none}
-.hr.nowh::before{content:"";position:absolute;left:49px;top:calc(var(--at) - 4px);width:10px;height:10px;border-radius:50%;background:var(--acc);z-index:1}
-.hev{display:flex;align-items:center;gap:8px;width:100%;border:0;text-align:left;border-radius:11px;padding:9px 11px;background:color-mix(in srgb,var(--sc) 24%,var(--card));color:var(--tx);font-weight:500;line-height:1.3;overflow-wrap:anywhere}
-.hev b{flex:none;font-weight:600;font-size:13px;color:var(--tx2);font-variant-numeric:tabular-nums}.hev .i{width:14px;height:14px;color:var(--mut)}
-.hev.fin{background:var(--card);color:var(--mut)}.hev.fin .i{color:var(--green)}
 /* the year */
 .year{flex:1;min-height:0;overflow-y:auto;padding:18px 14px 96px;background:var(--col);border-radius:26px 26px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 14px;align-content:start;overscroll-behavior:contain}
 .ym{border:0;background:none;padding:0;text-align:left;min-width:0;align-self:start}
@@ -255,7 +252,7 @@ main:focus,main:focus-visible{outline:none}
 
 /* ── «Мой день»: today as a timeline */
 .my{flex:1;min-height:0;overflow-y:auto;padding:4px 16px 96px;overscroll-behavior:contain}
-.dark body[data-view="my"]{background:radial-gradient(120% 60% at 30% 0,#2a100b,transparent 70%),var(--bg)}
+.dark body[data-view="my"],.dark body[data-view="board"]{background:radial-gradient(120% 60% at 30% 0,#2a100b,transparent 70%),var(--bg)}
 .heroes{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 16px;margin:0 -16px 8px;padding:2px 16px 8px;scrollbar-width:none}.heroes::-webkit-scrollbar{display:none}
 .hero{flex:0 0 min(290px,76vw);min-height:132px;scroll-snap-align:start;border:0;border-radius:24px;padding:15px 17px;text-align:left;color:#fff;display:flex;flex-direction:column;gap:3px;background:linear-gradient(140deg,#7a3a30,#4c2524)}
 .hero.b{background:linear-gradient(140deg,#5f7092,#3f4c69)}.hero.c{background:linear-gradient(140deg,#8a2f4c,#551b32)}
@@ -382,8 +379,7 @@ body.drag .fab{display:none}
   .toast{bottom:24px}
   .cal{padding:0 20px 16px}
   .cal-day{border-radius:22px;padding:16px 14px}.year{grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 36px;padding:24px 28px;border-radius:22px}.ym i,.ym span{font-size:12.5px;line-height:22px}
-  .cal-day.hours{padding:0 20px 24px}.pull{display:none}
-  .cal[data-m="day"]{gap:12px}.cal[data-m="day"] .cal-l{width:100%;max-width:760px;margin:0 auto}
+  .pull{display:none}
   .cal.wide{flex-direction:row;gap:18px}
   .wide .cal-sum{display:block}
   .wide .cal-l{flex:1;min-width:0;display:flex;flex-direction:column;padding:0}
@@ -396,8 +392,8 @@ body.drag .fab{display:none}
   .wide .dots{display:none}.wide .evs{display:flex;flex-direction:column;gap:3px;min-height:0}
   .wide .cal-day{flex:0 0 350px}
   .strip{display:none}
-  .board{display:grid;grid-template-columns:repeat(5,minmax(228px,1fr));gap:14px;overflow:hidden;padding:4px 20px 16px}
-  .col{min-height:0}.fold{display:none}.list{min-height:60px;overflow-y:auto;overscroll-behavior:contain}
+  .board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;overflow:hidden;padding:4px 20px 0}.list{padding-bottom:20px}
+  .board .card{gap:9px}.board .chk{flex-basis:24px;height:24px}.board .card:not(.ghost)::before{left:11px}.board .cb{padding:11px 13px}.board .t{font-size:14.5px}.board .add{margin-left:26px}.board .ph,.board .composer{margin-left:33px}
   .archive{padding:6px 20px 20px}
   .arc{grid-template-columns:260px minmax(0,1fr);align-items:start;gap:20px}
   .arc-nav{position:sticky;top:0}
@@ -417,7 +413,7 @@ body.drag .fab{display:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
-<body data-view="board">
+<body data-view="calendar">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
   <symbol id="i-week" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M7 14h10M7 18h6"/></symbol>
@@ -444,7 +440,6 @@ body.drag .fab{display:none}
   <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
   <symbol id="i-dots" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.4"/></symbol>
-  <symbol id="i-day" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 9h18M11 13l2-1v6"/></symbol>
   <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
 </defs></svg>
 <div class="app">
@@ -452,7 +447,7 @@ body.drag .fab{display:none}
   <header class="top">
     <div class="ttl"><h1 id="ttl">Календарь</h1><p id="ttlSub"></p></div>
     <div class="arrows" id="arrows"><button class="icon-btn sm" data-sh="-1" aria-label="Назад"><svg class="i" aria-hidden="true"><use href="#i-left"/></svg></button><button class="icon-btn sm" data-sh="1" aria-label="Вперёд"><svg class="i" aria-hidden="true"><use href="#i-right"/></svg></button><button class="chip" data-now>Сегодня</button></div>
-    <nav class="views" id="views" aria-label="Вид"><button data-cm="year">Год</button><button data-cm="month">Месяц</button><button data-cm="week">Неделя</button><button data-cm="day">День</button><button data-cm="board">Задачи</button></nav>
+    <nav class="views" id="views" aria-label="Вид"><button data-cm="year">Год</button><button data-cm="month">Месяц</button><button data-cm="week">Неделя</button><button data-cm="day">День</button></nav>
     <div class="flt" id="flt" hidden></div>
     <label class="search find" id="find" hidden><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Найти задачу" autocomplete="off" enterkeyhint="search"></label>
     <div class="tools">
@@ -484,7 +479,7 @@ body.drag .fab{display:none}
  </div>
  <nav class="nav" aria-label="Разделы">
   <button data-view="calendar"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-month"/></svg></span>Календарь</button>
-  <button data-view="my"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-day"/></svg></span>Мой день</button>
+  <button data-view="board"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg></span>Доска</button>
   <a id="toWallet" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg></span>Кошелёк</a>
   <a id="toStats" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-stats"/></svg></span>Итоги</a>
   <a id="toMem" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-mem"/></svg></span>Память</a>
@@ -562,19 +557,22 @@ body.drag .fab{display:none}
   const SPH = { work: ['Работа', 'var(--s-work)'], personal: ['Личное', 'var(--s-personal)'], family: ['Семья', 'var(--s-family)'], friends: ['Друзья', 'var(--s-friends)'], ideas: ['Идеи', 'var(--s-ideas)'] };
   const sphOf = t => SPH[t.sphere || 'work'] || SPH.work;
   const COLS = [
-    { k: 'today', name: 'Сегодня', icon: 'sun', c: 'var(--acc)', cs: 'var(--acc-soft)' },
-    { k: 'week', name: 'Неделя', icon: 'week', c: 'var(--tx2)', cs: 'var(--line)' },
-    { k: 'month', name: 'Месяц', icon: 'month', c: 'var(--tx2)', cs: 'var(--line)' },
-    { k: 'doing', name: 'В процессе', icon: 'doing', c: 'var(--amber)', cs: 'var(--amber-soft)' },
-    { k: 'done', name: 'Готово', icon: 'done', c: 'var(--green)', cs: 'var(--green-soft)' }];
+    { k: 'today', name: 'Сегодня', icon: 'sun', c: '#7a3a30', c2: '#4c2524' },
+    { k: 'week', name: 'Неделя', icon: 'week', c: '#55688c', c2: '#3a4763' },
+    { k: 'month', name: 'Месяц', icon: 'month', c: '#64508f', c2: '#3d3059' },
+    { k: 'doing', name: 'В процессе', icon: 'doing', c: '#80591c', c2: '#503610' },
+    { k: 'done', name: 'Готово', icon: 'done', c: '#2c6b4b', c2: '#1b4330' }];
   const PR = [['0', 'Обычная'], ['1', 'Важная'], ['2', 'Срочная']];
 
   // ── dates: plain YYYY-MM-DD strings; «today» comes from the server (Tashkent)
   const D = s => new Date(s + 'T00:00:00Z'), S = d => d.toISOString().slice(0, 10);
   const plus = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return S(d); };
-  const tashDay = iso => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); } catch { return String(iso || '').slice(0, 10); } };
-  const hm = iso => { try { return new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)); } catch { return ''; } };
-  const fd = (s, o) => { try { return new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', ...o }).format(D(s)); } catch { return s; } };
+  // Tashkent is UTC+5 all the year: plain arithmetic. An Intl formatter made for every date cost 1–2 s per tap on a phone
+  const tash = iso => { const n = Date.parse(iso); return n ? new Date(n + 18e6).toISOString() : ''; };
+  const tashDay = iso => tash(iso).slice(0, 10) || String(iso || '').slice(0, 10);
+  const hm = iso => tash(iso).slice(11, 16);
+  const FMT = {};
+  const fd = (s, o) => { const k = JSON.stringify(o); try { return (FMT[k] ||= new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', ...o })).format(D(s)); } catch { return s; } };
   const dShort = s => fd(s, { day: 'numeric', month: 'short' }).replace('.', '');
   const monthName = ym => fd(ym + '-01', { month: 'long' });
   let today = tashDay(new Date().toISOString());
@@ -627,7 +625,7 @@ body.drag .fab{display:none}
   const slim = t => ({ id: t.id, title: t.title, note: t.note || '', sphere: t.sphere, priority: t.priority, due: t.due, done_at: t.done_at });
   // every finished task, by id: the open board's answer is the freshest word on the cards it has
   const syncHist = () => { for (const t of tasks) t.status === 'done' && t.done_at ? hist.set(t.id, slim(t)) : hist.delete(t.id); };
-  const saveHist = () => { if (ME && histReady) ls.set(HK, JSON.stringify([...hist.values()])); };
+  const saveHist = () => { if (!ME || !histReady) return false; const now = JSON.stringify([...hist.values()]); if (now === histS) return false; histS = now; ls.set(HK, now); return true; };
   async function call(body) {
     const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, ...AUTH() }) });
     const j = await r.json().catch(() => ({ error: 'Сервер ответил ' + r.status }));
@@ -637,32 +635,37 @@ body.drag .fab{display:none}
   }
   // only the newest answer draws the board: after two quick taps the first answer does not know about the second one yet.
   // A refused change is taken back to what the server had last
+  let drawn = '', histS = '';
   async function api(body) {
-    const me = ++seq; busy++;
+    const me = ++seq; let same = false; busy++;
     try {
       const j = await call(body);
       if (Array.isArray(j.tasks)) {
         snap = JSON.stringify(j.tasks); FT = new Set(j.features || []);
         if (me === seq) { tasks = j.tasks; syncHist(); saveHist(); }
-        if (ME) ls.set(CK, JSON.stringify({ tasks: j.tasks, today, features: j.features || [] }));
+        const now = JSON.stringify({ tasks: j.tasks, today, features: j.features || [] });
+        same = body.op === 'list' && now === drawn; // nothing new: the screen stays as it is
+        if (!same && ME) ls.set(CK, now);
+        drawn = me === seq ? now : '';
       }
       return j;
     } catch (e) {
+      drawn = '';
       if (body.op !== 'list' && me === seq) { tasks = JSON.parse(snap); syncHist(); setTimeout(loadHist, 0); }
       throw e;
-    } finally { busy--; render(); }
+    } finally { busy--; if (!same) render(); }
   }
   async function loadHist() {
     try {
       const j = await call({ op: 'history' });
       if (!Array.isArray(j.history)) return;
-      hist = new Map(j.history.filter(t => t.done_at).map(t => [t.id, slim(t)])); histReady = true;
-      syncHist(); saveHist(); render();
+      hist = new Map(j.history.filter(t => t.done_at).map(t => [t.id, slim(t)])); const first = !histReady; histReady = true;
+      syncHist(); if (saveHist() || first || !ME) render();
     } catch (e) { histReady = true; if (view === 'archive') { if (HUB) toast('⚠️ ' + e.message); render(); } }
   }
   let cached = false;
-  try { const c = ME && JSON.parse(ls.get(CK) || 'null'); if (c && Array.isArray(c.tasks)) { tasks = c.tasks; snap = JSON.stringify(tasks); FT = new Set(c.features || []); cached = true; } } catch { /* no cache */ }
-  try { const h = ME && JSON.parse(ls.get(HK) || 'null'); if (Array.isArray(h)) { hist = new Map(h.map(t => [t.id, t])); histReady = true; } } catch { /* no cache */ }
+  try { const c = ME && JSON.parse(ls.get(CK) || 'null'); if (c && Array.isArray(c.tasks)) { tasks = c.tasks; snap = JSON.stringify(tasks); FT = new Set(c.features || []); drawn = JSON.stringify(c); cached = true; } } catch { /* no cache */ }
+  try { const h = ME && JSON.parse(ls.get(HK) || 'null'); if (Array.isArray(h)) { histS = JSON.stringify(h); hist = new Map(h.map(t => [t.id, t])); histReady = true; } } catch { /* no cache */ }
   syncHist();
   const run = (body, ok, undo) => api(body).then(j => { toast(j.notice || ok, typeof undo === 'function' ? undo : undefined); return j; }).catch(e => { toast('⚠️ ' + e.message); });
   // the parts of a task: [{ t, d }]; the share of ticked ones is the task's progress (the server counts the same)
@@ -782,10 +785,10 @@ body.drag .fab{display:none}
     const next = S && S.find(s => !s.d), nx = next ? `<div class="nx"><b>Дальше:</b> ${esc(next.t)}</div>` : '';
     if (t.note) m.push(`<span class="m" title="Есть описание">${ico('note')}</span>`);
     if (!SPH[filter]) m.push(`<span class="m"><span class="dot" style="--sc:${sphOf(t)[1]}"></span>${sphOf(t)[0]}</span>`);
-    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb"><div class="t">${esc(t.title)}</div>${nx}<div class="meta">${m.join('')}</div></div></article>`;
+    return `<article class="card${done ? ' done' : ''} p${t.priority || 0}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="cb"><div class="t">${esc(t.title)}</div>${nx}<div class="meta">${m.join('')}</div></div></article>`;
   }
   function colSub(k, L) {
-    if (k === 'today') { const late = L.today.filter(t => t.due && t.due < today).length; return cap(fd(today, { weekday: 'long', day: 'numeric', month: 'long' })) + (late ? ` · <b class="late">просрочено: ${late}</b>` : ''); }
+    if (k === 'today') { const late = L.today.filter(t => t.due && t.due < today).length; return late ? `<b class="late">Просрочено: ${late}</b>` : 'Срок — сегодня'; }
     if (k === 'week') return 'до ' + fd(wkEnd(), { weekday: 'short', day: 'numeric', month: 'long' });
     if (k === 'month') return cap(monthName(ym())) + ' и без срока';
     if (k === 'doing') return 'Начатые задачи';
@@ -797,11 +800,8 @@ body.drag .fab{display:none}
     month: 'Задачи на месяц и без срока появятся здесь.',
     doing: 'Перетащите сюда то, что уже начали.',
     done: 'Сделанное за этот месяц собирается здесь.' };
-  // the columns folded on a phone («Готово» at first)
-  let shut = new Set((ls.get('tk_shut') ?? 'done').split(',').filter(Boolean));
-  const fold = (k, on = !shut.has(k)) => { on ? shut.add(k) : shut.delete(k); ls.set('tk_shut', [...shut].join(',')); };
   function drawBoard(L) {
-    const board = $('#board'), keep = $$('.list').map(l => l.scrollTop), sy = board.scrollTop, me = moEnd();
+    const board = $('#board'), keep = $$('.list').map(l => l.scrollTop), sx = board.scrollLeft, me = moEnd();
     board.innerHTML = COLS.map(c => {
       const list = L[c.k];
       let body = c.k === 'month'
@@ -811,10 +811,10 @@ body.drag .fab{display:none}
       const foot = c.k === 'done' ? `<button class="add" data-go="archive">${ico('archive')}Открыть архив</button>` : addBox(c.k, 'Добавить задачу');
       let bar = '';
       if (c.k === 'today') { body = lateBtn() + body; const d = L.done.filter(t => tashDay(t.done_at) === today).length, all = d + list.length; if (d) bar = `<div class="dayp" title="Сделано сегодня: ${d} из ${all}"><i style="width:${d / all * 100}%"></i></div>`; }
-      return `<section class="col${shut.has(c.k) ? ' shut' : ''}" data-col="${c.k}" style="--c:${c.c};--cs:${c.cs}"><header class="col-h"><span class="ci">${ico(c.icon)}</span><div class="cht"><h2>${c.name}</h2><p>${colSub(c.k, L)}</p></div><span class="n">${list.length}</span><button class="fold" data-fold="${c.k}" aria-expanded="${!shut.has(c.k)}" aria-label="${shut.has(c.k) ? 'Развернуть' : 'Свернуть'}: ${c.name}">${ico('right')}</button></header>${bar}<div class="list">${body}</div>${foot}</section>`;
+      return `<section class="col" data-col="${c.k}" style="--c:${c.c};--c2:${c.c2}"><header class="col-h"><span class="ci">${ico(c.icon)}</span><div class="cht"><h2>${c.name}</h2><p>${colSub(c.k, L)}</p></div><span class="n">${list.length}</span>${bar}</header><div class="list">${body}${foot}</div></section>`;
     }).join('');
     $$('.list').forEach((l, i) => { l.scrollTop = keep[i] || 0; });
-    board.scrollTop = sy;
+    board.scrollLeft = sx;
     $('#strip').innerHTML = COLS.map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.name}</span></button>`).join('');
     markTab();
   }
@@ -831,12 +831,12 @@ body.drag .fab{display:none}
     if (drag.on) return; // never redraw under a finger
     if (comp) { const ta = $(`.composer textarea[data-k="${comp.k}"]`); if (ta) { comp.focus = document.activeElement === ta; comp.at = ta.selectionStart; } }
     document.body.dataset.view = view;
-    const inCal = view === 'calendar', cm = inCal ? calM : view;
-    $$('.nav [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === (view === 'my' ? 'my' : 'calendar'))));
+    const inCal = view === 'calendar', cm = inCal ? calM : view === 'my' ? 'day' : '';
+    $$('.nav [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === (view === 'board' || view === 'archive' ? 'board' : 'calendar'))));
     $$('#views [data-cm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cm === cm)));
     if (!calD) calD = today; if (!calAt) calAt = calD;
-    $('#ttl').textContent = view === 'my' ? 'Мой день' : view === 'board' ? 'Задачи' : view === 'archive' ? 'Архив' : calM === 'year' ? calAt.slice(0, 4) : cap(monthName(calAt.slice(0, 7))) + ' ' + calAt.slice(0, 4);
-    $('#ttlSub').textContent = view === 'my' ? fd(today, { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+    $('#ttl').textContent = view === 'my' ? 'Мой день' : view === 'board' ? 'Доска' : view === 'archive' ? 'Архив' : calM === 'year' ? calAt.slice(0, 4) : cap(monthName(calAt.slice(0, 7))) + ' ' + calAt.slice(0, 4);
+    $('#ttlSub').textContent = view === 'my' || view === 'board' ? fd(today, { weekday: 'long', day: 'numeric', month: 'long' }) : '';
     const away = inCal && (calM === 'year' ? calAt.slice(0, 4) !== today.slice(0, 4) : calD !== today || calAt.slice(0, 7) !== today.slice(0, 7));
     $('#arrows').hidden = !inCal; $('#arrows [data-now]').hidden = $('#nowBtn').hidden = !away; $('#nowBtn span').textContent = +today.slice(8);
     $('#menuBtn').classList.toggle('has', !!filter);
@@ -859,8 +859,8 @@ body.drag .fab{display:none}
   $('#q').oninput = e => { q = e.target.value.trim().toLowerCase(); render(); if (q && view === 'board' && !gridMode()) { const c = [...board.querySelectorAll('.col')].find(x => x.querySelector('.card')); if (c) toCol(c); } };
   $('#q').onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); findToggle(false); } if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
 
-  // ── the calendar: calM — year / month / week / day, calAt — what is on the screen, calD — the chosen day
-  let calM = 'month', calAt = '', calD = '', trayOn = true, hourSeen = '';
+  // ── the calendar: calM — year / month / week, calAt — what is on the screen, calD — the chosen day
+  let calM = 'month', calAt = '', calD = '', trayOn = true;
   const monday = d => plus(d, -((D(d).getUTCDay() + 6) % 7));
   const monthEnd = m => S(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)));
   // a repeating reminder on a future day (its own card stays on its date)
@@ -878,7 +878,7 @@ body.drag .fab{display:none}
     for (const t of open) if (dayOf(t)) (on[dayOf(t)] ||= []).push(t);
     for (const t of hist.values()) if (t.done_at && visible(t)) (fin[tashDay(t.done_at)] ||= []).push(t);
     const rep = open.filter(t => t.remind && t.remind.repeat);
-    cal.dataset.m = calM; cal.classList.toggle('wide', wideOk && (calM === 'month' || calM === 'week'));
+    cal.classList.toggle('wide', wideOk && (calM === 'month' || calM === 'week'));
     if (calM === 'year') return drawYear(cal, on);
     const strip = calM !== 'month', mo = calAt.slice(0, 7), a = strip ? monday(calAt) : monday(mo + '-01'), last = strip ? plus(a, 6) : monthEnd(mo);
     const z = strip ? last : plus(monday(last), 6), days = []; for (let d = a; d <= z; d = plus(d, 1)) days.push(d);
@@ -902,22 +902,12 @@ body.drag .fab{display:none}
     };
     // the week on a phone: the seven days one under another
     const weekList = () => lateBtn() + days.map(d => { const T = (on[d] || []).sort(byTime), R = rep.filter(t => repeats(t, d)), F = fin[d] || [], free = !T.length && !R.length; return `<section class="wkd${free ? ' free' : ''}${d === today ? ' now' : ''}" data-date="${d}"><div class="dayp-h"><h3>${dayName(d)}</h3><span>${[T.length ? count(T.length) : free && d >= today ? 'свободно' : '', F.length ? 'сделано ' + F.length : ''].filter(Boolean).join(' · ')}</span></div>${T.map(t => card(t, bucket(t))).join('')}${R.map(rpRow).join('')}</section>`; }).join('') + tray;
-    // the day by hours; a tap on an empty hour — a new task at that hour
-    const hours = () => {
-      const T = on[calD] || [], R = rep.filter(t => repeats(t, calD)), F = (fin[calD] || []).sort(byDone), now = hm(new Date().toISOString()), at = {}, all = [];
-      for (const t of [...T, ...R]) { const h = timeOn(t, calD); h ? (at[+h.slice(0, 2)] ||= []).push([h, t]) : all.push(t); }
-      const ev = (t, h) => `<button class="hev" data-open="${t.id}" style="--sc:${sphOf(t)[1]}">${h ? `<b>${h}</b>` : ''}<span>${esc(t.title)}</span>${t.remind && t.remind.repeat ? ico('repeat') : ''}</button>`;
-      const top = [...all.sort(sortOpen).map(t => ev(t)), ...F.map(t => `<button class="hev fin" data-open="${t.id}">${ico('check')}<span>${esc(t.title)}</span></button>`)].join('');
-      return `<div class="alld"><small>Весь день</small><div class="slot">${top || '<span style="color:var(--mut);padding:5px 0">Задач без времени нет</span>'}</div></div>` + [...Array(24)].map((_, h) => { const cur = calD === today && +now.slice(0, 2) === h; return `<div class="hr${cur ? ' nowh' : ''}" data-h="${h}"${cur ? ` style="--at:${Math.round(+now.slice(3) / 60 * 100)}%"` : ''}><small>${String(h).padStart(2, '0')}:00</small><div class="slot">${(at[h] || []).sort((x, y) => x[0].localeCompare(y[0])).map(x => ev(x[1], x[0])).join('')}</div></div>`; }).join('');
-    };
-    const box = $('.cal-day'), keep = box ? box.scrollTop : 0, isDay = calM === 'day';
+    const box = $('.cal-day'), keep = box ? box.scrollTop : 0;
     cal.innerHTML = `<section class="cal-l"><p class="cal-sum">Запланировано <b>${sum(on)}</b> · сделано <b>${sum(fin)}</b>${none.length ? ` · без срока <b>${none.length}</b>` : ''}</p>
       <div class="wd" aria-hidden="true">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid${days.length > 35 ? ' six' : ''}">${days.map(cell).join('')}</div>
       <button class="pull" data-pull aria-label="${strip ? 'Показать весь месяц' : 'Свернуть до недели'}"><i></i></button></section>
-      <section class="cal-day${isDay ? ' hours' : ''}">${isDay ? hours() : calM === 'week' && !wideOk ? weekList() : dayList()}</section>`;
-    const nb = $('.cal-day'), see = calM + calD;
-    if (isDay && hourSeen !== see) { const h = nb.querySelector('.hr:has(.hev)'), n = calD === today ? nb.querySelector('.nowh') : h || nb.querySelector('[data-h="8"]'); nb.scrollTop = n.offsetTop - nb.offsetTop - nb.firstElementChild.offsetHeight - 24; } else nb.scrollTop = keep;
-    hourSeen = isDay ? see : '';
+      <section class="cal-day">${calM === 'week' && !wideOk ? weekList() : dayList()}</section>`;
+    $('.cal-day').scrollTop = keep;
   }
   function drawYear(cal, on) {
     const y = calAt.slice(0, 4), box = $('.year'), keep = box ? box.scrollTop : 0;
@@ -927,44 +917,43 @@ body.drag .fab{display:none}
     }).join('')}</section>`;
     $('.year').scrollTop = keep;
   }
-  // one step of what is on the screen; the strip of a day turns by weeks
-  const calShift = (k, step = calM) => {
-    if (step === 'day' || step === 'week') calD = calAt = plus(calD, (step === 'day' ? 1 : 7) * k);
-    else { const [y, m] = calAt.split('-').map(Number); calAt = S(new Date(Date.UTC(step === 'year' ? y + k : y, step === 'year' ? m - 1 : m - 1 + k, 1))); calD = calAt.slice(0, 7) === today.slice(0, 7) ? today : calAt; }
+  // one step of what is on the screen
+  const calShift = k => {
+    if (calM === 'week') calD = calAt = plus(calD, 7 * k);
+    else { const [y, m] = calAt.split('-').map(Number); calAt = S(new Date(Date.UTC(calM === 'year' ? y + k : y, calM === 'year' ? m - 1 : m - 1 + k, 1))); calD = calAt.slice(0, 7) === today.slice(0, 7) ? today : calAt; }
     comp = null; haptic('sel'); render();
   };
   // the week's list goes to the chosen day
   const toDay = () => { const b = $('.cal-day'), s = b && b.querySelector(`.wkd[data-date="${calD}"]`); if (s) b.scrollTop = calD === monday(calD) ? 0 : s.offsetTop - b.offsetTop - 10; };
   const calMode = m => {
-    if (m === 'board') return setView('board');
+    if (m === 'day') return setView('my'); // «День» is «Мой день»
     if (view === 'calendar' && calM === m) return;
     view = 'calendar'; calM = m; calAt = calD || today; comp = null; haptic('sel'); render();
-    const b = $('.cal-day'); if (b && m !== 'day') b.scrollTop = 0; if (m === 'week') toDay();
+    const b = $('.cal-day'); if (b) b.scrollTop = 0; if (m === 'week') toDay();
   };
-  const goNow = () => { calD = calAt = today; hourSeen = ''; comp = null; haptic('sel'); render(); toDay(); };
+  const goNow = () => { calD = calAt = today; comp = null; haptic('sel'); render(); toDay(); };
   $('#views').onclick = e => { const b = e.target.closest('[data-cm]'); if (b) calMode(b.dataset.cm); };
   $('#arrows').onclick = e => { const b = e.target.closest('[data-sh]'); if (b) calShift(+b.dataset.sh); else if (e.target.closest('[data-now]')) goNow(); };
   $('#nowBtn').onclick = goNow;
   const cal = $('#cal');
   cal.addEventListener('click', e => {
     if (drag.moved || swiped) return;
-    const dc = e.target.closest('.dc'), ev = e.target.closest('.ev[data-id]'), ymb = e.target.closest('[data-ym]'), hr = e.target.closest('.hr');
+    const dc = e.target.closest('.dc'), ev = e.target.closest('.ev[data-id]'), ymb = e.target.closest('[data-ym]');
     if (e.target.closest('[data-pull]')) return calMode(calM === 'month' ? 'week' : 'month');
     if (ymb) { const m = ymb.dataset.ym; calD = m === today.slice(0, 7) ? today : m + '-01'; return calMode('month'); }
     if (e.target.closest('[data-tray]')) { trayOn = !trayOn; return render(); }
     if (ev) { const t = findTask(+ev.dataset.id); if (t) open(t); return; }
-    if (hr && !e.target.closest('[data-open]')) { const h = String(hr.dataset.h).padStart(2, '0') + ':00'; if (calD >= today) qaOpen('', calD > today || h > hm(new Date().toISOString()) ? h : ''); return; }
     if (dc && calD !== dc.dataset.date) { calD = dc.dataset.date; if (calM !== 'month') calAt = calD; comp = null; haptic('sel'); const b = $('.cal-day'); if (b) b.scrollTop = 0; render(); }
     if (dc && calM === 'week') toDay();
   });
-  // a swipe: sideways — the next month / week / day / year, up and down over the days — a month ⇄ its week
+  // a swipe: sideways — the next month / week / year, up and down over the days — a month ⇄ its week
   let sw = null, swiped = false;
-  cal.addEventListener('touchstart', e => { swiped = false; const z = e.target.closest('.cal-l') ? 'days' : e.target.closest('.hours,.year') ? 'body' : ''; sw = z ? { z, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+  cal.addEventListener('touchstart', e => { swiped = false; const z = e.target.closest('.cal-l') ? 'days' : e.target.closest('.year') ? 'body' : ''; sw = z ? { z, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
   // the gesture over the days is ours: else the browser takes it for a scroll and swallows the next tap
   cal.addEventListener('touchmove', e => { if (sw && sw.z === 'days' && e.cancelable) e.preventDefault(); }, { passive: false });
   cal.addEventListener('touchend', e => {
     if (!sw || drag.on) return; const t = e.changedTouches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y, z = sw.z; sw = null;
-    if (Math.abs(dx) > 60 && Math.abs(dy) < 50) { swiped = true; calShift(dx < 0 ? 1 : -1, z === 'days' && calM === 'day' ? 'week' : calM); }
+    if (Math.abs(dx) > 60 && Math.abs(dy) < 50) { swiped = true; calShift(dx < 0 ? 1 : -1); }
     else if (z === 'days' && Math.abs(dy) > 45 && Math.abs(dx) < 50) { if (dy < 0 && calM === 'month') { swiped = true; calMode('week'); } else if (dy > 0 && calM !== 'month') { swiped = true; calMode('month'); } }
     if (swiped) setTimeout(() => { swiped = false; }, 350); // not a tap
   }, { passive: true });
@@ -1007,22 +996,20 @@ body.drag .fab{display:none}
   addEventListener('pointerdown', e => { if (!$('#menu').hidden && !e.target.closest('#menu,#menuBtn')) menu(false); });
   $('#chips').onclick = $('#flt').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; ls.set('tk_filter', filter); haptic('sel'); menu(false); render(); } };
 
-  // ── phone: the tabs follow the scroll, a tap on a tab goes to its column
+  // ── phone: the columns are swiped sideways, the tabs follow; a tap on a tab goes to its column
   const board = $('#board');
   const gridMode = () => matchMedia('(min-width:900px)').matches;
-  const toCol = (c, smooth) => board.scrollTo({ top: c.offsetTop - board.offsetTop - 6, behavior: smooth ? 'smooth' : 'auto' });
+  const toCol = (c, smooth) => board.scrollTo({ left: c.offsetLeft - board.offsetLeft - 16, behavior: smooth ? 'smooth' : 'auto' });
   function markTab() {
     if (gridMode()) return;
     const cs = [...board.querySelectorAll('.col')]; if (!cs.length) return;
-    const end = board.scrollTop > 0 && board.scrollTop + board.clientHeight >= board.scrollHeight - 2, y = board.scrollTop + board.offsetTop + 40;
-    let i = end ? cs.length - 1 : 0; if (!end) cs.forEach((c, k) => { if (c.offsetTop <= y) i = k; });
+    const end = board.scrollLeft > 0 && board.scrollLeft + board.clientWidth >= board.scrollWidth - 2, i = end ? cs.length - 1 : Math.round(board.scrollLeft / (cs[0].offsetWidth + 12));
     $$('.tab').forEach((t, k) => t.classList.toggle('on', k === i));
   }
   board.addEventListener('scroll', () => { cancelAnimationFrame(markTab.f); markTab.f = requestAnimationFrame(markTab); }, { passive: true });
   $('#strip').addEventListener('click', e => {
     const b = e.target.closest('[data-tab]'); if (!b) return;
-    const k = b.dataset.col; if (shut.has(k)) { fold(k, false); render(); }
-    const col = board.querySelector(`.col[data-col="${k}"]`);
+    const col = board.querySelector(`.col[data-col="${b.dataset.col}"]`);
     if (col) toCol(col, true);
     haptic('sel');
   });
@@ -1038,7 +1025,6 @@ body.drag .fab{display:none}
   mainBox.addEventListener('click', e => {
     if (e.target.closest('#archive')) return;
     if (e.target.closest('[data-go]')) return setView('archive');
-    const fo = e.target.closest('[data-fold]'); if (fo) { fold(fo.dataset.fold); haptic('sel'); return render(); }
     const op = e.target.closest('[data-open]'); if (op) { const t = !drag.moved && !swiped && findTask(+op.dataset.open); if (t) open(t); return; }
     if (e.target.closest('[data-late]')) return lateToToday();
     if (e.target.closest('[data-ok]')) return compSend();
@@ -1100,11 +1086,12 @@ body.drag .fab{display:none}
     const list = tg.querySelector('.list'), empty = list.querySelector('.empty'); if (empty) empty.remove();
     if (drag.ph.parentNode !== list) list.prepend(drag.ph);
   }
-  // near the top / bottom the board scrolls (on a computer — the column under the card)
+  // near the left / right edge a phone goes to the next column; near the top / bottom the column scrolls
   function autoScroll() {
     if (!drag.on || drag.cal) return;
-    const tg = targetAt(drag.x, drag.y), g = gridMode(), el = g ? tg && tg.classList.contains('col') && tg.querySelector('.list') : board;
-    if (el) { const r = el.getBoundingClientRect(), e = g ? 30 : 50; if (drag.y < r.top + e && (g || drag.y > r.top - 10)) el.scrollTop -= 10; else if (drag.y > r.bottom - e) el.scrollTop += 10; }
+    if (!gridMode() && (drag.x < 40 || drag.x > innerWidth - 40)) { const was = board.scrollLeft; board.scrollLeft += drag.x < 40 ? -12 : 12; if (board.scrollLeft !== was) follow(drag.x, drag.y); } // the column now under the finger lights up
+    const tg = targetAt(drag.x, drag.y), list = tg && tg.classList.contains('col') && tg.querySelector('.list');
+    if (list) { const r = list.getBoundingClientRect(); if (drag.y < r.top + 30) list.scrollTop -= 10; else if (drag.y > r.bottom - 30) list.scrollTop += 10; }
     drag.raf = requestAnimationFrame(autoScroll);
   }
   function end(x, y) {
@@ -1286,7 +1273,7 @@ body.drag .fab{display:none}
 
   // ── «+»: a new task in one line; the day, the hour and the importance are read from the words, or tapped below
   const qs = $('#qaSheet'), qt = $('#qt'); let Q = {};
-  const qGet = () => { const r = parse(qt.value); return { title: r.title, due: Q.dueSet ? Q.due : r.due || Q.due || null, time: r.time || (FT.has('remind') && Q.time) || null, priority: Q.prSet ? Q.priority : r.priority ?? 0 }; };
+  const qGet = () => { const r = parse(qt.value); return { title: r.title, due: Q.dueSet ? Q.due : r.due || Q.due || null, time: r.time || null, priority: Q.prSet ? Q.priority : r.priority ?? 0 }; };
   function qDraw() {
     const g = qGet(), days = [[today, 'Сегодня'], [plus(today, 1), 'Завтра'], ['', 'Без срока']], known = days.some(x => x[0] === (g.due || ''));
     $('#qDay').innerHTML = days.map(([d, l]) => `<button type="button" data-d="${d}" aria-pressed="${d === (g.due || '')}">${l}</button>`).join('') + `<label class="pick" aria-pressed="${!known}">${ico('month')}${known ? 'Другой день' : dayWord(g.due)}<input type="date" id="qDate" value="${g.due || ''}" aria-label="Другой день"></label>`;
@@ -1295,7 +1282,7 @@ body.drag .fab{display:none}
     $('#qh').innerHTML = g.time ? `Напомню <b>${dayWord(g.due || today)}, ${g.time}</b>` : g.due && !Q.dueSet && parse(qt.value).due ? `Срок: <b>${dayWord(g.due)}</b>` : FT.has('remind') ? 'Можно писать время: «в 15:30» — напомню.' : '';
     $('#qDate').onchange = e => { if (e.target.value) { Q.due = e.target.value; Q.dueSet = true; qDraw(); } };
   }
-  function qaOpen(text, time) { comp = null; Q = { time: typeof time === 'string' ? time : '', due: view === 'calendar' && calD >= today ? calD : today, sphere: SPH[filter] ? filter : 'work' }; qt.value = typeof text === 'string' ? text : ''; qs.classList.add('on'); tgBack(true); qDraw(); haptic('light'); qt.focus(); }
+  function qaOpen(text) { comp = null; Q = { due: view === 'calendar' && calD >= today ? calD : today, sphere: SPH[filter] ? filter : 'work' }; qt.value = typeof text === 'string' ? text : ''; qs.classList.add('on'); tgBack(true); qDraw(); haptic('light'); qt.focus(); }
   function qaClose() { qs.classList.remove('on'); tgBack(false); }
   qt.oninput = qDraw;
   qt.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#qa').requestSubmit(); } };
@@ -1333,8 +1320,8 @@ body.drag .fab{display:none}
   // the wallet's data is fetched in the background, so the «Кошелёк» tab opens at once too
   setTimeout(() => { try { fetch(API0 + '/wallet' + REG, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ op: 'list', ...AUTH() }) }).then(r => r.ok ? r.json() : null).then(j => { if (j && !j.error && ME) ls.set('wl_cache:' + API0 + ':' + ME, JSON.stringify(j)); }).catch(() => {}); } catch { /* offline */ } }, 2500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !drag.on && !$('.sheet.on')) run({ op: 'list' }).then(loadHist); });
-  // the clock goes on: the line of the hour, «следующая»
-  setInterval(() => { if (!document.hidden && !busy && !comp && !swiped && !$('.sheet.on') && (view === 'my' || (view === 'calendar' && calM === 'day'))) render(); }, 60000);
+  // the clock goes on: «следующая»
+  setInterval(() => { if (!document.hidden && !busy && !comp && !swiped && !$('.sheet.on') && view === 'my') render(); }, 60000);
   let wasGrid = gridMode();
   addEventListener('resize', () => { cancelAnimationFrame(markTab.f); markTab.f = requestAnimationFrame(markTab); if (wasGrid !== gridMode()) { wasGrid = gridMode(); if (tasks.length) render(); } });
 })();

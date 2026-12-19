@@ -110,6 +110,11 @@ function postgrest(url: URL, method: string, body: any, prefer: string) {
     u.requests += body.p_req; u.limited += body.p_limited; u.tokens_in += body.p_in; u.tokens_out += body.p_out;
     return new Response(JSON.stringify(u.requests));
   }
+  if (table === 'rpc/visit_review_bot') { // the SQL function in short: one decision per report
+    const v = (DB.team_visit_reports || []).find((r: any) => r.id === body.p_id); if (!v) return new Response('{"message":"not found"}', { status: 400 });
+    const x = { client: v.crm_client, agent: v.agent }; if (v.owner_state !== 'new') return new Response(JSON.stringify({ ...x, status: v.owner_state, already: true }));
+    v.owner_state = body.p_ok ? 'ok' : 'back'; v.owner_note = body.p_note || ''; return new Response(JSON.stringify({ ...x, status: v.owner_state, saved: 3 }));
+  }
   if (!rows) return new Response(JSON.stringify({ code: 'PGRST205', message: `relation ${table} does not exist` }), { status: 404 });
   const rep = /return=representation/.test(prefer), ok = (data: any, st = 200) => new Response(rep || method === 'GET' ? JSON.stringify(data) : '', { status: st });
   if (method === 'GET') {
@@ -3522,4 +3527,21 @@ D.test('18.12 periods: half a month against the same half before; a week against
   const nov = M.periodStatsT(t, [], { from: '2026-11-01', to: '2026-11-30', today: '2026-12-18' }).tasks;
   eq([nov.done, nov.left, nov.on_time_pct], [1, 1, 0], 'November');
   eq(M.periodStatsT(t, [], { from: '2026-12-01', to: '2026-12-31', today: '2026-12-18' }).tasks.left, 3, 'this month carries the overdue and the undated');
+});
+
+Deno.test("19.12: the owner confirms an agent's visit report or returns it with a reason; the day's total", async () => {
+  DB.team_visit_reports = [{ id: 71, agent: 'Ali', client: 'Iqbol', crm_client: 'Iqbol', owner_state: 'new' }, { id: 72, agent: 'Ali', client: 'Zafar', crm_client: 'Zafar', owner_state: 'new' }];
+  DB.team_shifts = [{ id: 5, owner_state: 'new' }]; SENT.length = 0;
+  const post = (u: any) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 88000 + Math.floor(Math.random() * 1e6), ...u }) }));
+  const press = (data: string, id = 111) => post({ callback_query: { id: 'q', from: { id }, data, message: { chat: { id }, message_id: 7, text: 'отчёт' } } });
+  await press('tv:ok:71', 222); eq(DB.team_visit_reports[0].owner_state, 'new', 'only the owner');
+  await press('tv:ok:71'); eq(DB.team_visit_reports[0].owner_state, 'ok', 'confirmed');
+  assert(SENT.some(s => s.method === 'editMessageText' && /Вы подтвердили/.test(s.body.text)), 'the card says so');
+  await press('tv:back:71'); eq(DB.team_visit_reports[0].owner_state, 'ok', 'confirmed stays confirmed');
+  await press('tv:back:72'); const ask = SENT.filter(s => s.method === 'sendMessage').at(-1)!.body;
+  assert(ask.reply_markup.force_reply && /№72/.test(ask.text) && DB.team_visit_reports[1].owner_state === 'new', 'asks first');
+  await post({ message: { chat: { id: 111 }, from: { id: 111 }, message_id: 9, text: 'Уточни цену ZIC', reply_to_message: { message_id: 8, from: { is_bot: true }, text: ask.text } } });
+  eq([DB.team_visit_reports[1].owner_state, DB.team_visit_reports[1].owner_note], ['back', 'Уточни цену ZIC'], 'returned with the reason');
+  await press('ts:ok:5'); eq(DB.team_shifts[0].owner_state, 'ok', 'the day is accepted');
+  delete DB.team_visit_reports; delete DB.team_shifts;
 });

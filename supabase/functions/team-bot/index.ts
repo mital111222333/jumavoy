@@ -25,6 +25,8 @@ import * as P from './price.ts';
 import * as KB from './kb.ts';
 import * as PL from './plan.ts';
 import * as DY from './day.ts';
+import * as SH from './shift.ts';
+import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
@@ -299,7 +301,7 @@ export async function webAppUid(init: string, now = Date.now()): Promise<string 
   const who = id ? await whoIs(id) : null; // a private chat's id is the person's id
   return who && uuidOk(who.user_id) ? who.user_id : null;
 }
-export async function miniApi(req: Request, kind: 'tasks' | 'wallet') {
+export async function miniApi(req: Request, kind: 'tasks' | 'wallet' | 'agent') {
   const out = (v: any, status = 200) => new Response(JSON.stringify(v), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
   if (req.method !== 'POST') return out({ error: 'POST only' }, 405);
   // the signature: the x-tg-init header or _init in a text/plain body (a «simple» request — no OPTIONS round trip first)
@@ -307,7 +309,7 @@ export async function miniApi(req: Request, kind: 'tasks' | 'wallet') {
   const init = req.headers.get('x-tg-init') || (typeof b._init === 'string' ? b._init : ''); delete b._init;
   const uid = await webAppUid(init);
   if (!uid) return out({ error: 'Ruxsat yoʻq: JUMAVOY botidan oching. / Откройте из бота JUMAVOY.' }, 401);
-  try { const r = kind === 'tasks' ? await tasksOp(uid, b) : await walletOp(uid, b); return out(r.body, r.status); }
+  try { const r = kind === 'tasks' ? await tasksOp(uid, b) : kind === 'agent' ? await FL.api(uid, b) : await walletOp(uid, b); return out(r.body, r.status); }
   catch (e) { return out({ error: redact((e as Error).message) }, 500); }
 }
 const sumBy = (rows: any[], f: (r: any) => boolean) => r2(rows.filter(f).reduce((s: number, r: any) => s + n(r.amount), 0));
@@ -945,7 +947,8 @@ export function followKeyboard(used: string[], text: string) {
 }
 // ── 📌 the plan of the day pinned at the top of the chat: every morning (and /plan) a fresh one, yesterday's unpinned;
 // «🔄 Yangilash» and every hour from 9 to 20 redraw it in place. Its message is kept as the «pin» setting (date:id).
-const planKb = () => ({ inline_keyboard: [[{ text: '🔄 Yangilash', callback_data: 'pl:ref' }], [boardButton(), walletButton()]] });
+const planKb = () => ({ inline_keyboard: [...(FL.now() ? [[{ text: SH.BTN.start, callback_data: 'sh:start' }], [{ text: SH.BTN.next, callback_data: 'sh:next' }, { text: SH.BTN.end, callback_data: 'sh:end' }], [{ text: SH.BTN.panel, web_app: { url: FL.url() } }]] : []),
+  [{ text: '🔄 Yangilash', callback_data: 'pl:ref' }], [boardButton(), walletButton()]] });
 // 04.12: the pinned plan is the client-by-client checklist (plan.ts): today's LINKO route, what he promised there (his reports of
 // 30 days), competitors' oil seen at those clients (competitor base + reports); any failure → the same checklist without them
 export async function planExtra(userId: string, cab: any): Promise<PL.Extra> {
@@ -1036,7 +1039,9 @@ async function onButton(cq: any): Promise<unknown> {
     return answer('🔄 Yangilandi');
   }
   if (data === 'rp:done' || data === 'rp:off') return reportButton(cq, chatId, who, data);
-  if (data.startsWith('vr:')) return visitButton(cq, chatId, who, data);
+  await FL.on();
+  if (data.startsWith('sh:')) return FL.now() ? FL.dayButton(cq, chatId, who, data) : answer('Eskirgan tugma');
+  if (data.startsWith('vr:')) return FL.now() ? FL.visitButton(cq, chatId, who, data) : visitButton(cq, chatId, who, data);
   if (/^cq:\d+:\d+:\d+$/.test(data)) return coachButton(cq, chatId, who);
   const [kind, arg] = data.split(':');
   const ask = kind === 'ch' ? choiceOptions(String(cq.message?.text || ''))[+arg - 1] || '' : kind === 'fu' ? FU[arg]?.ask || '' : '';
@@ -1091,8 +1096,11 @@ export async function handle(u: any): Promise<unknown> {
   if (start?.[1]) return say(chatId, await linkByCode(chatId, start[1]));
   const who = await whoIs(chatId);
   if (!who) { const c = await candidateOf(chatId); if (c) return hireMessage(c, m); return say(chatId, NOT_LINKED); }
+  const flow = await FL.on();
+  // 19.12: with the working day on, the button left of the field opens the panel (his day, clients, prices; the board is inside)
+  if (flow) { if ((await setting(chatId, 'ui')) !== 'v2') { await tg('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: SH.BTN.panel, web_app: { url: FL.url() } } }); await setSetting(chatId, 'ui', 'v2'); } }
   // the button left of the field opens the agent's own board (once per chat; the board has the wallet tab)
-  if ((await setting(chatId, 'ui')) !== 'v1') { await tg('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: '📋 Doska', web_app: { url: tasksUrl() } } }); await setSetting(chatId, 'ui', 'v1'); }
+  else if ((await setting(chatId, 'ui')) !== 'v1') { await tg('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: '📋 Doska', web_app: { url: tasksUrl() } } }); await setSetting(chatId, 'ui', 'v1'); }
   if (/^\/(hamyon|wallet)\b/i.test(text)) return say(chatId, '👛 Hamyoningiz — xarajat va kirimlar, kategoriyalar, safarlar. Yozing: «benzinga 200 ming ketdi».', { inline_keyboard: [[walletButton()], [boardButton()]] });
   if (start || /^\/help/.test(text)) return say(chatId, HELP);
   if (/^\/new/.test(text)) { await sb(`team_messages?chat_id=eq.${chatId}`, { method: 'DELETE' }); return say(chatId, 'Yangi suhbat. / Начали заново.'); }
@@ -1107,6 +1115,9 @@ export async function handle(u: any): Promise<unknown> {
   const cab = await cabinetOf(who.user_id);
   if (!cab) return say(chatId, 'Kabinetingiz hali tayyor emas — rahbaringiz CRMni yangilashi kerak.\nКабинет ещё не опубликован — его обновляет CRM руководителя.');
   if (/^\/(plan|reja)\b/i.test(text)) { await sendPlan(chatId, cab); return; }
+  if (flow && /^\/(panel|kun)\b/i.test(text)) return say(chatId, '📱 Panel: bugungi kun, mijozlar, narxlar.', FL.panelKb());
+  const word = flow && !m.voice && !m.photo ? SH.dayWord(text) : '';
+  if (word) return FL.word(chatId, who, cab, word);
   if (/^\/(hisobot|otchet)\b/i.test(text)) {
     if (!RCFG.on()) return say(chatId, "Ertalabki hisobot endi kerak emas ✅ Kechagi ish tashrif hisobotlaringizdan o'zi yig'iladi — har bir mijozdan keyin qisqa ovozli hisobot yuboring.\nУтренний отчёт больше не нужен: вчерашний день собирается сам из отчётов после визитов.");
     if (await askReport(chatId)) return;
@@ -1118,13 +1129,13 @@ export async function handle(u: any): Promise<unknown> {
   const v = m.voice || m.audio;
   // an open report takes this answer first (a long voice is fine there): the visit he pressed «🎤» for / replied to, else the newest
   // open one (a visit or the morning report); not a report at all → the usual assistant below
-  const tgt = !m.photo?.length && (v || (text && !text.startsWith('/'))) ? await reportTarget(chatId, who.user_id, m) : null;
+  const tgt = !m.photo?.length && (v || (text && !text.startsWith('/'))) ? (flow ? await FL.target(chatId, who.user_id, m).then(async r => r ? { kind: 'vr' as const, row: r } : await reportTarget(chatId, who.user_id, m)) : await reportTarget(chatId, who.user_id, m)) : null;
   const rep = tgt?.kind === 'rep' ? tgt.row : null, vis = tgt?.kind === 'vr' ? tgt.row : null;
   const names = rep ? reportNames(rep) : vis ? [vis.crm_client, vis.client].filter(Boolean) : [];
   if (v) {
     if (n(v.duration) > (tgt ? 600 : 180)) return say(chatId, tgt ? 'Ovozli xabar 10 daqiqagacha boʻlsin — boʻlib yuboring. / Голосовое — до 10 минут, разбейте на части.' : 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
     const media = { inlineData: { mimeType: v.mime_type || 'audio/ogg', data: b64(await tgDownload(v.file_id)) } };
-    let h = await transcribe(chatId, media, cab, tgt ? 9000 : 2000, names);
+    let h = await transcribe(chatId, media, cab, tgt ? 14000 : 2000, names);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
     // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
     if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media, VOC.productLines(cab)); }
@@ -1155,7 +1166,9 @@ export async function handle(u: any): Promise<unknown> {
   let tg2 = tgt;
   if (tg2) {
     const said0 = v ? heard : text;
-    if (V.offVisit(said0)) tg2 = null;
+    // «✏️ Xatoni aytaman» was pressed: whatever he says now is the correction of that very report
+    if (flow && tg2.kind === 'vr' && await FL.fixMode(chatId, tg2.row.id)) { /* stays */ }
+    else if (V.offVisit(said0)) tg2 = null;
     else if (tg2.kind === 'vr') { const o = await otherClientVisit(who.user_id, tg2.row, said0, cab); if (o !== undefined) tg2 = o; }
   }
   if (tg2) {
@@ -1163,8 +1176,8 @@ export async function handle(u: any): Promise<unknown> {
     let rr: { text: string; kb?: any } | null;
     // every piece is kept with its time and kind: «[08:41 🎤] …» / «[08:43 ✍️] …»
     const said = `[${localParts().time} ${v ? '🎤' : '✍️'}] ${v ? heard : text}`;
-    try { rr = rep2 ? await reportStep(chatId, cab, rep2, said) : await visitStep(chatId, cab, vis2, said); }
-    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis2 ? V.visitFollowKb(vis2.id) : R.followKb() }; }
+    try { rr = rep2 ? await reportStep(chatId, cab, rep2, said) : flow ? await FL.step(chatId, vis2, said) : await visitStep(chatId, cab, vis2, said); }
+    catch (e) { if ((e as any).user) { await gone(); throw e; } console.warn('report: step', redact((e as Error).message)); rr = { text: "Qabul qildim ✅ «✅ Yuborish» ni bosing.", kb: vis2 ? (flow ? SH.stepKb(vis2.id, vis2.data) : V.visitFollowKb(vis2.id)) : R.followKb() }; }
     if (rr) {
       // 04.12: the voice itself stays in Telegram — the report keeps its file_id, MitalCRM plays it (🎧) next to the text
       if (v) await addVoice(tg2.kind, (tg2.row as any)?.id, v);
@@ -1289,7 +1302,7 @@ const RSEL = 'id,user_id,chat_id,agent,day,about,status,transcript,data,data_len
 const nowIso = () => new Date().toISOString();
 const hasData = (d: any) => d && Array.isArray(d.visits) ? d : null;
 // to the supervisor, through his own JUMAVOY bot (the team bot cannot write to him: he never linked it)
-export async function ownerSay(text: string) {
+export async function ownerSay(text: string, o: { kb?: any; quiet?: boolean } = {}) {
   const tok = RCFG.ownerToken(), chat = RCFG.ownerChat();
   if (!tok || !chat) { console.warn('report: no TG_TOKEN / owner chat — the card is not sent'); return false; }
   let ok = true;
@@ -1297,7 +1310,7 @@ export async function ownerSay(text: string) {
     let j = Math.min(text.length, i + 4000);
     if (j < text.length) { const nl = text.lastIndexOf('\n', j); if (nl > i + 2000) j = nl + 1; }
     try {
-      const r = await fetchT(`https://api.telegram.org/bot${tok}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(i, j), disable_web_page_preview: true }) }, 30000);
+      const r = await fetchT(`https://api.telegram.org/bot${tok}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(i, j), disable_web_page_preview: true, ...(o.quiet ? { disable_notification: true } : {}), ...(o.kb && j >= text.length ? { reply_markup: o.kb } : {}) }) }, 30000);
       ok = ok && r.ok; await r.body?.cancel().catch(() => {});
     } catch (e) { ok = false; console.warn('report: owner', redact((e as Error).message)); }
     i = j;
@@ -1330,7 +1343,12 @@ export async function linkoVisits(day: string): Promise<any | null> {
   VISITS.set(day, { at: Date.now(), v }); return v;
 }
 // LINKO's documents of one day, per agent; null — LINKO is not available (then the cabinets' numbers stay)
+const MONEY = new Map<string, { at: number; v: any }>(); // 19.12: the total of the day asks for it several times in the evening
 async function linkoMoneyDay(day: string) {
+  const c = MONEY.get(day); if (c && Date.now() - c.at < 10 * 60e3) return c.v;
+  const v = await linkoMoneyDay0(day); if (v) { MONEY.clear(); MONEY.set(day, { at: Date.now(), v }); } return v;
+}
+async function linkoMoneyDay0(day: string) {
   const tok = RCFG.ghToken(); if (!tok) return null;
   const get = async (path: string) => {
     const r = await fetchT(`https://api.github.com/repos/${q(RCFG.ghOwner())}/${q(RCFG.ghRepo())}/contents/${path}`, { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'jumavoy' } }, 30000);
@@ -1356,7 +1374,7 @@ async function polishReport(chatId: number, raw: string, names: string[], media:
     let d: any = null;
     if (media) try { d = await ask(true); } catch (e) { if ((e as any).user) throw e; console.warn('report: polish audio', redact((e as Error).message)); }
     d ||= await ask(false);
-    const t = VOC.fixTerms(cleanHeard(partsText(d), 9000));
+    const t = VOC.fixTerms(cleanHeard(partsText(d), 14000)); // 19.12: a 10-minute voice is ~12 000 characters
     // a «correction» that lost or invented a lot is not trusted (with the audio it may add what the draft missed)
     return t && t.length > raw.length * 0.6 && t.length < raw.length * (media ? 2.2 : 1.6) ? t : raw;
   } catch (e) { if ((e as any).user) throw e; console.warn('report: polish', redact((e as Error).message)); return raw; }
@@ -1443,7 +1461,7 @@ async function saveClientFacts(row: any, cab: any, d: R.Extract, given?: any[]) 
     if (waiting) {
       const plan = KB.factPlan(facts, [...cur, ...waiting]);
       await pend(plan.map(p => ({ kind: 'fact', client: p.row.client, row: { ...p.row, chat_id: chat, crm_client: crm.has(p.row.client) ? p.row.client : null }, old: p.old, prev: prevText(cur, p.old, factText) })),
-        { owner, agent: row.agent || '', user_id: row.user_id, day: row.day, src: row.visit_id ? 'visit' : 'report' });
+        { owner, agent: row.agent || '', user_id: row.user_id, day: row.day, src: row.visit_id ? 'visit' : 'report', report_id: row.flow_id });
       return;
     }
   }
@@ -1474,10 +1492,10 @@ const priceOf = (r: any) => (r.price != null && r.price !== '' ? R.money(+r.pric
 const factText = (r: any) => [r.subject, r.party, priceOf(r), whoLess(r.detail)].filter(Boolean).join(' · ');
 const rivalText = (r: any) => [r.brand, r.product, priceOf(r), whoLess(r.detail)].filter(Boolean).join(' · ');
 const prevText = (cur: any[], old: number[], f: (r: any) => string) => cur.filter(c => old.includes(c.id)).map(f).join('\n').slice(0, 1000) || null;
-export async function pend(items: { kind: string; client: string; row: any; old: number[]; prev?: string | null }[], ctx: { owner: string; agent: string; user_id: string | null; day: string; src: string }) {
+export async function pend(items: { kind: string; client: string; row: any; old: number[]; prev?: string | null }[], ctx: { owner: string; agent: string; user_id: string | null; day: string; src: string; report_id?: number }) {
   if (!items.length) return 0;
   const aside = [...new Set(items.flatMap(i => i.old.filter(x => x < 0).map(x => -x)))];
-  const rows = items.map(i => ({ status: 'new', owner_id: ctx.owner, kind: i.kind, client: String(i.client || '').slice(0, 200), agent: ctx.agent, user_id: ctx.user_id, day: ctx.day, src: ctx.src, row: i.row, old_ids: i.old.filter(x => x > 0), prev: i.prev || null }));
+  const rows = items.map(i => ({ status: 'new', owner_id: ctx.owner, kind: i.kind, client: String(i.client || '').slice(0, 200), agent: ctx.agent, user_id: ctx.user_id, day: ctx.day, src: ctx.src, row: i.row, old_ids: i.old.filter(x => x > 0), prev: i.prev || null, ...(ctx.report_id ? { report_id: ctx.report_id } : {}) }));
   const ok = await sb('kb_pending', { method: 'POST', body: rows }).then(() => true, e => { console.warn('review: save', redact(e.message)); return false; });
   if (ok && aside.length) await sb(`kb_pending?id=in.(${aside.join(',')})&status=eq.new`, { method: 'PATCH', body: { status: 'auto' } }).catch(e => console.warn('review: aside', redact(e.message)));
   return ok ? rows.length : 0;
@@ -1495,7 +1513,7 @@ export async function baseOf(userId: string) {
   BASE.set(userId, { at: Date.now(), v }); return v;
 }
 // an identical fact is skipped; a new price / new terms of the same brand + product + kind + side + region replace the old one
-export async function saveRivals(list: any[], ctx: { user_id: string; agent: string; day: string; client?: string; photo?: string | null }, how?: string) {
+export async function saveRivals(list: any[], ctx: { user_id: string; agent: string; day: string; client?: string; photo?: string | null; report_id?: number }, how?: string) {
   if (!Array.isArray(list) || !list.length || !ctx.user_id) return 0;
   const b = await baseOf(ctx.user_id); if (!b.owner) return 0;
   const own = VOC.OWN.map(o => KB.norm(o));
@@ -1507,7 +1525,7 @@ export async function saveRivals(list: any[], ctx: { user_id: string; agent: str
   if (REVIEW()) {
     const waiting = await pendingOf(b.owner, 'rival');
     if (waiting) return pend(KB.rivalPlan(rows, [...cur, ...waiting]).map(p => ({ kind: 'rival', client: p.row.client || '', row: p.row, old: p.old, prev: prevText(cur, p.old, rivalText) })),
-      { owner: b.owner, agent: ctx.agent || '', user_id: ctx.user_id, day: ctx.day, src: ctx.photo ? 'photo' : 'visit' });
+      { owner: b.owner, agent: ctx.agent || '', user_id: ctx.user_id, day: ctx.day, src: ctx.photo ? 'photo' : 'visit', report_id: ctx.report_id });
   }
   let saved = 0;
   for (const p of KB.rivalPlan(rows, cur)) {
@@ -1623,6 +1641,13 @@ async function extractVisit(chatId: number, row: any, transcript: string, latest
     return V.parseVisit(partsText(d));
   } finally { await usage(chatId, 1); }
 }
+// 19.12: the same reading with every price of the shop (buys / sells), the Uzbek words and the whole of 5–10 voices
+async function extractFlow(chatId: number, row: any, transcript: string, latest?: string) {
+  try {
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest, flow: SH.PROMPT }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 60000 });
+    return SH.parseFlow(partsText(d));
+  } finally { await usage(chatId, 1); }
+}
 // one answer about a visit; null → not about the visit, the usual assistant answers it
 export async function visitStep(chatId: number, cab: any, row: any, said: string): Promise<{ text: string; kb?: any } | null> {
   const before = String(row.transcript || '');
@@ -1680,24 +1705,26 @@ export async function wantsTick() {
   }
   return sent;
 }
-export async function finishVisit(row: any, cab: any | null): Promise<false | { wants: number | null }> {
+// o.flow (19.12): the agent has read the report and confirmed it → it waits for the owner's OK (owner_state), everything it brought is
+// tied to it (report_id: one «Подтвердить» approves all); o.again — sent a second time after the owner returned it
+export async function finishVisit(row: any, cab: any | null, o: { flow?: boolean; again?: boolean } = {}): Promise<false | { wants: number | null }> {
   const d = hasVisitData(row) ? V.score({ ...row.data }) : null; // the final score of the seven points (CRM: «полнота отчётов»)
-  const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), flags: V.visitFlags(row.facts, d, n(row.minutes)), ...(d ? { data: d } : {}) } }).catch(() => []);
+  const done = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed${o.flow ? ',review' : ''})`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'done', done_at: nowIso(), ...(o.flow ? { agent_ok_at: nowIso(), owner_state: 'new', owner_note: '' } : {}), flags: V.visitFlags(row.facts, d, n(row.minutes)), ...(d ? { data: d } : {}) } }).catch(() => []);
   if (!done?.length) return false;
   let wants: number | null = null;
   if (d) {
     wants = await saveWants({ ...row, ...done[0] }, d).catch(e => { console.warn('wants', redact((e as Error).message)); return null; });
     const client = row.crm_client || row.client;
     const facts = V.visitClientFacts(client, d, row.agent, row.day);
-    if (facts.length) await saveClientFacts({ ...row, about: row.day }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
-    await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client }).catch(e => console.warn('visit: rivals', redact(e.message)));
-    if (d.payment.promise_date) await promiseReminders(row, { promises: [{ client, amount: d.payment.promise_amount, currency: d.payment.currency, date: d.payment.promise_date }] } as any).catch(() => {});
+    if (facts.length) await saveClientFacts({ ...row, about: row.day, ...(o.flow ? { flow_id: row.id } : {}) }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
+    await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client, ...(o.flow ? { report_id: row.id } : {}) }).catch(e => console.warn('visit: rivals', redact(e.message)));
+    if (d.payment.promise_date && !o.again) await promiseReminders(row, { promises: [{ client, amount: d.payment.promise_amount, currency: d.payment.currency, date: d.payment.promise_date }] } as any).catch(() => {});
     // the dossier is rewritten in the background — the agent's «thank you» does not wait for it
-    const dos = updateDossier(row, d).catch(e => console.warn('dossier', redact(e.message)));
+    const dos = updateDossier(o.flow ? { ...row, flow_id: row.id } : row, d).catch(e => console.warn('dossier', redact(e.message)));
     const rt = (globalThis as any).EdgeRuntime;
     if (rt?.waitUntil) rt.waitUntil(dos); else await dos;
     // his own next step with a date → a reminder that morning (02.12)
-    const at = d.next && d.next_date && d.next_date >= todayStr() ? localToUtc(`${d.next_date}T09:00`) : null;
+    const at = !o.again && d.next && d.next_date && d.next_date >= todayStr() ? localToUtc(`${d.next_date}T09:00`) : null;
     if (at && at.getTime() > Date.now()) await sb('team_reminders', { method: 'POST', body: [{ chat_id: row.chat_id, due_at: at.toISOString(), text: `➡️ ${client}: ${d.next} (o'tgan tashrifda o'zingiz aytgan edingiz)`, repeat: 'none' }] }).catch(() => {});
   }
   return { wants };
@@ -1838,8 +1865,8 @@ export async function updateDossier(row: any, d: any) {
     const dups = [...new Set([...olds.map((r: any) => r.client), ...(waitRow?.row?.dups || [])].filter((c: string) => c && c !== client))];
     const r0 = { client, notes, visits, last_day: row.day, last_user: row.user_id, dups };
     // (approved meanwhile → the PATCH finds nothing, and the new dossier waits as its own row)
-    const upd = waitRow ? await sb(`kb_pending?id=eq.${waitRow.id}&status=eq.new`, { method: 'PATCH', prefer: 'return=representation', body: { row: r0, client, day: row.day, agent: row.agent || '' } }).catch(e => { console.warn('dossier: review', redact(e.message)); return []; }) : [];
-    if (!upd?.length) await pend([{ kind: 'dossier', client, row: r0, old: [], prev: approved || null }], { owner: owner0!, agent: row.agent || '', user_id: row.user_id, day: row.day, src: 'visit' });
+    const upd = waitRow ? await sb(`kb_pending?id=eq.${waitRow.id}&status=eq.new`, { method: 'PATCH', prefer: 'return=representation', body: { row: r0, client, day: row.day, agent: row.agent || '', ...(row.flow_id ? { report_id: row.flow_id } : {}) } }).catch(e => { console.warn('dossier: review', redact(e.message)); return []; }) : [];
+    if (!upd?.length) await pend([{ kind: 'dossier', client, row: r0, old: [], prev: approved || null }], { owner: owner0!, agent: row.agent || '', user_id: row.user_id, day: row.day, src: 'visit', report_id: row.flow_id });
     return;
   }
   const put = (b: any) => sb('team_client_notes?on_conflict=client', { method: 'POST', prefer: 'resolution=merge-duplicates', body: b });
@@ -1859,6 +1886,13 @@ export async function briefTick(vis: any[], asked: any[], byUser: Map<any, any>,
     let seen: string[] = [];
     try { const j = JSON.parse((await setting(chatId, 'brief')) || '{}'); if (j.d === day && Array.isArray(j.c)) seen = j.c; } catch { /* a broken setting = nothing seen */ }
     if (seen.includes(fv.place_name)) continue;
+    // 19.12: with the working day on he gets the whole card of the client instead (code, no AI request)
+    if (FL.now()) {
+      const cab = await cabinetOf(fv.agent_user); if (!cab) continue;
+      const hit = findClient(cab, fv.place_name)[0];
+      await setSetting(chatId, 'brief', JSON.stringify({ d: day, c: [...seen, fv.place_name].slice(-40) }));
+      await FL.arrived(fv, chatId, cab, hit && hit.s >= 0.75 ? hit.x : null); sent++; continue;
+    }
     await setSetting(chatId, 'brief', JSON.stringify({ d: day, c: [...seen, fv.place_name].slice(-40) })); // marked first: one brief even if below fails
     const cab = await cabinetOf(fv.agent_user); if (!cab) continue;
     const hit = findClient(cab, fv.place_name)[0], crm = hit && hit.s >= 0.75 ? hit.x : null;
@@ -1879,11 +1913,13 @@ export async function briefTick(vis: any[], asked: any[], byUser: Map<any, any>,
 // every minute in working hours: visits that just ended (field-watch) of linked agents → one question each
 export async function visitTick() {
   if (!RCFG.visits()) return 0;
-  const p = localParts();
-  if ((R.isSunday(p.date) && env('TEAM_VISIT_SUNDAY') !== 'on') || p.time < V.VISIT.FROM || p.time > V.VISIT.TO) return 0;
+  const p = localParts(), flow = await FL.on(), till = flow && SH.DAY.VISIT_TO > V.VISIT.TO ? SH.DAY.VISIT_TO : V.VISIT.TO; // agents work till 20–23 at times
+  if ((R.isSunday(p.date) && env('TEAM_VISIT_SUNDAY') !== 'on') || p.time < V.VISIT.FROM || p.time > till) return 0;
   // unanswered for 6 hours → «missed» (an answered-but-not-sent one is closed with what is there)
   for (const r of (await sb(`team_visit_reports?status=in.(asked,open)&asked_at=lt.${q(visitOpenSince())}&select=${VSEL}`).catch(() => [])) || []) {
-    if (r.transcript) await finishVisit(r, null); else await sb(`team_visit_reports?id=eq.${r.id}&status=eq.asked`, { method: 'PATCH', body: { status: 'missed' } }).catch(() => {});
+    // 19.12: nothing goes out that he has not read — the finished report is sent to him and waits for his «✅»
+    if (r.transcript && flow) await FL.sendReview(r).catch(e => console.warn('visit: review', redact((e as Error).message)));
+    else if (r.transcript) await finishVisit(r, null); else await sb(`team_visit_reports?id=eq.${r.id}&status=eq.asked`, { method: 'PATCH', body: { status: 'missed' } }).catch(() => {});
   }
   const users = (await sb('team_users?select=chat_id,user_id')) || [];
   if (!users.length) return 0;
@@ -1902,6 +1938,7 @@ export async function visitTick() {
       const minutes = Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 60000);
       await sb(`team_visit_reports?id=eq.${r.id}`, { method: 'PATCH', body: { started_at: e.started_at, ended_at: e.ended_at, minutes } }).catch(() => {});
       r.ended_at = e.ended_at;
+      if (flow && ['asked', 'open'].includes(r.status)) await FL.left(r.id).catch(er => console.warn('visit: left', redact((er as Error).message)));
     }
   }
   await briefTick(vis, asked, byUser, now, day).catch(e => console.warn('visit: brief', redact((e as Error).message)));
@@ -1918,7 +1955,9 @@ export async function visitTick() {
     const row = await sb('team_visit_reports?on_conflict=visit_id', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
       body: { visit_id: fv.id, user_id: fv.agent_user, chat_id: chatId, supervisor_id: who.supervisor_id || fv.supervisor_id || null, agent, day: fv.day || p.date, client: fv.place_name, crm_client: crm, planned: !!fv.planned, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes, facts } }).catch(e => { console.warn('visit: insert', redact(e.message)); return null; });
     if (!row?.length) continue;
-    const r = await tg('sendMessage', { chat_id: chatId, text: V.visitQuestions({ agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes }, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
+    const qv = { agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes };
+    if (flow) await FL.arrived(fv, chatId, cab, crm).catch(e => console.warn('visit: arrived', redact((e as Error).message))); // a visit first seen after it ended starts the day too
+    const r = await tg('sendMessage', { chat_id: chatId, text: flow ? await FL.questions(qv, facts, [crm, fv.place_name], fv.agent_user, V.historyQuestions(mem)) : V.visitQuestions(qv, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
     if (r?.result?.message_id) await sb(`team_visit_reports?id=eq.${row[0].id}`, { method: 'PATCH', body: { asked_msg: r.result.message_id } }).catch(() => {});
     await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`);
     sent++;
@@ -1936,7 +1975,7 @@ export async function cleanup(force = false) {
   await sb(`team_reminders?sent_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reminders', redact(e.message)));
   await sb(`team_visit_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup visits', redact(e.message)));
   // 05.12: the built reports / plans and what was checked long ago (what still waits for a check is kept)
-  for (const t of ['team_day_reports', 'team_day_plans']) await sb(`${t}?day=lt.${day}`, { method: 'DELETE' }).catch(() => {});
+  for (const t of ['team_day_reports', 'team_day_plans', 'team_shifts']) await sb(`${t}?day=lt.${day}`, { method: 'DELETE' }).catch(() => {});
   await sb(`kb_pending?day=lt.${day}&status=neq.new`, { method: 'DELETE' }).catch(() => {});
 }
 // every minute from TEAM_REPORT_AT to 14:00, not on Sunday
@@ -2392,11 +2431,13 @@ export async function lifeTick(force = false) {
 async function tick() {
   if (!CFG.tg()) return 'no token';
   await ensureWebhook();
+  await FL.on();
   await ensurePlans().catch(e => console.warn('plans', redact((e as Error).message)));
   await planTick().catch(e => console.warn('plan', redact((e as Error).message)));
   await dayReportTick().catch(e => console.warn('day report', redact((e as Error).message)));
   await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
   await visitTick().catch(e => console.warn('visit', redact((e as Error).message)));
+  await FL.tick().catch(e => console.warn('day flow', redact((e as Error).message)));
   await wantsTick().catch(e => console.warn('wants tick', redact((e as Error).message)));
   await lifeTick().catch(e => console.warn('life tick', redact((e as Error).message)));
   await coachTick().catch(e => console.warn('coach tick', redact((e as Error).message)));
@@ -2448,6 +2489,7 @@ export async function serve(req: Request) {
     if (url.searchParams.get('act') === 'day' && req.method === 'POST') return await dayApi(req);
     if (url.pathname.endsWith('/tasks')) return await miniApi(req, 'tasks');   // the agent's own board (tasks.html)
     if (url.pathname.endsWith('/wallet')) return await miniApi(req, 'wallet'); // the agent's own wallet (wallet.html)
+    if (url.pathname.endsWith('/agent')) return await miniApi(req, 'agent');   // 19.12: the agent's panel — day, clients, prices (agent.html)
     if (url.searchParams.get('cron')) {
       const ok = await sb('rpc/team_cron_check', { method: 'POST', body: { p: req.headers.get('x-team-cron') || '' } }).catch(() => false);
       if (ok !== true) return new Response('forbidden', { status: 403 });
@@ -2471,4 +2513,8 @@ export async function serve(req: Request) {
     return json({ error: 'Ошибка сервера — попробуйте позже' }, 500);
   }
 }
+// ───────────── 19.12: the working day (flow.ts) gets what it needs from here ─────────────
+export const FL = makeFlow({ env, sb, tg, say, fetchT, localParts, redact, fnUrl: () => `${CFG.sbUrl()}/functions/v1/team-bot`, crmBase: () => env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, ''),
+  whoIs, cabinetOf, clientsOf, findClient, setting, setSetting, extract: extractFlow, finishVisit, baseOf, ownerSay, planExtra, clientReports, clientAliases, dossierRows, linkoVisits, orEq, VSEL,
+  linkoMoney: async (day, agent) => { const lm = await linkoMoneyDay(day); return lm ? DY.linkoMoney(lm.get(moneyKey(agent))?.docs || []) : undefined; } });
 if (!env('TEAM_BOT_TEST')) (globalThis as any).Deno.serve(serve);

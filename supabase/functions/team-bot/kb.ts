@@ -27,7 +27,7 @@ export const replaces = (a: any, b: any) => rivalKey(a) === rivalKey(b) && a.kin
 export type Ctx = { owner_id: string; region: string; agent: string; user_id: string | null; day: string; client?: string; photo?: string | null; source?: string };
 // competitors from a report (morning or after a visit) or a photo → competitor_info rows
 export function rivalRows(list: any[], ctx: Ctx, how = 'со слов агента') {
-  return (Array.isArray(list) ? list : []).filter(c => c && String(c.competitor || c.brand || '').trim()).slice(0, 20).map(c => {
+  return (Array.isArray(list) ? list : []).filter(c => c && String(c.competitor || c.brand || '').trim()).slice(0, 60).map(c => {
     const price = num(c.price), kind = kindOf(c.kind, price);
     return {
       owner_id: ctx.owner_id, brand: String(c.competitor || c.brand).trim().slice(0, 120), product: String(c.product || '').trim().slice(0, 160), kind,

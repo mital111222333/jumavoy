@@ -70,7 +70,8 @@ export function dayReport(o: DayIn) {
   };
   // the visit reports first: they carry the time and what was said (several visits to one client in a day → one line, the
   // reported one wins, the words of all of them are kept)
-  const rank: Record<string, number> = { done: 6, open: 5, absent: 4, missed: 3, asked: 3, skipped: 1 };
+  const rank: Record<string, number> = { done: 6, review: 5, open: 5, // review (19.12): written down, the agent has not confirmed it yet
+    absent: 4, missed: 3, asked: 3, skipped: 1 };
   for (const v of [...(o.visits || [])].sort((a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')))) {
     const name = v.crm_client || v.client; if (!name || SELF.test(name)) continue;
     const e = entry(name); if (!e) continue;
@@ -78,14 +79,14 @@ export function dayReport(o: DayIn) {
     if (!e.time && v.started_at) e.time = hm(v.started_at);
     e.minutes += n(v.minutes);
     if ((rank[v.status] || 0) >= (rank[e.status] || 0)) e.status = v.status === 'asked' ? 'missed' : v.status;
-    const d = v.status === 'done' || v.status === 'open' ? v.data : null;
+    const d = v.status === 'done' || v.status === 'open' || v.status === 'review' ? v.data : null;
     if (d && typeof d === 'object' && typeof d.is_report === 'boolean') {
       const r = {
         contact: clip(d.contact, 120), talk: clip(d.talk, 700), offered: clip(d.offered, 400), answer: clip(d.answer, 400), summary: clip(d.summary, 500),
         order: d.order ? { made: d.order.made ?? null, what: clip(d.order.what, 300), sum: d.order.sum ?? null, currency: d.order.currency || 'USD', why_not: clip(d.order.why_not, 300) } : null,
         payment: d.payment ? { paid: d.payment.paid ?? null, promise_amount: d.payment.promise_amount ?? null, promise_date: d.payment.promise_date || null, currency: d.payment.currency || 'USD' } : null,
         stock: clip(d.stock, 300), next: clip(d.next, 300), next_date: d.next_date || null, interest: d.interest || null,
-        competitors: (Array.isArray(d.competitors) ? d.competitors : []).slice(0, 8).map((c: any) => ({ brand: clip(c.competitor || c.brand, 120), product: clip(c.product, 160), price: c.price ?? null, currency: c.currency || null, kind: c.kind || '', note: clip(c.note, 200) })),
+        competitors: (Array.isArray(d.competitors) ? d.competitors : []).slice(0, 40).map((c: any) => ({ brand: clip(c.competitor || c.brand, 120), product: clip(c.product, 160), price: c.price ?? null, currency: c.currency || null, kind: c.kind || '', side: c.side || '', note: clip(c.note, 200) })),
         problems: (Array.isArray(d.problems) ? d.problems : []).slice(0, 6).map((x: any) => clip(x, 300)),
         requests: (Array.isArray(d.requests) ? d.requests : []).slice(0, 6).map((x: any) => clip(x, 300)),
         wants: (Array.isArray(d.wants) ? d.wants : []).slice(0, 6).map((w: any) => ({ product: clip(w.product, 160), qty: clip(w.qty, 60), price: w.price ?? null, currency: w.currency || 'USD', note: clip(w.note, 300) })),
@@ -97,7 +98,7 @@ export function dayReport(o: DayIn) {
         for (const f of ['contact', 'offered', 'answer', 'stock', 'next', 'next_date', 'interest'] as const) if (r[f]) (e.report as any)[f] = r[f];
         if (r.order && r.order.made != null) e.report.order = r.order;
         if (r.payment && (r.payment.paid != null || r.payment.promise_amount != null || r.payment.promise_date)) e.report.payment = r.payment;
-        e.report.competitors = [...e.report.competitors, ...r.competitors].slice(0, 10);
+        e.report.competitors = [...e.report.competitors, ...r.competitors].slice(0, 60);
         e.report.wants = [...e.report.wants, ...r.wants.filter((w: any) => !e.report.wants.some((x: any) => x.product.toLowerCase() === w.product.toLowerCase()))].slice(0, 8);
         e.report.problems = [...new Set([...e.report.problems, ...r.problems])]; e.report.requests = [...new Set([...e.report.requests, ...r.requests])];
       }
@@ -137,7 +138,7 @@ export function dayReport(o: DayIn) {
     visited: clients.filter(e => e.status !== 'crm' && e.status !== 'skipped').length,
     planned: o.planned ? new Set(o.planned.filter(p => !SELF.test(p)).map(nkey)).size : null,
     skipped: skipped.length,
-    reports: clients.filter(e => e.status === 'done' || e.status === 'open').length,
+    reports: clients.filter(e => ['done', 'review', 'open'].includes(e.status)).length,
     no_report: clients.filter(e => e.status === 'missed' || e.status === 'linko').length,
     absent: clients.filter(e => e.status === 'absent').length,
     orders_n: clients.filter(e => e.ord > 0).length, orders: r2(clients.reduce((s, e) => s + e.ord, 0)),

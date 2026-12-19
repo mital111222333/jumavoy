@@ -1,7 +1,7 @@
 // deno test -A index.test.ts — no network: Supabase, Telegram and Gemini are replaced by a fake fetch.
 // deno-lint-ignore-file no-explicit-any
 const E = (globalThis as any).Deno.env;
-E.set('TEAM_BOT_TEST', '1'); E.set('SUPABASE_URL', 'https://sb.test'); E.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_test'); E.set('TEAM_TG_TOKEN', '123:test-token'); E.set('TEAM_GEMINI_KEY', 'keyAAAAAA1, keyBBBBBB2'); E.set('GEMINI_KEY', 'OWNERKEY');
+E.set('TEAM_BOT_TEST', '1'); E.set('SUPABASE_URL', 'https://sb.test'); E.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_test'); E.set('TEAM_TG_TOKEN', '123:test-token'); E.set('TEAM_GEMINI_KEY', 'keyAAAAAA1, keyBBBBBB2'); E.set('GEMINI_KEY', 'OWNERKEY'); E.set('TEAM_DAY_FLOW', 'off'); // 19.12: the working day has its own tests at the end
 const M = await import('./index.ts');
 const eq = (a: any, b: any, msg = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg}\n got ${JSON.stringify(a)}\nwant ${JSON.stringify(b)}`); };
 const ok = (v: any, msg = '') => { if (!v) throw new Error(msg || 'expected true'); };
@@ -63,7 +63,8 @@ function reset() {
   if (url === 'https://sb.test/auth/v1/user') { const tok = String(init.headers?.Authorization || '').replace('Bearer ', ''); return tok === 'tokA' ? J({ id: A }) : tok === 'tokB' ? J({ id: B }) : J({}, 401); }
   const path = url.replace('https://sb.test/rest/v1/', '');
   if (path.startsWith('team_users?chat_id=eq.') && method === 'GET') { const id = +path.match(/chat_id=eq\.(\d+)/)![1]; return J(state.users.filter((u: any) => u.chat_id === id)); }
-  if (path.startsWith('team_users?user_id=eq.')) return J([]);
+  if (path.startsWith('team_users?user_id=eq.')) return J(state.users.filter((u: any) => state.byUser && u.user_id === path.match(/user_id=eq\.([0-9a-f-]+)/)![1]));
+  if (url.startsWith('https://cbu.uz/')) return J([{ Ccy: 'USD', Rate: '12500.00' }]);
   if (path.startsWith('agent_cabinets?')) {
     const m = path.match(/agent_id=eq\.([0-9a-f-]+)/);
     if (!m) return J(Object.keys(state.cabinets).map(id => ({ agent_id: id, updated_by: state.owner || null }))); // 05.12: the whole team (plans, day reports)
@@ -98,7 +99,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates', 'team_shifts', 'client_prices'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -120,7 +121,7 @@ function reset() {
       for (const b of [].concat(body) as any[]) {
         const old = st.find((r: any) => r.user_id === b.user_id && r[k2] === b[k2]);
         if (old) { if (merge) { Object.assign(old, b); out.push(old); } continue; }
-        const row = { id: (state.seq = (state.seq || 0) + 1), msg_id: null, sent_at: null, ...b }; st.push(row); out.push(row);
+        const row = { id: (state.seq = (state.seq || 0) + 1), msg_id: null, sent_at: null, ...(tbl === 'team_shifts' ? { status: 'active', started_at: new Date().toISOString(), ask_after: null, owner_state: null } : {}), ...b }; st.push(row); out.push(row);
       }
       return J(out, 201);
     }
@@ -608,7 +609,7 @@ Deno.test("six months of storage: old reports, the agents' chat and sent reminde
   await M.cleanup(true); await M.cleanup();
   eq(state.team_reports.map((r: any) => r.id), [3, 2]);
   const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
-  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports', 'team_day_reports', 'team_day_plans', 'kb_pending'], 'once a day; what still waits for a check is kept');
+  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports', 'team_day_reports', 'team_day_plans', 'team_shifts', 'kb_pending'], 'once a day; what still waits for a check is kept');
   ok(calls.some(c => c.method === 'DELETE' && c.url.includes('kb_pending?') && c.url.includes('status=neq.new')), 'only checked ones');
 });
 
@@ -1313,4 +1314,157 @@ Deno.test('18.12 the day report takes the money from LINKO, the cabinet may be h
   const money = DY.linkoMoney([{ kind: 'order', client: 'Iqbol', sum: 1110.6, cur: 'USD' }, { kind: 'order', client: 'Iqbol', sum: 358.704, cur: 'USD' }, { kind: 'pay', client: 'Iqbol', sum: 9e5, cur: 'UZS' }]);
   const r = DY.dayReport({ day: '2026-12-17', agent: 'A', cab, visits: [], linko: null, planned: null, money });
   eq([r.totals.orders, r.clients.length], [1469.3, 1]);
+});
+
+// ───────────── 19.12.2026: the working day — «Kunni boshlash» → clients → confirmed reports → the total of the day ─────────────
+const SHOP = await import('./shop.ts'), SH = await import('./shift.ts');
+Deno.test('19.12 prices (pure): buy and sell of every oil, the pack, per litre, what is missing, the mark-up, ours / not ours', () => {
+  const p = SHOP.parsePrices([
+    { brand: 'Valvoline', product: '5W-30 4L', per: 'l', buy: 100000, currency: 'UZS', sell: null },
+    { brand: 'valvoline', product: '5w30', pack: '4 litr', per: 'l', sell: 160000, sell_currency: 'UZS' },
+    { brand: 'Golden Booster', product: '5W-30', pack: '4L', sell: 320000, sell_currency: 'UZS' },
+    { brand: 'ZIC', product: '10W-40', buy: 30, currency: 'USD', ours: true }], []);
+  eq(p.map(x => [x.brand.toLowerCase(), x.pack, x.buy, x.sell, x.ours]), [['valvoline', '4L', 100000, 160000, false], ['golden booster', '4L', null, 320000, true], ['zic', '', 30, null, false]], 'two voices about one oil → one row');
+  eq([SHOP.markup(p[0]), SHOP.missingPrices(p).map(x => x.text)], [60, ['ZIC 10W-40 — qanchadan SOTADI?']]);
+  const v = SHOP.versus(p[0], 12500)!; ok(v && v.rival_l === 100000 && v.our_l > 0, JSON.stringify(v));
+  eq(SHOP.versus(p[0], null), null, 'no rate — no comparison, never a guess');
+});
+Deno.test("19.12 the agent's edit beats the AI, a newer voice with a third number beats the edit, a removed row stays removed", () => {
+  const ai = SH.mergeFlow(null, SH.parseFlow(JSON.stringify({ is_report: true, contact: 'Akmal', order: { made: true, sum: 500 }, prices: [{ brand: 'Valvoline', product: '5W-30', buy: 100000, sell: 160000 }, { brand: 'ZIC', product: '5W-30', buy: 90000, sell: 120000 }] })));
+  const e = SH.editVisit(ai, { contact: 'Akmal aka', 'order.sum': 700, prices: [{ ...ai.prices[0], sell: 165000 }] });
+  eq([e.data.contact, e.data.order.sum, e.data.prices.map((p: any) => p.sell), e.data.gone.length], ['Akmal aka', 700, [165000], 1]); ok(e.lines.length >= 3, e.lines.join('|'));
+  const again = (sell: number, sum: number) => SH.mergeFlow(JSON.parse(JSON.stringify(e.data)), SH.parseFlow(JSON.stringify({ is_report: true, contact: 'Akmal', order: { made: true, sum }, prices: [{ brand: 'Valvoline', product: '5W-30', buy: 100000, sell }, { brand: 'ZIC', product: '5W-30', buy: 90000, sell: 120000 }] })));
+  const same = again(160000, 500); eq([same.contact, same.order.sum, same.prices.map((p: any) => p.sell)], ['Akmal aka', 700, [165000]], 'the old voices read again');
+  const third = again(170000, 900); eq([third.order.sum, third.prices.map((p: any) => p.sell)], [900, [170000]], 'a newer correction by voice');
+  eq(SH.dayWord('➡️ Keyingi mijoz') + SH.dayWord('🏁 Kunni tugatish') + SH.dayWord('keyingi mijoz kim?'), 'nextend', 'only the button itself');
+});
+Deno.test('19.12 when to ask «is the day over?»: from 19:00, not at a client, 30 min after the last one, twice at most', () => {
+  const now = Date.now(), s = { status: 'active', data: {} }, o = { time: '19:10', now, lastEnd: now - 40 * 60e3, inside: false };
+  eq([SH.shouldAskEnd(s, o), SH.shouldAskEnd(s, { ...o, time: '18:50' }), SH.shouldAskEnd(s, { ...o, inside: true }), SH.shouldAskEnd(s, { ...o, lastEnd: now - 5 * 60e3 }), SH.shouldAskEnd({ ...s, data: { asks: 2 } }, o), SH.shouldAskEnd({ ...s, ask_after: new Date(now + 60e3).toISOString() }, o)], [true, false, false, false, false, false]);
+});
+
+const FJ = (o: any = {}) => gem(JSON.stringify({ is_report: true, contact: 'Egasi', talk: 'говорили о ценах', talk_uz: 'narxlar haqida', offered: 'GB 5W-30', answer: 'возьмёт', answer_uz: 'oladi', order: { made: true, what: 'GB 5W-30 10 dona', sum: 300, currency: 'USD' }, payment: { promise_amount: 200, promise_date: addD(3), currency: 'USD' },
+  prices: [{ brand: 'Valvoline', product: '5W-30', per: 'l', buy: 100000, currency: 'UZS', sell: 160000, sell_currency: 'UZS' }], competitors: [], next: 'prays olib borish', next_date: addD(3), summary: 'ok', points: { 1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true }, ...o }));
+const btn = (data: string) => M.handle({ update_id: Date.now() + Math.random(), callback_query: { id: 'q', data, from: { id: 100 }, message: { message_id: 7, chat: { id: 100 }, text: '' } } });
+const msg = (text: string, x: any = {}) => M.handle({ update_id: Date.now() + Math.random(), message: { message_id: 1, chat: { id: 100, type: 'private' }, from: { id: 100 }, text, ...x } });
+const flowOn = () => {
+  reset(); withOwner(); state.owner = 'own1'; state.byUser = true; M._resetSpent(); M._resetDead(); M._resetDay(); M._resetReview(); M.FL._reset(); E.set('TEAM_DAY_FLOW', 'on');
+  V.VISIT.FROM = '00:00'; V.VISIT.TO = '23:59'; E.set('TEAM_VISIT_SUNDAY', 'on');
+  state.team_shifts = [{ id: 900, user_id: A, supervisor_id: 'sup1', owner_id: 'own1', agent: 'Fozil Agentov', chat_id: 100, day: today, status: 'active', started_at: new Date().toISOString(), route: ['Fozilxon Fargona', 'Iqbol Fargona'], data: {}, ask_after: null, owner_state: null }];
+};
+const flowOff = () => { E.set('TEAM_DAY_FLOW', 'off'); E.delete('TEAM_VISIT_SUNDAY'); M.FL._reset(); };
+const own = () => calls.filter(c => c.url.includes('bot999') && c.url.endsWith('/sendMessage')).map(c => c.body);
+const iso = (m: number) => new Date(Date.now() + m * 60e3).toISOString();
+const sentAll = () => [...state.sent, ...(state.edits || [])].map((s: any) => s.text).join('\n§\n');
+
+Deno.test('19.12 the day: start → card of the client → GPS → questions → voices → he leaves → review → confirm → owner, prices → next → total', async () => {
+  flowOn(); state.team_shifts = [];
+  try {
+    await btn('sh:start');
+    eq([state.team_shifts.length, state.team_shifts[0].start_by, state.team_shifts[0].status], [1, 'button', 'active']);
+    ok(state.sent.some((s: any) => JSON.stringify(s.reply_markup || {}).includes('Keyingi mijoz') && s.reply_markup.keyboard), 'the buttons under the field');
+    await btn('sh:start'); eq(state.team_shifts.length, 1, 'pressed twice — one day');
+    state.team_shifts[0].route = ['Fozilxon Fargona', 'Iqbol Fargona'];
+    await btn('sh:route');
+    const card = state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text)).at(-1).text;
+    ok(card.includes('1/2 · Fozilxon Fargona') && card.includes('$12 444.52') && card.includes('qanchadan OLADI va SOTADI'), card);
+    // at the client
+    state.field_visits = [{ id: 801, day: today, agent_user: A, supervisor_id: 'sup1', place_name: 'Fozilxon Fargona', planned: true, started_at: iso(-6), ended_at: null, outcome: [] }];
+    eq(await M.visitTick(), 1);
+    const qm = state.sent.at(-1).text; ok(qm.includes('RAQOBATCHI NARXLARI') && qm.includes('qanchadan SOTYAPTI') && qm.includes('100 mingdan oladi, 160 mingdan sotadi'), qm);
+    eq(state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text) && s.text.includes('Fozilxon')).length, 1, 'the card is not sent twice');
+    const r = state.team_visit_reports[0];
+    state.gemini.push(FJ({ prices: [{ brand: 'Valvoline', product: '5W-30', per: 'l', buy: 100000, currency: 'UZS' }] }));
+    await msg("Valvoline 5W-30 ni litrini 100 mingdan oladi");
+    eq([r.status, r.data.prices.length, r.data.prices[0].sell], ['open', 1, null], 'nothing is finished by itself');
+    ok(sentAll().includes('qanchadan SOTADI?'), 'the silent price is asked');
+    state.gemini.push(FJ()); await msg("160 mingdan sotadi");
+    eq([r.data.prices[0].buy, r.data.prices[0].sell], [100000, 160000]);
+    eq(own().length, 0, 'the owner gets nothing unconfirmed'); eq((state.client_prices || []).length, 0);
+    // he leaves
+    state.field_visits[0].ended_at = iso(0); await M.visitTick();
+    eq(r.status, 'review'); ok(state.sent.at(-1).text.includes('Tayyor hisobot — Fozilxon Fargona') && JSON.stringify(state.sent.at(-1).reply_markup).includes(`vr:ok:${r.id}`), state.sent.at(-1).text);
+    // a mistake: he says what is wrong
+    await btn(`vr:fix:${r.id}`);
+    state.gemini.push(FJ({ prices: [{ brand: 'Valvoline', product: '5W-30', per: 'l', buy: 100000, currency: 'UZS', sell: 165000, sell_currency: 'UZS' }] }));
+    await msg('160 emas, 165 ming');
+    ok(r.transcript.includes('TUZATISH') && r.data.prices[0].sell === 165000 && r.status === 'review', r.transcript);
+    eq(own().length, 0);
+    await btn(`vr:ok:${r.id}`);
+    eq([r.status, r.owner_state], ['done', 'new']);
+    eq(state.client_prices.map((p: any) => [p.client, p.brand, p.buy, p.sell, p.status, p.report_id, p.owner_id]), [['Fozilxon Fargona', 'Valvoline', 100000, 165000, 'new', r.id, 'own1']]);
+    const o = own(); eq(o.length, 1); ok(o[0].disable_notification === true && o[0].text.includes('Агент прочитал и подтвердил') && o[0].text.includes('закупка 100 000 сум/л') && JSON.stringify(o[0].reply_markup).includes(`tv:ok:${r.id}`), o[0].text);
+    ok((state.kb_pending || []).length > 0 && state.kb_pending.every((k: any) => k.report_id === r.id), 'everything waits for one «Подтвердить»');
+    ok(state.sent.at(-1).text.includes("Marshrut bo'yicha navbatdagi: Iqbol Fargona"), state.sent.at(-1).text);
+    await btn(`vr:ok:${r.id}`); eq([own().length, state.client_prices.length], [1, 1], 'pressed twice — sent once');
+    // the end of the day
+    await btn('sh:end');
+    eq(state.team_shifts[0].status, 'review'); ok(/Kun yakuni/.test(sentAll()) && JSON.stringify(state.sent.at(-1).reply_markup).includes(`sh:ok:${state.team_shifts[0].id}`), state.sent.at(-1).text);
+    await btn(`sh:ok:${state.team_shifts[0].id}`);
+    eq([state.team_shifts[0].status, state.team_shifts[0].owner_state], ['done', 'new']);
+    const day = own().at(-1); ok(day.text.includes('Итог дня') && day.text.includes('Valvoline') && !day.disable_notification && JSON.stringify(day.reply_markup).includes('ts:ok:'), day.text);
+    const k = own().length; await btn(`sh:ok:${state.team_shifts[0].id}`); eq(own().length, k, 'confirmed once');
+  } finally { flowOff(); }
+});
+Deno.test('19.12 «Keyingi mijoz»: an open report is shown first; a silent visit is asked about; off the route; a visit without the button starts the day', async () => {
+  flowOn();
+  try {
+    state.team_shifts = [];
+    state.field_visits = [{ id: 811, day: today, agent_user: A, place_name: 'Iqbol Fargona', started_at: iso(-8), ended_at: null, outcome: [] }];
+    eq(await M.visitTick(), 1); eq(state.team_shifts[0].start_by, 'gps');
+    const r = state.team_visit_reports[0];
+    await msg('➡️ Keyingi mijoz'); ok(state.sent.at(-1).text.includes("«Iqbol Fargona» bo'yicha hisobot yo'q"), state.sent.at(-1).text);
+    eq(r.transcript, '', 'the button is not a report');
+    state.gemini.push(FJ()); await msg('Hammasini aytdim'); await msg('➡️ Keyingi mijoz');
+    eq(r.status, 'review'); ok(state.sent.at(-1).text.includes('Tayyor hisobot'), state.sent.at(-1).text);
+    await btn('sh:later'); ok(/navbatdagi|marshrut/i.test(state.sent.at(-1).text), state.sent.at(-1).text);
+    await btn('sh:end'); ok(state.sent.at(-1).text.includes('hali tasdiqlanmagan') && state.team_shifts[0].status === 'active', 'the day is not closed over an unconfirmed report');
+    await btn('sh:off'); eq(state.team_shifts[0].cur_route, false);
+  } finally { flowOff(); }
+});
+Deno.test('19.12 a voice that came while the report was on the screen is never confirmed unseen; a failed AI loses nothing', async () => {
+  flowOn();
+  try {
+    state.team_visit_reports = [{ id: 70, visit_id: 70, user_id: A, chat_id: 100, agent: 'Fozil Agentov', client: 'Iqbol Fargona', crm_client: 'Iqbol Fargona', day: today, started_at: iso(-60), ended_at: iso(-10), minutes: 50, asked_at: iso(-50), status: 'review', transcript: '[10:00 🎤] bir [10:05 🎤] ikki', data: { is_report: true, order: {}, payment: {}, prices: [] }, data_len: 5, facts: {}, followups: 0 }];
+    state.gemini.push(FJ()); await btn('vr:ok:70');
+    eq([state.team_visit_reports[0].status, own().length], ['review', 0]); ok(sentAll().includes('Valvoline'), 'shown again, complete');
+    state.over503 = '*'; await msg('Yana bir gap: ZIC ham bor'); state.over503 = null;
+    ok(state.team_visit_reports[0].transcript.includes('ZIC ham bor'), state.team_visit_reports[0].transcript);
+  } finally { flowOff(); }
+});
+Deno.test('19.12 returned by the owner → the agent sees his words; confirmed again; the night closes the day by itself', async () => {
+  flowOn();
+  try {
+    state.team_visit_reports = [{ id: 71, visit_id: 71, user_id: A, chat_id: 100, agent: 'Fozil Agentov', client: 'Iqbol Fargona', crm_client: 'Iqbol Fargona', day: today, started_at: iso(-60), ended_at: iso(-10), minutes: 50, asked_at: iso(-50), status: 'review', owner_state: 'back', owner_note: 'Narxni aniqlang', owner_told: null, transcript: 'x', data: SH.mergeFlow(null, SH.parseFlow(JSON.stringify({ is_report: true, order: {}, payment: {}, prices: [{ brand: 'ZIC', product: '5W-30', buy: 10, sell: 12 }] }))), data_len: 1, facts: {}, followups: 0 }];
+    await M.FL.tick(); await M.FL.tick();
+    eq(state.sent.filter((s: any) => s.text.includes('Narxni aniqlang')).length, 1, 'told once');
+    await btn('vr:ok:71'); eq([state.team_visit_reports[0].status, state.team_visit_reports[0].owner_state, state.client_prices.length], ['done', 'new', 1]);
+    state.team_shifts[0].day = addD(-1); state.team_visit_reports[0].day = addD(-1);
+    await M.FL.tick(); eq(state.team_shifts[0].status, 'auto'); ok(own().at(-1).text.includes('Агент не подтвердил') && own().at(-1).disable_notification, own().at(-1).text);
+    const k = own().length; await M.FL.tick(); eq(own().length, k, 'closed once');
+  } finally { flowOff(); }
+});
+Deno.test('19.12 the panel: only his own clients, reports and prices; edit, stale confirm, confirm', async () => {
+  flowOn();
+  try {
+    state.client_prices = [
+      { id: 1, owner_id: 'own1', user_id: B, client: 'Iqbol Fargona', brand: 'ZIC', product: '5W-30', pack: '4L', per: 'pack', buy: 400000, sell: 500000, currency: 'UZS', sell_currency: 'UZS', day: addD(-5), pkey: 'z', status: 'ok', ours: false },
+      { id: 2, owner_id: 'own1', user_id: B, client: 'SECRET CLIENT B', brand: 'ZIC', product: '5W-30', pack: '', per: 'pack', buy: 1, sell: 2, currency: 'USD', sell_currency: 'USD', day: addD(-5), pkey: 'z', status: 'ok', ours: false },
+      { id: 3, owner_id: 'own1', user_id: B, client: 'Iqbol Fargona', brand: 'MOBIL', product: '', pack: '', per: 'pack', buy: 1, sell: 2, currency: 'USD', sell_currency: 'USD', day: today, pkey: 'm', status: 'new', ours: false }];
+    state.team_visit_reports = [{ id: 80, user_id: B, client: 'SECRET CLIENT B', day: today, status: 'review', transcript: 'x', data: {}, data_len: 1 },
+      { id: 81, visit_id: 81, user_id: A, chat_id: 100, agent: 'Fozil Agentov', client: 'Iqbol Fargona', crm_client: 'Iqbol Fargona', day: today, started_at: iso(-60), ended_at: iso(-10), minutes: 50, asked_at: iso(-50), status: 'review', transcript: 'gap', data: SH.mergeFlow(null, SH.parseFlow(JSON.stringify({ is_report: true, order: {}, payment: {}, prices: [{ brand: 'ZIC', product: '5W-30', buy: 10, sell: 12 }] }))), data_len: 3, facts: {}, followups: 0 }];
+    const api = (b: any) => M.FL.api(A, b);
+    const h = (await api({ op: 'home' })).body; eq([h.route.length, h.visits.map((v: any) => v.id)], [2, [81]]);
+    eq((await api({ op: 'rivals' })).body.rows.map((p: any) => [p.client, p.brand]), [['Iqbol Fargona', 'ZIC']], "another agent's client and unapproved prices are not shown");
+    eq([(await api({ op: 'report', id: 80 })).status, (await api({ op: 'report_ok', id: 80 })).status, (await api({ op: 'client', client: 'SECRET CLIENT B' })).status], [404, 404, 404]);
+    const c = (await api({ op: 'client', client: 'Iqbol Fargona' })); eq([c.status, c.body.prices.length], [200, 1]);
+    const rep0 = (await api({ op: 'report', id: 81 })).body;
+    const sv = (await api({ op: 'report_save', id: 81, data: { contact: 'Akmal', prices: [{ ...rep0.data.prices[0], sell: 13 }] } })).body;
+    eq([sv.data.contact, sv.data.prices[0].sell, sv.status], ['Akmal', 13, 'review']);
+    state.team_visit_reports[1].transcript += ' yangi'; eq((await api({ op: 'report_ok', id: 81 })).status, 409, 'a newer voice is not confirmed unseen');
+    state.team_visit_reports[1].data_len = state.team_visit_reports[1].transcript.length;
+    eq((await api({ op: 'report_ok', id: 81 })).status, 200); eq(state.team_visit_reports[1].status, 'done');
+    eq((await api({ op: 'report_save', id: 81, data: { contact: 'Z' } })).status, 400, 'a confirmed report is closed');
+    eq((await api({ op: 'day' })).body.report.clients.length >= 1, true);
+  } finally { flowOff(); }
 });

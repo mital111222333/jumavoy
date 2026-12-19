@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>JUMAVOY — Panel</title>
+<!-- Telegram Mini App of a sales agent (19.12.2026): «Bugun» — the route, the visits, the reports to confirm; «Mijozlar» — everything
+     about one of his clients; «Narxlar» — the prices in his clients' shops (bought / sold), competitors and ours; «Yakun» — the day.
+     A report opens on its own (?r=id): every field and every price can be corrected, then «Tasdiqlayman» sends it to the owner.
+     Data → <function url>/agent (?api=…), signed with Telegram initData: the server answers only about this agent. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f5f5f2;--col:#ebebe6;--card:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.2);
+  --acc:#3346d3;--acc-tx:#fff;--acc-soft:rgba(51,70,211,.1);
+  --red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#8a5000;--amber-soft:rgba(214,140,20,.16);--green:#22804f;--green-soft:rgba(34,128,79,.12);
+  --sh:0 1px 2px rgba(20,20,15,.05),0 2px 6px -2px rgba(20,20,15,.07);
+  --top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));
+  --safe:var(--tg-safe-area-inset-bottom,env(safe-area-inset-bottom,0px));
+  color-scheme:light;
+}
+.dark{
+  --bg:#121211;--col:#1b1b19;--card:#252523;--tx:#ededea;--tx2:#c9c9c3;--mut:#9d9d96;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.2);
+  --acc:#8d9bff;--acc-tx:#10132e;--acc-soft:rgba(141,155,255,.15);
+  --red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);--green:#62cf93;--green-soft:rgba(92,201,141,.14);
+  --sh:0 1px 2px rgba(0,0,0,.35);color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;color:var(--tx);font:15px/1.45 Onest,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:var(--bg)}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+[hidden]{display:none!important}
+.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wrap{max-width:720px;margin:0 auto;padding:var(--top) 16px calc(90px + var(--safe))}
+.wrap.act{padding-bottom:calc(160px + var(--safe))}
+.top{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-height:40px}
+.top h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;min-width:0;overflow-wrap:anywhere}
+.back{border:0;background:var(--col);width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none}
+.links{margin-left:auto;display:flex;gap:6px}.links a{font-size:13px;font-weight:600;color:var(--acc);text-decoration:none;padding:10px 8px}
+.nav{position:fixed;z-index:10;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + var(--safe))}
+.nav button{flex:1;border:0;background:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11.5px;font-weight:600;color:var(--mut);min-width:0}
+.nav .ni{display:grid;place-items:center;width:56px;height:28px;border-radius:99px}
+.nav [aria-pressed="true"]{color:var(--acc)}.nav [aria-pressed="true"] .ni{background:var(--acc-soft)}
+.bar{position:fixed;z-index:9;left:0;right:0;bottom:calc(58px + var(--safe));background:var(--bg);border-top:1px solid var(--line);padding:10px 16px}
+.bar>div{max-width:688px;margin:0 auto;display:flex;gap:8px}.bar .btn{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh);padding:14px 15px;margin-bottom:12px}
+.card h2{margin:0 0 8px;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.card h2 small{margin-left:auto;font-weight:500;color:var(--mut);font-size:12.5px}
+.sub{color:var(--mut);font-size:13px}.empty{color:var(--mut);text-align:center;padding:28px 10px}.err{color:var(--red)}
+.btn{border:0;border-radius:12px;padding:11px 14px;min-height:44px;font-weight:600;background:var(--acc);color:var(--acc-tx)}
+.btn.ghost{background:var(--card);color:var(--tx);border:1px solid var(--line2)}.btn.ok{background:var(--green);color:#fff}.dark .btn.ok{color:#0d2418}
+.btn:disabled{opacity:.55}.btn.w{width:100%}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.tile b{display:block;font-size:19px;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.tile span{font-size:12.5px;color:var(--mut)}
+.red{color:var(--red)}.green{color:var(--green)}.amber{color:var(--amber)}
+.list{margin:0;padding:0;list-style:none}.list>li{border-top:1px solid var(--line)}.list>li:first-child{border-top:0}
+.it{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:10px 0;min-height:48px}
+.it .n{flex:none;min-width:26px;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+.it .m{flex:1;min-width:0}.it .m b{display:block;font-weight:600;overflow-wrap:anywhere}.it .m span{font-size:13px;color:var(--mut)}
+.it .v{flex:none;text-align:right;font-variant-numeric:tabular-nums;font-size:13.5px}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:3px 9px;background:var(--col);color:var(--tx2);white-space:nowrap}
+.pill.r{background:var(--red-soft);color:var(--red)}.pill.g{background:var(--green-soft);color:var(--green)}.pill.a{background:var(--amber-soft);color:var(--amber)}.pill.b{background:var(--acc-soft);color:var(--acc)}
+.seg{display:flex;gap:2px;background:var(--col);padding:3px;border-radius:12px;margin-bottom:12px}
+.seg button{flex:1;border:0;background:none;padding:9px 8px;border-radius:9px;font-weight:600;font-size:13.5px;color:var(--mut)}
+.seg [aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:var(--sh)}
+.in{width:100%;border:1px solid var(--line2);background:var(--card);border-radius:11px;padding:10px 11px;min-height:44px}
+textarea.in{resize:vertical;min-height:64px}.find{margin-bottom:12px}
+.f{display:block;margin-bottom:10px;min-width:0}.f>span:first-child{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.mon{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:6px}
+.pr{border:1px solid var(--line2);border-radius:14px;padding:12px;margin-bottom:10px}
+.pr .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}.pr .hd .pill{cursor:pointer;border:0;min-height:32px}.del{margin-left:auto;border:0;background:none;color:var(--red);font-weight:600;min-height:36px;padding:0 6px}
+.in.hole{border-color:var(--amber);background:var(--amber-soft)}
+.p1{padding:9px 0;border-top:1px solid var(--line)}.p1:first-of-type{border-top:0}
+.p1 .g{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:3px;font-variant-numeric:tabular-nums}.p1 .g span{display:block;font-size:12px;color:var(--mut)}
+.note{background:var(--amber-soft);border-radius:12px;padding:10px 12px;margin-bottom:12px}.note ul{margin:4px 0 0;padding-left:18px}
+.note.r{background:var(--red-soft)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13.5px;color:var(--tx2);margin:0}
+details summary{cursor:pointer;font-weight:600;padding:6px 0}
+.toast{position:fixed;left:16px;right:16px;margin:auto;width:fit-content;max-width:calc(100% - 32px);bottom:calc(78px + var(--safe));transform:translateY(16px);opacity:0;background:var(--tx);color:var(--bg);padding:10px 14px;border-radius:12px;font-weight:600;transition:.2s;pointer-events:none;z-index:30}
+.toast.on{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-day" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11.500A7 7 0 0 0 5 9.500C5 15 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></symbol>
+  <symbol id="i-cl" viewBox="0 0 24 24"><path d="M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><path d="M12 3H4v8l9.500 9.500a2 2 0 0 0 2.800 0l5.200-5.200a2 2 0 0 0 0-2.800z"/><circle cx="8" cy="7.500" r="1"/></symbol>
+  <symbol id="i-end" viewBox="0 0 24 24"><path d="M5 21V4M5 4h13l-2.500 4L18 12H5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+</defs></svg>
+<nav class="nav" aria-label="Bo'limlar">
+  <button data-tab="home"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-day"/></svg></span>Bugun</button>
+  <button data-tab="clients"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-cl"/></svg></span>Mijozlar</button>
+  <button data-tab="prices"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-pr"/></svg></span>Narxlar</button>
+  <button data-tab="day"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-end"/></svg></span>Yakun</button>
+</nav>
+<div class="wrap" id="wrap">
+  <header class="top"><button class="back" id="back" hidden aria-label="Orqaga"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button><h1 id="ttl">Bugun</h1><div class="links" id="links"></div></header>
+  <main id="main"><div class="empty">Yuklanmoqda…</div></main>
+</div>
+<div class="bar" id="bar" hidden></div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s), Q = new URLSearchParams(location.search);
+  // the Telegram signature goes only to a Supabase function: a changed ?api= link cannot collect it elsewhere
+  const API0 = (Q.get('api') || '').replace(/\/$/, ''), LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/agent?forceFunctionRegion=ap-southeast-1' : LOCAL && API0 === 'test' ? '/agent-api' : '';
+  const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private */ } } };
+  const INIT = (TG && TG.initData) || ss.get('jv_init') || ''; if (INIT) ss.set('jv_init', INIT);
+  const dark = TG && TG.initData ? TG.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.classList.toggle('dark', dark);
+  try { if (TG) { TG.ready(); TG.expand(); TG.setHeaderColor(dark ? '#121211' : '#f5f5f2'); TG.setBackgroundColor(dark ? '#121211' : '#f5f5f2'); } } catch { /* old Telegram */ }
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sp = v => Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const usd = v => v == null ? '—' : (v < 0 ? '−' : '') + '$' + (Math.abs(v % 1) > 0.004 ? Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : sp(Math.abs(v)));
+  const cash = (v, c) => v == null || v === '' ? '—' : c === 'UZS' ? sp(+v) + " so'm" : usd(+v);
+  const dm = d => d ? `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : '';
+  const nm = p => [p.brand, p.product, p.pack].filter(Boolean).join(' ');
+  const key = s => String(s || '').toLowerCase().replace(/[ʻʼ'’`‘]/g, '');
+  let tt; const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('on'), 3200); };
+  async function api(body) {
+    if (!API) throw new Error('Panelni bot orqali oching: JUMAVOY → 📱 Panel');
+    let r; try { r = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, _init: INIT }) }); } catch { throw new Error("Internet yo'q. Qayta urinib ko'ring."); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Panelni yopib, bot orqali qayta oching.' : j.error || "Xatolik. Qayta urinib ko'ring."), { status: r.status });
+    return j;
+  }
+  const ask = (t, yes) => new Promise(ok => { if (TG && TG.initData && TG.showPopup) { try { TG.showPopup({ message: t, buttons: [{ id: 'y', type: 'default', text: yes }, { type: 'cancel' }] }, id => ok(id === 'y')); return; } catch { /* old */ } } ok(confirm(t)); });
+
+  // ── screens: a stack, so «orqaga» always returns to where he was ──
+  let stack = [], seq = 0, dirty = false;
+  const TABS = { home: 'Bugun', clients: 'Mijozlar', prices: 'Narxlar', day: 'Kun yakuni' };
+  async function leave() { return !dirty || await ask("O'zgarishlar saqlanmagan. Chiqasizmi?", 'Chiqish'); }
+  async function go(v, x, root) { if (!await leave()) return; dirty = false; if (root) stack = []; stack.push({ v, x }); draw(); }
+  async function back() { if (!await leave()) return; dirty = false; stack.pop(); if (!stack.length) stack = [{ v: 'home' }]; draw(); }
+  $('#back').onclick = back; try { if (TG && TG.BackButton) TG.BackButton.onClick(back); } catch { /* old */ }
+  document.querySelector('.nav').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) go(b.dataset.tab, null, true); };
+  const SCREEN = { home, clients, client, prices, day, report };
+  async function draw(keep) {
+    const { v, x } = stack.at(-1), my = ++seq, deep = stack.length > 1;
+    $('#back').hidden = !deep; try { if (TG && TG.BackButton) { if (deep) TG.BackButton.show(); else TG.BackButton.hide(); } } catch { /* old */ }
+    const tab = [...stack].reverse().find(s => TABS[s.v])?.v || 'home';
+    document.querySelectorAll('.nav button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
+    $('#links').innerHTML = v === 'home' ? `<a href="tasks.html?api=${encodeURIComponent(API0)}">Doska</a><a href="wallet.html?api=${encodeURIComponent(API0)}">Hamyon</a>` : '';
+    $('#ttl').textContent = TABS[v] || x?.title || x?.c || ''; bar('');
+    if (!keep) { $('#main').innerHTML = '<div class="empty">Yuklanmoqda…</div>'; scrollTo(0, 0); }
+    try { await SCREEN[v](x || {}, () => my === seq); } catch (e) {
+      if (my !== seq) return; $('#main').innerHTML = `<div class="empty"><p class="err">${esc(e.message)}</p><button class="btn ghost" id="again">Qayta urinish</button></div>`; $('#again').onclick = () => draw();
+    }
+  }
+  const bar = h => { $('#bar').innerHTML = h ? `<div>${h}</div>` : ''; $('#bar').hidden = !h; $('#wrap').classList.toggle('act', !!h); };
+  // one button — one request: pressed twice it does not work twice
+  async function run(btn, f) { if (btn.disabled) return; btn.disabled = true; try { await f(); } catch (e) { toast(e.message); } finally { btn.disabled = false; } }
+  $('#main').addEventListener('click', e => {
+    const b = e.target.closest('[data-c],[data-r]'); if (!b) return;
+    if (b.dataset.c !== undefined) go('client', { c: b.dataset.c }); else go('report', { r: +b.dataset.r, title: b.dataset.t });
+  });
+
+  // ── Bugun ──
+  const ST = { asked: ['hisobot kutilmoqda', 'a'], missed: ["hisobot yo'q", 'r'], open: ['yozilmoqda', 'a'], review: ['tasdiqlang', 'r'], absent: ["mijoz yo'q edi", ''], skipped: ['mijoz emas', ''], done: ['yuborildi', 'g'] };
+  const stPill = v => { if (v.owner === 'back') return '<span class="pill r">qaytarildi</span>'; if (v.owner === 'ok') return '<span class="pill g">qabul qilindi</span>'; const s = ST[v.status]; return s ? `<span class="pill ${s[1]}">${s[0]}</span>` : ''; };
+  const vRow = v => `<li><button class="it" data-r="${v.id}" data-t="${esc(v.client)}"><span class="m"><b>${esc(v.client)}</b><span>${[v.from && (v.to ? `${v.from}–${v.to}` : `${v.from} dan`), v.voices && `${v.voices} ta ovoz`, v.prices && `${v.prices} ta narx`, v.status !== 'done' && v.miss && `${v.miss} ta savol ochiq`].filter(Boolean).join(' · ')}</span></span>${stPill(v)}</button></li>`;
+  async function home(x, live) { const h = await api({ op: 'home' }); if (live()) showHome(h); }
+  function showHome(h) {
+    const s = h.shift, wait = [...h.old, ...h.visits].filter(v => v.status === 'review' || (v.status === 'open' && v.to)), done = h.route.filter(r => r.status && r.status !== 'skipped').length;
+    $('#main').innerHTML = `
+      <section class="card"><h2>${esc(h.agent)}<small>${dm(h.today)}</small></h2>
+        <p class="sub" style="margin:0 0 10px">${!s ? 'Ish kuni hali boshlanmagan.' : s.status === 'active' ? `Ish kuni ${s.from} dan beri davom etmoqda${s.cur ? ` · hozir: ${esc(s.cur)}` : ''}` : s.status === 'done' ? 'Kun yakunlandi, rahbarga yuborildi.' : 'Kun yakuni tasdiqlashingizni kutmoqda.'}</p>
+        ${!s ? '<button class="btn w" id="start">Kunni boshlash</button>' : s.status === 'active' ? '<button class="btn ghost w" id="end">Kunni tugatish</button>' : '<button class="btn ghost w" id="toDay">Kun yakunini ochish</button>'}</section>
+      ${wait.length ? `<section class="card"><h2>Tasdiqlang<small>${wait.length} ta</small></h2><p class="sub" style="margin:0">Tasdiqlanmaguncha rahbarga ketmaydi.</p><ul class="list">${wait.map(vRow).join('')}</ul></section>` : ''}
+      <section class="card"><h2>Marshrut<small>${done}/${h.route.length}</small></h2>${h.route.length ? `<ul class="list">${h.route.map((r, i) => `<li><button class="it" data-c="${esc(r.client)}"><span class="n">${r.time || i + 1}</span><span class="m"><b>${esc(r.client)}</b>${r.debt > 0.5 ? `<span>qarzi ${usd(r.debt)}</span>` : ''}</span>${r.status ? stPill(r) : s?.cur === r.client ? '<span class="pill b">hozir</span>' : s?.skip.includes(r.client) ? "<span class=\"pill\">o'tkazildi</span>" : ''}</button></li>`).join('')}</ul>` : "<p class=\"sub\">Bugun marshrut yo'q.</p>"}</section>
+      <section class="card"><h2>Bugungi tashriflar<small>${h.visits.length}</small></h2>${h.visits.length ? `<ul class="list">${h.visits.map(vRow).join('')}</ul>` : "<p class=\"sub\">Hali tashrif yo'q. Mijozga kirganingizda GPS o'zi aniqlaydi.</p>"}</section>`;
+    const st = $('#start'), en = $('#end'), td = $('#toDay');
+    if (st) st.onclick = () => run(st, async () => { showHome(await api({ op: 'start' })); toast('Kun boshlandi'); });
+    if (en) en.onclick = () => run(en, endDay);
+    if (td) td.onclick = () => go('day', null, true);
+  }
+  async function endDay() {
+    if (!await ask('Ish kunini tugatasizmi?', 'Tugatish')) return;
+    const h = await api({ op: 'end' });
+    if (h.shift?.status === 'active') { if (!await ask('Tasdiqlanmagan yoki hisobotsiz tashriflar bor. Baribir tugatasizmi?', 'Tugatish')) return go('home', null, true); await api({ op: 'end', forced: true }); }
+    go('day', null, true);
+  }
+
+  // ── Mijozlar ──
+  let CL = null, clq = '';
+  async function clients(x, live) {
+    const r = await api({ op: 'clients' }); if (!live()) return; CL = r.clients;
+    $('#main').innerHTML = `<input class="in find" id="q" type="search" placeholder="Mijozni qidirish" aria-label="Mijozni qidirish" value="${esc(clq)}"><div class="card"><ul class="list" id="cl"></ul></div>`;
+    const show = () => { const w = key(clq).split(/\s+/).filter(Boolean), l = CL.filter(c => w.every(p => key(c.name + ' ' + c.place).includes(p)));
+      $('#cl').innerHTML = l.slice(0, 300).map(c => `<li><button class="it" data-c="${esc(c.name)}"><span class="m"><b>${esc(c.name)}</b><span>${[c.last && `oxirgi zakaz ${dm(c.last)}`, c.prices && `${c.prices} ta narx`].filter(Boolean).join(' · ')}</span></span><span class="v">${c.debt > 0.5 ? usd(c.debt) : ''}</span></button></li>`).join('') || '<li class="empty">Topilmadi</li>'; };
+    $('#q').oninput = e => { clq = e.target.value; show(); }; show();
+  }
+  const mark = p => p.markup != null ? p.markup : p.buy && p.sell && p.currency === p.sell_currency ? Math.round((p.sell / p.buy - 1) * 100) : null;
+  const priceBlock = (p, who) => `<div class="p1"><b>${esc(who || nm(p))}</b>${p.top ? " <span class=\"pill a\">ko'p ketadi</span>" : ''}${p.status === 'new' ? ' <span class="pill">tekshiruvda</span>' : ''}
+    <div class="g"><div><span>oladi</span>${cash(p.buy, p.currency)}${p.buy != null && p.per === 'l' ? '/l' : ''}</div><div><span>sotadi</span>${cash(p.sell, p.sell_currency)}${p.sell != null && p.per === 'l' ? '/l' : ''}</div><div><span>ustama</span>${mark(p) != null ? mark(p) + '%' : '—'}</div></div>
+    <div class="sub">${[dm(p.day), p.supplier && `kimdan: ${esc(p.supplier)}`, esc(p.terms || ''), p.stock && `qoldiq: ${esc(p.stock)}`, p.was && `oldin (${dm(p.was.day)}): ${cash(p.was.buy, p.was.currency)} → ${cash(p.was.sell, p.was.sell_currency)}`, p.list && `bizning narx: ${usd(p.list.price)}${p.per === 'l' ? '/l' : ''}`].filter(Boolean).join(' · ')}</div>
+    ${p.versus ? `<div class="${p.versus.pct > 0 ? 'green' : p.versus.pct < 0 ? 'red' : ''}" style="font-size:13.5px">${esc(p.versus.ours)}: ${p.versus.pct > 0 ? `bizniki ${p.versus.pct}% arzon` : p.versus.pct < 0 ? `bizniki ${-p.versus.pct}% qimmat` : 'narxi bir xil'} (≈${sp(p.versus.our_l)} / ${sp(p.versus.rival_l)} so'm/l)</div>` : ''}</div>`;
+  async function client(x, live) {
+    const d = await api({ op: 'client', client: x.c }); if (!live()) return;
+    const c = d.card, r = c.row || {}, open = c.cal.filter(k => k.st !== 'paid'), late = open.filter(k => k.st === 'late' || k.d < c.today), sum = a => a.reduce((s, k) => s + (+k.s || 0), 0);
+    const sec = (t, h, n) => h ? `<section class="card"><h2>${t}${n ? `<small>${n}</small>` : ''}</h2>${h}</section>` : '', li = a => a.length ? `<ul style="margin:0;padding-left:18px">${a.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+    const riv = d.prices.filter(p => !p.ours), our = d.prices.filter(p => p.ours), line = (l, v, red) => `<div class="p1" style="display:flex"><span style="flex:1" class="${red ? 'red' : ''}">${l}</span><b>${v}</b></div>`;
+    const long = c.long.map(k => { const ms = k.months || []; return `<div class="p1"><b>${esc(k.title)}</b><div class="sub">${ms.length} oylik · ${dm(k.start)} dan · jami ${usd(ms.reduce((s, m) => s + (+m.plan || 0), 0))}, to'langan ${usd(ms.reduce((s, m) => s + (+m.paid || 0), 0))}</div>${ms.map(m => `<div style="display:flex;gap:8px;font-size:13.5px"><span style="flex:1">${dm(m.from)}–${dm(m.to)}</span><span>${usd(m.paid ?? 0)} / ${usd(m.plan)}</span><span class="${m.st === 'late' ? 'red' : m.st === 'paid' ? 'green' : 'sub'}">${m.st === 'paid' ? "to'langan" : m.st === 'late' ? "muddati o'tgan" : 'kutilmoqda'}</span></div>`).join('')}</div>`; }).join('');
+    const once = c.once.slice(0, 8).map(k => `<div class="p1">${dm(k.d)} zakazi · <b>${usd(k.s)}</b>${k.disc ? ` · chegirma ${esc(k.disc)}%` : ''}<div class="sub">${esc(k.cond || '')}</div></div>`).join('');
+    $('#main').innerHTML = `
+      <div class="tiles"><div class="tile"><b class="${r.debt > 0.5 ? 'red' : ''}">${r.debt == null ? '—' : usd(r.debt)}</b><span>qarzi</span></div><div class="tile"><b class="${late.length ? 'red' : ''}">${usd(sum(late))}</b><span>muddati o'tgan</span></div><div class="tile"><b>${dm(r.lastBuy) || '—'}</b><span>oxirgi zakaz</span></div><div class="tile"><b>${dm(r.lastPay) || '—'}</b><span>oxirgi to'lov</span></div></div>
+      ${r.phone || r.landmark ? `<section class="card">${r.phone ? `<a href="tel:${esc(String(r.phone).replace(/[^\d+]/g, ''))}" style="color:var(--acc);font-weight:600">${esc(r.phone)}</a>` : ''}${r.landmark ? `<div class="sub">${esc(r.landmark)}</div>` : ''}</section>` : ''}
+      ${sec('Maqsad', li([...c.ask, ...c.offer, 'Har bir raqobatchi moyini qanchadan oladi va sotadi — bilib oling', 'Bizning moylarni qanchadan sotyapti?']))}
+      ${sec('Kelishuvlar', li([...c.agreed, ...(c.last?.next && !c.agreed.includes(c.last.next) ? [`${dm(c.last.day)}: ${c.last.next}`] : [])]))}
+      ${sec('Raqobatchilar narxi', riv.map(p => priceBlock(p)).join(''), riv.length || '')}${sec('Bizning moylar', our.map(p => priceBlock(p)).join(''), our.length || '')}
+      ${d.prices.length ? '' : sec('Narxlar', "<p class=\"sub\" style=\"margin:0\">Bu do'kon narxlari hali yozilmagan. Tashrifda so'rab, ovozda ayting.</p>")}
+      ${sec('Shartnomalar', long + once)}${sec("Yaqin to'lovlar", open.slice(0, 8).map(k => line(dm(k.d), usd(k.s), late.includes(k))).join(''))}
+      ${sec('Zakazlar', (c.card.ord || []).slice().reverse().map(o => line(dm(o.d), usd(o.s))).join(''))}
+      ${sec('Undagi qoldiq', c.stock ? esc(c.stock) : '')}${sec('Mijoz haqida', c.dossier ? `<pre>${esc(c.dossier)}</pre>` : '')}
+      ${sec("Tasdiqlangan ma'lumotlar", d.facts.slice(0, 30).map(f => `<div class="p1"><b>${esc([f.party, f.subject].filter(Boolean).join(' · '))}</b>${f.price != null ? ` — ${cash(f.price, f.currency)}` : ''}<div class="sub">${[dm(f.valid_from), esc(f.detail || '')].filter(Boolean).join(' · ')}</div></div>`).join(''))}
+      ${sec('Tashriflar', d.visits.length ? `<ul class="list">${d.visits.map(v => `<li><button class="it" data-r="${v.id}" data-t="${esc(v.client)}"><span class="n">${dm(v.day)}</span><span class="m"><span>${esc(v.summary || v.next || '')}</span></span>${stPill(v)}</button></li>`).join('')}</ul>` : '')}`;
+    bar('<button class="btn" id="goto">Shu mijozga boraman</button>');
+    $('#goto').onclick = e => run(e.target, async () => { await api({ op: 'goto', client: x.c }); toast("Telegramga mijoz ma'lumoti yuborildi"); });
+  }
+
+  // ── Narxlar ──
+  let PR = null, prq = '', prt = 'r';
+  async function prices(x, live) {
+    const d = await api({ op: 'rivals' }); if (!live()) return; PR = d;
+    $('#main').innerHTML = `<div class="seg"><button data-k="r">Raqobatchilar</button><button data-k="o">Bizning moylar</button><button data-k="a">Aksiyalar</button></div><input class="in find" id="q" type="search" placeholder="Marka, moy yoki mijoz" aria-label="Qidirish" value="${esc(prq)}"><div id="pl"></div>`;
+    const range = (l, f, c) => { const v = l.filter(p => p[f] != null); if (!v.length) return '—'; if (new Set(v.map(p => p[c])).size > 1) return 'har xil valyutada'; const a = v.map(p => p[f]), lo = Math.min(...a), hi = Math.max(...a), k = v[0][c], u = l[0].per === 'l' ? '/l' : ''; return (lo === hi ? cash(lo, k) : `${cash(lo, k).replace(" so'm", '')}–${cash(hi, k)}`) + u; };
+    const show = () => {
+      document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === prt));
+      const w = key(prq).split(/\s+/).filter(Boolean), hit = s => w.every(p => key(s).includes(p));
+      if (prt === 'a') { const l = PR.base.filter(b => hit([b.brand, b.product, b.detail].join(' '))); $('#pl').innerHTML = l.length ? `<div class="card">${l.map(b => `<div class="p1"><b>${esc([b.brand, b.product].filter(Boolean).join(' '))}</b>${b.price != null ? ` — ${cash(b.price, b.currency)}` : ''}<div class="sub">${[dm(b.seen_day), esc(b.detail), b.valid_to && `${dm(b.valid_to)} gacha`].filter(Boolean).join(' · ')}</div></div>`).join('')}</div>` : '<div class="empty">Raqobatchi aksiyalari hali yozilmagan.</div>'; return; }
+      const by = new Map(); for (const p of PR.rows) if (p.ours === (prt === 'o') && hit([nm(p), p.client, p.supplier].join(' '))) { if (by.has(p.key)) by.get(p.key).push(p); else by.set(p.key, [p]); }
+      $('#pl').innerHTML = [...by.values()].sort((a, b) => b.length - a.length || nm(a[0]).localeCompare(nm(b[0]))).map(l => `<section class="card"><h2>${esc(nm(l[0]))}<small>${l.length} ta do'kon</small></h2><div class="sub">oladi ${range(l, 'buy', 'currency')} · sotadi ${range(l, 'sell', 'sell_currency')}</div><details${l.length < 3 || w.length ? ' open' : ''}><summary>Do'konlar</summary>${l.map(p => priceBlock(p, p.client)).join('')}</details></section>`).join('') || "<div class=\"empty\">Narxlar hali yo'q. Tashrifda so'rab, ovozda ayting — bu yerda yig'iladi.</div>";
+    };
+    document.querySelector('.seg').onclick = e => { const b = e.target.closest('button'); if (b) { prt = b.dataset.k; show(); } };
+    $('#q').oninput = e => { prq = e.target.value; show(); }; show();
+  }
+
+  // ── Hisobot: every field, every price ──
+  const CUR = (at, v, t) => `<select class="in" ${at} aria-label="${t} valyutasi"><option value="UZS"${v === 'UZS' ? ' selected' : ''}>so'm</option><option value="USD"${v !== 'UZS' ? ' selected' : ''}>$</option></select>`;
+  const txt = (l, p, v, area) => `<label class="f"><span>${l}</span>${area ? `<textarea class="in" data-f="${p}">${esc(v ?? '')}</textarea>` : `<input class="in" data-f="${p}" value="${esc(v ?? '')}">`}</label>`;
+  const moneyIn = (l, p, c, v, k) => `<div class="f"><span>${l}</span><span class="mon"><input class="in" inputmode="decimal" aria-label="${l}" data-f="${p}" data-n value="${v ?? ''}">${CUR(`data-f="${c}"`, k, l)}</span></div>`;
+  const prMoney = (l, f, c, v, k, hole) => `<div class="f"><span>${l}</span><span class="mon"><input class="in${hole ? ' hole' : ''}" inputmode="decimal" aria-label="${l}" data-p="${f}" data-n value="${v ?? ''}">${CUR(`data-p="${c}"`, k || 'UZS', l)}</span></div>`;
+  const prCard = p => `<div class="pr" data-key="${esc(p.key || '')}"><div class="hd"><button type="button" class="pill ${p.ours ? 'b' : 'r'}" data-ours="${p.ours ? 1 : ''}" aria-label="Kimning moyi: bosib o'zgartiring">${p.ours ? 'bizniki' : 'raqobatchi'}</button><label class="sub"><input type="checkbox" data-p="top"${p.top ? ' checked' : ''}> ko'p ketadi</label><button type="button" class="del">O'chirish</button></div>
+    <div class="two"><label class="f"><span>Marka</span><input class="in" data-p="brand" value="${esc(p.brand || '')}"></label><label class="f"><span>Moy (5W-30…)</span><input class="in" data-p="product" value="${esc(p.product || '')}"></label>
+    <label class="f"><span>Hajmi</span><input class="in" data-p="pack" placeholder="4L" value="${esc(p.pack || '')}"></label><label class="f"><span>Narx nima uchun</span><select class="in" data-p="per"><option value="l"${p.per === 'l' ? ' selected' : ''}>1 litr</option><option value="pack"${p.per !== 'l' ? ' selected' : ''}>butun idish</option></select></label></div>
+    ${prMoney('Qanchadan OLADI', 'buy', 'currency', p.buy, p.currency, p.buy == null && !p.ours)}${prMoney('Qanchadan SOTADI', 'sell', 'sell_currency', p.sell, p.sell_currency, p.sell == null)}
+    <div class="two"><label class="f"><span>Kimdan oladi</span><input class="in" data-p="supplier" value="${esc(p.supplier || '')}"></label><label class="f"><span>Qoldiq</span><input class="in" data-p="stock" value="${esc(p.stock || '')}"></label></div><label class="f" style="margin:0"><span>Shart (muddat, bonus)</span><input class="in" data-p="terms" value="${esc(p.terms || '')}"></label></div>`;
+  const wCard = w => `<div class="pr"><div class="hd"><b>Talab</b><button type="button" class="del">O'chirish</button></div><label class="f"><span>Mahsulot</span><input class="in" data-w="product" value="${esc(w.product || '')}"></label><div class="two"><label class="f"><span>Nechta</span><input class="in" data-w="qty" value="${esc(w.qty || '')}"></label><label class="f"><span>Izoh</span><input class="in" data-w="note" value="${esc(w.note || '')}"></label></div><div class="f" style="margin:0"><span>Xohlagan narxi</span><span class="mon"><input class="in" inputmode="decimal" aria-label="Xohlagan narxi" data-n data-w="price" value="${w.price ?? ''}">${CUR('data-w="currency"', w.currency, 'Narx')}</span></div></div>`;
+  const miss = d => d.missing.length ? `<div class="note"><b>Aytilmagan: ${d.missing.length}</b><ul>${d.missing.map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>` : '';
+  async function report(x, live) { const d = await api({ op: 'report', id: x.r }); if (live()) showReport(d); }
+  function showReport(d) {
+    const D = d.data || {}, s = D.shown || {}, prs = D.prices || [], wants = D.wants || [], M = $('#main');
+    $('#ttl').textContent = d.client;
+    const head = `<p class="sub" style="margin:-6px 0 12px">${[dm(d.day), d.from && `${d.from}${d.to ? '–' + d.to : ''}`, d.minutes && `${d.minutes} daqiqa`, d.voices && `${d.voices} ta ovoz`].filter(Boolean).join(' · ')} ${stPill(d)}</p>${d.owner === 'back' ? `<div class="note r"><b>Rahbar qaytardi:</b> ${esc(d.note || 'qayta tekshiring')}</div>` : ''}`;
+    const tr = d.transcript ? `<section class="card"><details><summary>Siz aytganlar</summary><pre>${esc(d.transcript)}</pre></details></section>` : '';
+    if (!d.can) {
+      bar('');
+      const L = [['Kim bilan', 'contact'], ['Suhbat', 'talk'], ['Taklif', 'offered'], ['Javobi', 'answer'], ['Shartlar', 'terms'], ['Qoldiq', 'stock'], ['Keyingi qadam', 'next']].filter(([, k]) => s[k]);
+      M.innerHTML = head + `<section class="card">${L.map(([t, k]) => `<div class="p1"><span class="sub">${t}</span><br>${esc(s[k])}</div>`).join('') || "<span class=\"sub\">Bo'sh</span>"}${s['order.made'] != null ? `<div class="p1"><span class="sub">Zakaz</span><br>${s['order.made'] ? `bo'ldi ${esc(s['order.what'] || '')} ${s['order.sum'] != null ? cash(s['order.sum'], s['order.currency']) : ''}` : `bo'lmadi ${esc(s['order.why_not'] || '')}`}</div>` : ''}${s['payment.promise_amount'] != null || s['payment.promise_date'] ? `<div class="p1"><span class="sub">To'lov va'dasi</span><br>${s['payment.promise_amount'] != null ? cash(s['payment.promise_amount'], s['payment.currency']) : ''} ${dm(s['payment.promise_date'])}</div>` : ''}</section>${prs.length ? `<section class="card"><h2>Narxlar</h2>${prs.map(p => priceBlock(p)).join('')}</section>` : ''}${tr}`; return;
+    }
+    const made = s['order.made'];
+    M.innerHTML = head + `<div id="miss">${miss(d)}</div>
+      <section class="card"><h2>Narxlar<small>${prs.length} ta</small></h2><div id="prs">${prs.map(prCard).join('')}</div><button class="btn ghost w" id="addP">Moy qo'shish</button></section>
+      <section class="card"><h2>Suhbat</h2>${txt('Kim bilan gaplashdingiz', 'contact', s.contact)}${txt('Nima haqida', 'talk', s.talk, 1)}${txt('Nima taklif qildingiz', 'offered', s.offered, 1)}${txt('Mijoz nima dedi', 'answer', s.answer, 1)}${txt('Kelishuv, shartlar', 'terms', s.terms, 1)}</section>
+      <section class="card"><h2>Mijoz xohlaydi</h2><div id="wants">${wants.map(wCard).join('')}</div><button class="btn ghost w" id="addW">Talab qo'shish</button></section>
+      <section class="card"><h2>Zakaz va to'lov</h2><label class="f"><span>Zakaz</span><select class="in" data-f="order.made"><option value="">aytilmagan</option><option value="1"${made === true ? ' selected' : ''}>bo'ldi</option><option value="0"${made === false ? ' selected' : ''}>bo'lmadi</option></select></label>${txt('Nima zakaz qildi', 'order.what', s['order.what'])}${moneyIn('Zakaz summasi', 'order.sum', 'order.currency', s['order.sum'], s['order.currency'])}${txt("Bo'lmasa — nega", 'order.why_not', s['order.why_not'])}
+        ${moneyIn("Bugun to'ladi", 'payment.paid', 'payment.currency', s['payment.paid'], s['payment.currency'])}<div class="two"><label class="f"><span>Qancha va'da qildi</span><input class="in" inputmode="decimal" data-n data-f="payment.promise_amount" value="${s['payment.promise_amount'] ?? ''}"></label><label class="f"><span>Qaysi kunga</span><input class="in" type="date" data-f="payment.promise_date" value="${s['payment.promise_date'] || ''}"></label></div></section>
+      <section class="card"><h2>Qoldiq va keyingi qadam</h2>${txt('Bizning moylardan qoldiq', 'stock', s.stock)}${txt('Keyingi qadam', 'next', s.next, 1)}<label class="f"><span>Qachon</span><input class="in" type="date" data-f="next_date" value="${s.next_date || ''}"></label></section>${tr}`;
+    bar('<button class="btn ghost" id="save">Saqlash</button><button class="btn ok" id="okr">Tasdiqlayman</button>');
+    dirty = false; M.oninput = () => { if ($('#save')) dirty = true; };
+    const add = (box, h) => { $(box).insertAdjacentHTML('beforeend', h); dirty = true; $(box).lastElementChild.querySelector('input:not([type=checkbox])').focus(); };
+    $('#addP').onclick = () => add('#prs', prCard({ per: 'l', currency: 'UZS', sell_currency: 'UZS' })); $('#addW').onclick = () => add('#wants', wCard({ currency: 'USD' }));
+    M.querySelectorAll('#prs,#wants').forEach(b => { b.onclick = e => {
+      const del = e.target.closest('.del'), o = e.target.closest('[data-ours]');
+      if (del) { del.closest('.pr').remove(); dirty = true; }
+      if (o) { const our = !o.dataset.ours; o.dataset.ours = our ? 1 : ''; o.textContent = our ? 'bizniki' : 'raqobatchi'; o.className = 'pill ' + (our ? 'b' : 'r'); dirty = true; }
+    }; });
+    const val = e => e.type === 'checkbox' ? e.checked : 'n' in e.dataset ? (e.value.trim() === '' ? null : e.value) : e.value.trim();
+    const collect = () => {
+      const bad = [...M.querySelectorAll('[data-n]')].find(e => e.value.trim() && !/^\d[\d\s]*([.,]\d+)?$/.test(e.value.trim())); if (bad) { bad.focus(); throw new Error('Raqamni tekshiring: ' + bad.value); }
+      const o = {}; M.querySelectorAll('[data-f]').forEach(e => { o[e.dataset.f] = e.dataset.f === 'order.made' ? (e.value === '1' ? true : e.value === '0' ? false : null) : val(e); });
+      // a currency of an amount that is not there says nothing
+      if (o['order.sum'] == null) delete o['order.currency']; if (o['payment.paid'] == null && o['payment.promise_amount'] == null) delete o['payment.currency'];
+      o.prices = [...M.querySelectorAll('#prs .pr')].map(c => ({ key: c.dataset.key, ours: !!c.querySelector('[data-ours]').dataset.ours, ...Object.fromEntries([...c.querySelectorAll('[data-p]')].map(e => [e.dataset.p, val(e)])) })).filter(p => p.brand || p.product);
+      o.wants = [...M.querySelectorAll('#wants .pr')].map(c => Object.fromEntries([...c.querySelectorAll('[data-w]')].map(e => [e.dataset.w, val(e)]))).filter(w => w.product);
+      return o; };
+    const save = async () => { const r = await api({ op: 'report_save', id: d.id, data: collect() }); dirty = false; return r; };
+    $('#save').onclick = e => run(e.target, async () => { const y = scrollY; showReport(await save()); scrollTo(0, y); toast('Saqlandi'); });
+    $('#okr').onclick = e => run(e.target, async () => {
+      // what he confirms is what the server keeps: the edits are saved and shown first
+      if (dirty) { d = await save(); $('#miss').innerHTML = miss(d); }
+      if (!await ask(d.missing.length ? `${d.missing.length} ta savolga javob yo'q. Shunday yuborilsinmi?` : "Hammasi to'g'rimi? Rahbarga yuboriladi.", 'Yuborish')) return;
+      try { await api({ op: 'report_ok', id: d.id }); } catch (er) { if (er.status === 409) { showReport(await api({ op: 'report', id: d.id })); scrollTo(0, 0); } throw er; }
+      dirty = false; toast('Tasdiqlandi, rahbarga yuborildi'); stack = [{ v: 'home' }]; draw();
+    });
+  }
+
+  // ── Yakun ──
+  const DS = { active: ['davom etmoqda', 'b'], review: ['tasdiqlang', 'r'], auto: ['tasdiqlanmagan', 'a'], done: ['yuborildi', 'g'] };
+  const ES = { absent: "mijoz yo'q edi", missed: "hisobot yo'q", linko: "hisobot yo'q (LINKO)", open: 'tasdiqlanmagan', review: 'tasdiqlanmagan' };
+  async function day(x, live) {
+    const d = await api({ op: 'day', day: x.d }); if (!live()) return;
+    const r = d.report, t = r?.totals || {}, s = d.shift, cl = (r?.clients || []).filter(c => c.status !== 'crm' && c.status !== 'skipped'), by = new Map(d.days.map(k => [k.day, k.status]));
+    $('#main').innerHTML = `${d.days.length ? `<select class="in find" id="dsel" aria-label="Kun">${[...new Set([d.day, ...by.keys()])].sort().reverse().map(k => `<option value="${k}"${k === d.day ? ' selected' : ''}>${dm(k)}${DS[by.get(k)] ? ' — ' + DS[by.get(k)][0] : ''}</option>`).join('')}</select>` : ''}
+      ${!r ? '<div class="empty">Bu kunda ish kuni boshlanmagan.</div>' : `
+      <p class="sub" style="margin:0 0 10px">${r.from || ''}${r.to ? '–' + r.to : ''} <span class="pill ${DS[s.status]?.[1] || ''}">${DS[s.status]?.[0] || ''}</span>${s.owner === 'ok' ? ' <span class="pill g">rahbar qabul qildi</span>' : ''}</p>
+      <div class="tiles"><div class="tile"><b>${cl.length}</b><span>tashrif, ${t.reports ?? 0} ta hisobot</span></div><div class="tile"><b>${usd(t.orders ?? 0)}</b><span>zakaz, ${t.orders_n ?? 0} ta</span></div><div class="tile"><b>${usd(t.paid ?? 0)}</b><span>to'lov</span></div><div class="tile"><b>${cl.reduce((k, c) => k + (c.prices || []).length, 0)}</b><span>narx yozildi</span></div></div>
+      ${cl.map(c => { const q = c.report || {}; return `<section class="card"><h2>${esc(c.client)}<small>${c.time || ''}${c.minutes ? ` · ${c.minutes} daq` : ''}</small></h2>${ES[c.status] ? `<span class="pill ${c.status === 'absent' ? '' : 'r'}">${ES[c.status]}</span>` : ''}
+        <div style="font-size:14px">${[c.ord > 0 && `Zakaz: <b>${usd(c.ord)}</b>`, !(c.ord > 0) && q.order?.made === false && `Zakaz bo'lmadi${q.order.why_not ? ': ' + esc(q.order.why_not) : ''}`, c.paid > 0 && `To'lov: <b>${usd(c.paid)}</b>`, (c.agreed_uz || q.answer) && `Kelishuv: ${esc(c.agreed_uz || q.answer)}`, q.next && `Keyingi: ${esc(q.next)} ${dm(q.next_date)}`].filter(Boolean).map(l => `<div>${l}</div>`).join('')}</div>${(c.prices || []).map(p => priceBlock(p)).join('')}${(c.report_ids || []).length ? `<button class="it" style="color:var(--acc);font-weight:600" data-r="${c.report_ids.at(-1)}" data-t="${esc(c.client)}">Hisobotni ochish</button>` : ''}</section>`; }).join('')}
+      ${r.skipped?.length ? `<section class="card"><h2>Kirilmagan<small>${r.skipped.length}</small></h2><div class="sub">${r.skipped.map(esc).join(', ')}</div></section>` : ''}`}`;
+    const sel = $('#dsel'); if (sel) sel.onchange = () => { stack[stack.length - 1].x = { d: sel.value }; draw(); };
+    if (s && (s.status === 'review' || s.status === 'auto')) { bar('<button class="btn ok" id="dok">Kunni tasdiqlayman</button>'); $('#dok').onclick = e => run(e.target, async () => { if (!await ask("Kun yakuni to'g'rimi? Rahbarga yuboriladi.", 'Yuborish')) return; await api({ op: 'day_ok', id: s.id }); toast('Rahbarga yuborildi'); draw(); }); }
+    else if (s?.status === 'active') { bar('<button class="btn" id="dend">Kunni tugatish</button>'); $('#dend').onclick = e => run(e.target, endDay); }
+  }
+
+  // ── where he was sent from ──
+  if (+Q.get('r')) stack = [{ v: 'home' }, { v: 'report', x: { r: +Q.get('r'), title: 'Hisobot' } }];
+  else if (Q.get('c')) stack = [{ v: 'clients' }, { v: 'client', x: { c: Q.get('c') } }];
+  else stack = [{ v: { clients: 'clients', day: 'day', prices: 'prices' }[Q.get('t')] || 'home', x: Q.get('d') ? { d: Q.get('d') } : null }];
+  draw();
+  // he comes back to the panel after talking to the bot → fresh numbers (never over an open report)
+  let hid = 0; document.addEventListener('visibilitychange', () => { if (document.hidden) hid = Date.now(); else if (hid && Date.now() - hid > 60e3 && !dirty && stack.at(-1).v !== 'report') draw(true); });
+})();
+</script>
+</body>
+</html>

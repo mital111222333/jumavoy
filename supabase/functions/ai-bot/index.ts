@@ -829,6 +829,33 @@ const phoneOf = (db: any, client: string) => {
   if (d.length === 9) d = '998' + d;
   return d.length >= 11 ? d : '';
 };
+// 19.12.2026: an agent's confirmed visit report (team-bot sends it here) — «✅ Подтвердить»: the client's facts, the competitors and
+// the prices of that visit go into the base in one go; «↩️ Вернуть агенту»: asks what to correct, the reply goes to the agent.
+// Only the owner reaches this (onButton checks ALLOWED_USERS). SQL: 20261219000001_agent_day.sql
+const BACK_ASK = /^↩️ Отчёт №(\d+) /;
+async function visitOkButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [kind, act, idS] = String(q.data).split(':'), id = n(idS);
+  const mark = async (t: string) => { await tg('editMessageText', { chat_id: chatId, message_id: q.message.message_id, text: `${String(q.message.text || '').slice(0, 4000)}\n\n${t}`, disable_web_page_preview: true }); };
+  try {
+    if (kind === 'ts') {
+      const r = await sb(`team_shifts?id=eq.${id}&owner_state=eq.new`, { method: 'PATCH', prefer: 'return=representation', body: { owner_state: 'ok', owner_at: new Date().toISOString() } });
+      await answer(r?.length ? '✅ Принято' : 'Уже принято'); return void await mark('✅ Вы приняли итог дня');
+    }
+    if (act === 'back') {
+      const [r] = await sb(`team_visit_reports?id=eq.${id}&select=id,agent,client,crm_client,owner_state`);
+      if (!r || r.owner_state !== 'new') return answer(r?.owner_state === 'ok' ? 'Этот отчёт уже подтверждён' : 'Этот отчёт уже у агента');
+      await answer();
+      return void await tg('sendMessage', { chat_id: chatId, text: `↩️ Отчёт №${id} — ${r.crm_client || r.client}, ${r.agent}.\nЧто исправить? Ответьте на это сообщение текстом или голосом — агент увидит ваши слова. Без причины — ответьте «-».`, reply_markup: { force_reply: true, input_field_placeholder: 'Что исправить' } });
+    }
+    const r = await sb('rpc/visit_review_bot', { method: 'POST', body: { p_id: id, p_ok: true } });
+    const t = r?.already ? (r.status === 'ok' ? '✅ Уже подтверждён' : '↩️ Отчёт возвращён агенту — ждём исправления') : `✅ Вы подтвердили — в базе${n(r?.saved) ? ` (записей: ${n(r.saved)})` : ''}`;
+    await answer(t); await mark(t);
+  } catch (e) { console.warn('visit ok', redact((e as Error).message)); await answer('Не получилось — нажмите ещё раз'); }
+}
+async function visitBack(chatId: number, id: number, note: string) {
+  const r = await sb('rpc/visit_review_bot', { method: 'POST', body: { p_id: id, p_ok: false, p_note: /^[-—–.]?$/.test(note) ? '' : note.slice(0, 1000) } });
+  return say(chatId, r?.already ? (r.status === 'ok' ? 'Этот отчёт уже подтверждён — вернуть нельзя.' : 'Этот отчёт уже у агента.') : `↩️ Вернул отчёт «${r?.client || ''}» — ${r?.agent || 'агент'} получит его в течение минуты. После исправления отчёт придёт вам снова.`);
+}
 // the owner pressed a button under a draft
 async function onButton(q: any) {
   const chatId = q.message?.chat?.id, uid = String(q.from?.id || ''), answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: q.id, text: text.slice(0, 190) });
@@ -847,6 +874,7 @@ async function onButton(q: any) {
   if (/^wk:(ag|tk):\d+$/.test(String(q.data || '')) && chatId) return weekButton(q, chatId, answer);
   if (/^hc:\d+:(invited|rejected|hired|dropped)$/.test(String(q.data || '')) && chatId) return hireButton(q, chatId, answer);
   if (/^ct:\d+:\d$/.test(String(q.data || '')) && chatId) return contentButton(q, chatId, answer);
+  if (/^(tv:(ok|back)|ts:ok):\d+$/.test(String(q.data || '')) && chatId) return visitOkButton(q, chatId, answer);
   const m = String(q.data || '').match(/^ob:(send|cancel):(\d+)$/); if (!m || !chatId) return answer();
   const now = new Date().toISOString();
   // claimed by a conditional update: a double tap never sends twice
@@ -9128,6 +9156,12 @@ async function handle(u: any) {
   const vc = text.match(/^\/voice(?:@\w+)?\s*(\S*)/i);
   if (vc) return say(chatId, await voiceCommand(chatId, vc[1]));
   let voice = m.voice || m.audio, deepStt = false;
+  const back = m.reply_to_message?.from?.is_bot !== false ? String(m.reply_to_message?.text || '').match(BACK_ASK) : null;
+  if (back && (text || voice)) {
+    const note = text || String(await transcribe(await voicePart(voice), DBC?.db, true).catch(() => '') || '').trim();
+    if (!note) return say(chatId, 'Не расслышал. Ответьте на сообщение ещё раз — голосом или текстом.');
+    return visitBack(chatId, n(back[1]), note).catch(e => { console.warn('visit back', redact((e as Error).message)); return say(chatId, 'Не получилось вернуть отчёт. Ответьте на сообщение ещё раз.'); });
+  }
   // 03.12: «noto'g'ri eshitding, qaytadan eshitib chiq» — the bot used to answer «boshqatdan eshitdim» without hearing anything
   // (01.12). Now the last voice (3 h) is written down again by the careful model, and THAT is answered
   if (voice) lastVoiceSave(chatId, voice);

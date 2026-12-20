@@ -321,13 +321,18 @@ export const VISIT_GO = (client: string) => `🎤 Tayyor — «${client}» haqid
 // ber?» all went into an open visit report). '' — maybe a report, the AI decides.
 const EXPENSE = /(benzin|yoqilg'?i|zapravka|metan|propan|obed|tushlik|taksi|rasxod|xarajat|kassaga|бензин|заправ|метан|пропан|обед|такси|расход)/i;
 const ASK_BOT = /(ko'?rsat(ib|ing|chi)?\b|ko'?rsat$|taklif ber(ing|chi|asizmi|sangiz)?\b|aytchi|aytib ber|qaysi (klient|mijoz)|kimga (boray|kiray|boramiz|kiramiz|borsam|kirsam)|qayerga (boray|bordim|boramiz)|marshrut|lokatsiya|manzil|vazifaga|eslatib qo'?y|uxlab qoldingmi|javob (yozmading|ber)|покажи|куда (ехать|поехать|заехать)|маршрут|напомни|tashlab (ber|yubor)\w*|ko'?rib ber\w*|tekshirib ber\w*|topib ber\w*|hisoblab ber\w*|bog'?lan(ib ber|tir)\w*|shartnoma\w*\s+(tashla|yubor|ber)|sklad(imiz|imizda)\b|bizda (bor|qolgan)mi|narxi(ni)?\s+(qancha|necha|ko'?r)|hech (nima|narsa) kerak emas|пришли|скинь|отправь|проверь|посмотри|найди|на складе)/i;
+// 20.12 (the real chats): «Pop Hamidullo reklama razmerini tashavoring» (Fergana for «tashlab bering») and «Bugun dam» (a day
+// off) were taken as visit-report answers
+const ASK_DIALECT = /(tashav\w*|tashab(er|ering|eri)\w*|tashlavor\w*|jo'?nat(ib ber|ing|vor)\w*|yuborvor\w*)/i;
+const OFF_DAY = /^(bugun|bubun|бугун)\s*(dam\w*|ishlamay\w*|дам\w*)|dam olish kuni|дам олиш куни/i;
 const GREET = /^(assalomu? ?alaykum|assalom|salom|yaxshimisiz|yaxshimisan|qalaysiz|tuzukmisiz|jumavoy|привет|салом)[\s,.!?]*(jumavoy|aka|uka|ака)?[\s,.!?]*$/i;
 export function offVisit(text: string): '' | 'expense' | 'ask' | 'greet' {
   const t = String(text || '').replace(/[ʻʼ‘’`]/g, "'").replace(/^\[[^\]]*\]\s*/, '').trim();
   if (!t) return '';
   if (GREET.test(t)) return 'greet';
   if (EXPENSE.test(t) && /\d/.test(t) && !/(zakaz|buyurtma|qarz|to'la|mijoz|klient|заказ|долг)/i.test(t)) return 'expense';
-  if (t.length <= 160 && (/\?\s*$/.test(t) || ASK_BOT.test(t))) return 'ask';
+  if (OFF_DAY.test(t) && t.length <= 60) return 'greet';
+  if (t.length <= 160 && (/\?\s*$/.test(t) || ASK_BOT.test(t) || ASK_DIALECT.test(t))) return 'ask';
   return '';
 }
 

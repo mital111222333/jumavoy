@@ -12,6 +12,59 @@ export const ttsBody = (text: string, voiceName: string) => ({
   generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } },
 });
 
+// 20.12.2026 «he answers like a robot»: the voice was Charon — Google's own catalogue calls it «Informative» (a news reader).
+// Achird is «Friendly» (male, like JUMAVOY). A secret that still says Charon is taken as the old default and moves too.
+export const voiceOf = (v?: string) => !v || /^charon$/i.test(v.trim()) ? 'Achird' : v.trim();
+// the way of speaking, for the 3.x TTS models: it goes as speech_metadata (Interactions API), so it is NOT read aloud
+// (an instruction written in front of the text was read aloud until 08.12)
+export const TTS_STYLE = 'warm, friendly and natural, like a caring colleague talking in person: relaxed conversational pace, lively human intonation with small natural pauses, smiling voice; never like a news reader or a robot';
+export const ttsInteractionBody = (text: string, voice: string, model: string, style = TTS_STYLE) => ({
+  model,
+  input: [{ type: 'user_input', content: [{ type: 'text', text: String(text || ''), annotations: [{ type: 'speech_metadata', style }] }] }],
+  response_format: { type: 'audio' },
+  generation_config: { speech_config: [{ voice }] },
+});
+// the audio of an Interactions answer: the last { type: 'audio', data } anywhere in it (WAV with a RIFF header, or raw PCM)
+export function interactionAudio(d: any): { pcm: Uint8Array; rate: number } | null {
+  let found: any = null;
+  const walk = (x: any, depth = 0) => {
+    if (!x || typeof x !== 'object' || depth > 8) return;
+    if (Array.isArray(x)) { for (const y of x) walk(y, depth + 1); return; }
+    if (typeof x.data === 'string' && x.data.length > 100 && (x.type === 'audio' || /audio/.test(String(x.mime_type || x.mimeType || '')))) found = x;
+    if (x.inlineData?.data && /audio/.test(String(x.inlineData.mimeType || ''))) found = { data: x.inlineData.data, mime_type: x.inlineData.mimeType };
+    for (const k of Object.keys(x)) if (k !== 'data') walk(x[k], depth + 1);
+  };
+  walk(d);
+  if (!found) return null;
+  const buf = unb64(found.data), mime = String(found.mime_type || found.mimeType || '');
+  return fromWav(buf) || { pcm: buf, rate: parseInt((mime.match(/rate=(\d+)/) || [])[1] || '24000', 10) };
+}
+// WAV → PCM (16-bit mono): the «data» chunk and the rate of the «fmt » chunk; null if it is not a RIFF/WAVE file
+export function fromWav(b: Uint8Array): { pcm: Uint8Array; rate: number } | null {
+  if (b.length < 44 || String.fromCharCode(...b.subarray(0, 4)) !== 'RIFF' || String.fromCharCode(...b.subarray(8, 12)) !== 'WAVE') return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength); let p = 12, rate = 24000;
+  while (p + 8 <= b.length) {
+    const id = String.fromCharCode(...b.subarray(p, p + 4)), size = dv.getUint32(p + 4, true);
+    if (id === 'fmt ') rate = dv.getUint32(p + 12, true);
+    if (id === 'data') return { pcm: b.subarray(p + 8, Math.min(b.length, p + 8 + size)), rate };
+    p += 8 + size + (size & 1);
+  }
+  return null;
+}
+
+// a written answer → something a person would SAY: no «#34», «$2 950» → «2 950 dollar», arrows and list marks become pauses.
+// Lines of a list end with a full stop, so the voice makes a natural pause instead of reading one long run-on line.
+export function speakable(t: string) {
+  return String(t || '')
+    .replace(/#\d+:?\s*/g, '')
+    .replace(/(?:^|(?<=\s))[+−-]?\$\s?(\d[\d\s.,]*\d|\d)/g, (_m, v) => v.trim() + ' dollar')
+    .replace(/\s*(→|⇒|->|➡️?)\s*/g, ', ').replace(/\s*[|/]\s*(?=\D)/g, ', ')
+    .replace(/\(\s*\)/g, '')
+    .split('\n').map(x => x.trim()).filter(Boolean)
+    .map(x => /[.!?:;,…»"]$/.test(x) ? x : x + '.')
+    .join('\n');
+}
+
 // what to say aloud: no «heard» line, no limit line, emojis, links, bullets, markdown; a long answer is cut on a line break
 export function spokenText(t: string, max = 1100, more = '') {
   let s = String(t || '').replace(/^🎤\s*«[^»]*»\s*/, '').replace(/\n\n[🔋🪫] (Лимит|Limit):[\s\S]*$/u, '')
@@ -73,10 +126,13 @@ export function speechEnd(pcm: Uint8Array, rate: number) {
     while (s > 0 && (!quiet(s - 1) || (s > 1 && !quiet(s - 2)))) s--;
     let gap = 0; for (let k = s - 1; k >= 0 && quiet(k); k--) gap++;
     const n = last - s + 1;
-    if (gap * FRAME_MS < 100 || n * FRAME_MS > 800 || s === 0) break;
+    if (gap * FRAME_MS < 60 || n * FRAME_MS > 800 || s === 0) break;
     const per = list.slice(s, last + 1).map((_, j) => periodicity(pcm, rate, (s + j) * len, len * 2)).sort((x, y) => x - y)[Math.floor(n / 2)];
     const loud = Math.max(...list.slice(s, last + 1).map(x => x.rms));
-    if (per < 0.55 || loud > level * 1.6) { last = s - 1; continue; } // a burst, not a word
+    const hiss = list.slice(s, last + 1).reduce((a, x) => a + x.zcr, 0) / n;
+    // 20.12 (the «chik» was still heard): a short island after a SHORT pause (60–100 ms) is cut only if it has no pitch;
+    // after a longer pause — no pitch, much louder than the speech, or hissing (a «ch / k» click: zcr ≥ 0.35, ≤ 160 ms)
+    if (gap * FRAME_MS < 100 ? per < 0.45 : (per < 0.55 || loud > level * 1.6 || (hiss >= 0.35 && n * FRAME_MS <= 160))) { last = s - 1; continue; }
     break;
   }
   return Math.min(samples, (last + 1) * len);
@@ -84,7 +140,7 @@ export function speechEnd(pcm: Uint8Array, rate: number) {
 
 // the whole clean-up: headroom, the tail cut after the speech, a soft start and end, a quiet pause after the last word
 export function cleanSpeech(pcm: Uint8Array, rate: number, o: { fadeInMs?: number; fadeOutMs?: number; tailMs?: number; trim?: boolean } = {}) {
-  const fadeInMs = o.fadeInMs ?? 10, fadeOutMs = o.fadeOutMs ?? 70, tailMs = o.tailMs ?? 300;
+  const fadeInMs = o.fadeInMs ?? 10, fadeOutMs = o.fadeOutMs ?? 120, tailMs = o.tailMs ?? 350;
   const all = Math.floor(pcm.length / 2);
   const keep = o.trim === false ? all : Math.max(Math.min(all, Math.round(rate * 0.3)), speechEnd(pcm, rate));
   const tail = Math.round(rate * tailMs / 1000);

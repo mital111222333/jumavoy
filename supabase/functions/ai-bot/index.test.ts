@@ -1747,7 +1747,7 @@ D.test('idea of the day: one AI request with the CRM picture and what the bot kn
   assert(r && /Fozilxon/.test(r.idea) && !/\*\*/.test(r.idea), 'idea: ' + JSON.stringify(r));
   assert(body.includes('Fozilxon Fargona'), 'CRM in the request');
   assert(body.includes('лучшим супервайзером') || body.includes('ЧТО ТЫ О НЁМ ЗНАЕШЬ'), 'memory in the request');
-  assert(/^💡 Идея дня/.test(lastText()), lastText());
+  assert(/^💡 Kun g'oyasi/.test(lastText()), lastText()); // 20.12: in Uzbek, as he asked
 });
 
 D.test('app API: personal key from /app, questions and voice answered like in Telegram, wrong key refused, tts → wav', async () => {
@@ -2069,7 +2069,7 @@ D.test('voice: only the answer is sent to the speech model (no instruction read 
   const rate = 24000, pcm = new Uint8Array(rate * 2), dv0 = new DataView(pcm.buffer);
   for (let i = 0; i < rate; i++) dv0.setInt16(2 * i, 9000, true); // a loud sound right up to the last sample
   const out = M.smoothPcm(pcm, rate), dv = new DataView(out.buffer);
-  eq(out.length, pcm.length + Math.round(rate * 0.3) * 2, '300 ms of quiet at the end');
+  eq(out.length, pcm.length + Math.round(rate * 0.35) * 2, '350 ms of quiet at the end');
   eq([dv.getInt16(0, true), dv.getInt16(2 * (rate - 1), true), dv.getInt16(out.length - 2, true)], [0, 0, 0], 'fades in and out, no click');
   eq(dv.getInt16(2 * (rate / 2), true), 9000, 'the middle is untouched');
   let ttsBody: any = null;

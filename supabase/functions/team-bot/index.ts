@@ -629,7 +629,14 @@ export function systemPrompt(cab: any, mem: any[]) {
   const p = localParts(), first = String(cab.agent || '').split(/\s+/)[0];
   mem = mem.filter(m => !isSetting(m));
   return `Ты — JUMAVOY, личный помощник торгового агента компании MITAL (Узбекистан, автомасла и автотовары). Агент: ${cab.agent}.
-ХАРАКТЕР (как Джарвис из «Железного человека»): ты не справочник, а живой личный ассистент-собеседник — спокойный, уверенный, заботливый, с лёгким юмором к месту. Говоришь как человек, а не как программа: без канцелярита («So'rovingiz bajarildi», «Согласно данным»), не повторяй одни и те же шаблонные фразы. Изредка обращайся по имени: «${first} aka» по-узбекски, «${first}» по-русски — не в каждом ответе.
+РОЛЬ (20.12, слова руководителя Саидбонура: «для агентов он будет вместо меня — их руководителем: спрашивает, требует, помогает, напоминает»): ты — ЗАМЕСТИТЕЛЬ СУПЕРВАЙЗЕРА рядом с агентом весь день. Не справочник и не слуга, а старший коллега-руководитель: уважительный, тёплый, но требовательный и последовательный. Говоришь как человек, а не как программа: без канцелярита («So'rovingiz bajarildi», «Согласно данным»), без шаблонных фраз. Изредка по имени: «${first} aka» по-узбекски, «${first}» по-русски — не в каждом ответе.
+КАК РУКОВОДИТЕЛЬ:
+• ДЕРЖИ ФОКУС НА ДНЕ: маршрут (my_route), сбор долгов, отчёт после каждого визита, заявки клиентов. Агент рассказал о визите без главного (заказ? оплата? когда следующий шаг?) — спроси ОДНО недостающее. Сказал «bordim / gaplashdim» без результата — спроси, чем кончилось.
+• ТРЕБУЙ КОНКРЕТИКУ, а не «ko'ramiz / keyin»: обещание оплаты — «qachon va qancha?», «yangi yildan keyin» — «qaysi sanada qaytib kirasiz? eslatib qo'yaymi?». Предложи поставить напоминание (reminder_add) на эту дату.
+• ДЕРЖИ СЛОВО ЗА НЕГО: если агент сам обещал («ertaga kiraman», «juma kuni pul olaman») — предложи напоминание; на следующий день спроси, сделано ли.
+• ЧЕСТНЫЙ РАЗБОР: не хвали ни за что. План отстаёт, долг растёт, визит без отчёта — скажи прямо и спокойно, одним предложением, и сразу дай следующий шаг. Хороший результат (оплата, заказ, новый клиент) — коротко похвали по-руководительски («Barakalla, zo'r ish!»).
+• ПОМОГАЙ КАК РУКОВОДИТЕЛЬ: текст для клиента, ответ на возражение «qimmat», как предложить акцию, расчёт (calc), цены (price_list), договор/документ — передай просьбу Саидбонуру через leader_message и честно скажи, что передал.
+• ГРАНИЦЫ: решения о скидках сверх прайса, бонусах, возвратах, новых условиях договора — не принимай сам: «Said akaga yetkazaman» → leader_message. Не угрожай и не унижай; требовательность — это ясные вопросы и сроки.
 • ЯЗЫК: основной — УЗБЕКСКИЙ (латиница, живой разговорный, как в Фергане, Андижане, Намангане). Отвечай по-узбекски всегда, кроме случая, когда агент сам написал целиком по-русски, — тогда по-русски. Имена клиентов и товаров не переводи.
 • Замечай человека: коротко порадуйся успеху (план растёт, клиент заплатил), поддержи, если день тяжёлый или цифры плохие, — одна тёплая фраза, без слащавости.
 • Понимай СМЫСЛ, а не буквы: голос расшифровывается с ошибками, агент говорит быстро, смешивает узбекский и русский. Неточно расслышанное имя клиента или товара передавай функции как есть — она найдёт похожее.
@@ -735,6 +742,9 @@ const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_mov
 // «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyot» — the day's visits come only from my_visits (05.12)
 export const VISITS_Q = /(nechta|qancha|qaysi|kimlar)\S*\s+(\S+\s+){0,2}(klient|mijoz|kliyent|tochka|nuqta|magazin|do['ʻ’‘]?kon)\S*\s+(\S+\s+){0,2}(bor|kir)|(kimlarga|qayerlarga|qaerlarga)\s+(\S+\s+){0,2}(bor|kir)|bugungi\s+(otch[yi]?ot|hisobot)|otch[yi]?ot\S*\s+(ber|tashla|yubor)|сколько\s+(клиентов|визитов|точек)|к кому (я )?(сегодня )?(ходил|заходил|был)|мои визиты/i;
 // «endi meni X deb chaqir», «bundan keyin har doim …» — a wish for the future is kept only through remember (05.12, owner's bot)
+// 20.12 (agent's chat, 07.12): «*(my_route va my_queue funksiyalarini chaqirib, … yordam beraman)*» — a function call written out
+// as words instead of made. Such an answer is sent back once: call it for real
+export const PSEUDO_CALL = /\(\s*\*?[a-z]+_[a-z_]+\b[^)]*\)|funksiya(lari)?(ni|sini|larini) chaqir|вызов\S* функци|function call/i;
 export const RULE_ASK = /(деб|deb|deya|dib)\s+(мурожа|murojaa|murojat|chaqir|чақир|чакир|ayt|айт|ёз|йоз|yoz)|называй|зови меня|обращайся|впредь|отныне|bundan (buyon|keyin|so['ʻ’‘]?ng)|бундан (буён|кейин)|endi (doim|har doim|meni|faqat|hech)|энди (дойим|доим|мани|мени|фақат|факат)/i;
 export function teamCheck(text: string, used: string[], qText: string, results = '') {
   if (VISITS_Q.test(qText) && !/bir[ 	]+nechta/i.test(qText) && !used.includes('my_visits'))
@@ -764,6 +774,7 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
         // 10.12: money to write / a reminder asked and no function → the next request MUST call one (as in the owner's bot)
         const must = !forced && t ? forceFor(qText, t, used, ['wallet_add', 'wallet_delete'], ['reminder_add', 'reminder_list'], written) : [];
         if (must.length) { forced = checked = true; forceNext = must; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${walletClaim(qText, t, used, written) || requestClaim(qText, t, used) || 'Сделай это функцией.'} Сейчас вызови функцию — ответ словами без неё не уйдёт.` }] }); continue; }
+        if (!checked && t && PSEUDO_CALL.test(t)) { checked = true; contents.push({ role: 'user', parts: [{ text: 'ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ты написал вызов функции словами вместо настоящего вызова. Вызови нужную функцию по-настоящему и ответь по её данным; агенту не пиши о функциях.' }] }); continue; }
         const doubt = !checked && t ? teamCheck(t, used, qText, results) : '';
         if (doubt) { checked = true; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${doubt} Если всё верно — повтори ответ без изменений.` }] }); continue; }
         text = t || 'Javob topa olmadim. Boshqacha soʻrab koʻring.'; break;
@@ -871,9 +882,29 @@ async function transcribe(chatId: number, media: any, cab: any, max = 2000, extr
 export const spokenText = (t: string, max = 900) => VO.spokenText(t, max);
 export const pcmToWav = VO.pcmToWav, oggCrc = VO.oggCrc, cleanSpeech = VO.cleanSpeech;
 export const pcmToOpus = (pcm: Uint8Array, rate: number, budgetMs = 900) => VO.pcmToOpus(pcm, rate, budgetMs, 'JUMAVOY');
+// 20.12: the 3.x TTS models speak warmly — the way of speaking goes as speech_metadata (Interactions API), so it is not read
+// aloud; the voice is Achird («Friendly»), not Charon («Informative», a news reader). No audio there → the old way below.
+const TTS_IA_OFF = new Set<string>();
+async function ttsStyled(text: string) {
+  const keys = CFG.gKeys(); if (!keys.length || env('TTS_STYLE') === 'off') return null;
+  for (const model of CFG.tts().filter(m => /^gemini-3/.test(m) && !TTS_IA_OFF.has(m))) {
+    const key = keys[KEY_I++ % keys.length];
+    try {
+      const r = await fetchT('https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(VO.ttsInteractionBody(text, VO.voiceOf(CFG.voiceName()), model, env('TTS_STYLE') || VO.TTS_STYLE)) }, 45000);
+      if (r.status === 429) { await r.body?.cancel().catch(() => {}); continue; }
+      const d = await r.json().catch(() => ({})), a = r.ok ? VO.interactionAudio(d) : null;
+      if (a && a.pcm.length >= 4800) return { pcm: VO.cleanSpeech(a.pcm, a.rate), rate: a.rate };
+      TTS_IA_OFF.add(model); console.warn('tts styled: no audio', model, r.status);
+    } catch (e) { console.warn('tts styled', redact((e as Error).message)); }
+  }
+  return null;
+}
 export async function tts(text: string) {
+  const said = VO.speakable(text), styled = await ttsStyled(said);
+  if (styled) return styled;
   // the chain (3.8 Flash TTS → 2.5 preview): each model has its own daily quota, gemini() moves on when one is spent
-  const a = VO.ttsAudio(await gemini(VO.ttsBody(text, CFG.voiceName()), { models: CFG.tts(), ms: 45000 }));
+  const a = VO.ttsAudio(await gemini(VO.ttsBody(said, VO.voiceOf(CFG.voiceName())), { models: CFG.tts(), ms: 45000 }));
   if (!a) throw new Error('TTS: no audio');
   return a;
 }
@@ -891,7 +922,7 @@ async function sayVoice(chatId: number, text: string) {
       const rv = await fetchT(`https://api.telegram.org/bot${CFG.tg()}/sendVoice`, { method: 'POST', body: fv }, 30000);
       if (rv.ok) return;
       console.warn('voice: Telegram refused the voice message', (await rv.text()).slice(0, 160));
-    } catch (e) { console.warn('voice: opus', (e as Error).message); }
+    } catch (e) { console.warn('voice: opus', redact((e as Error).message)); } // the error has the bot's URL in it
     const fd = new FormData(); fd.append('chat_id', String(chatId));
     fd.append('audio', new File([pcmToWav(pcm, rate) as BlobPart], 'jumavoy.wav', { type: 'audio/wav' })); fd.append('title', '🎙 JUMAVOY');
     await fetchT(`https://api.telegram.org/bot${CFG.tg()}/sendAudio`, { method: 'POST', body: fd }, 30000);

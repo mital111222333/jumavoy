@@ -316,7 +316,7 @@ Deno.test('23.11 like the owner\'s JUMAVOY: Uzbek speech model with the agent\'s
     ok(ac.languageCodes.includes('uz-UZ') && ac.customVocabulary.includes('Fozilxon Fargona') && ac.customVocabulary.includes('Golden Booster'), 'own clients + products');
     ok(!JSON.stringify(ac).includes('SECRET CLIENT B'), 'never another agent\'s clients');
     ok(g[1].url.includes('gemini-3.5-flash-lite') && JSON.stringify(g[1].body.contents.at(-1)).includes('распознано] Fozilxon qarzi qancha?'), 'wake word cut, question answered by the main model');
-    ok(g[1].body.systemInstruction.parts[0].text.includes('ХАРАКТЕР (как Джарвис') && g[1].body.systemInstruction.parts[0].text.includes('Fozil aka'), 'character + name');
+    ok(g[1].body.systemInstruction.parts[0].text.includes('ЗАМЕСТИТЕЛЬ СУПЕРВАЙЗЕРА') && g[1].body.systemInstruction.parts[0].text.includes('Fozil aka'), 'character + name');
     eq(state.sent.at(-1).text, '🎤 «Jumavoy, Fozilxon qarzi qancha?»\n\n⏳', 'heard at once');
     eq(state.edits.at(-1).text, '🎤 «Jumavoy, Fozilxon qarzi qancha?»\n\nFozilxon Fargona qarzi $12 444.', 'then the same message becomes the answer');
     ok((state.voices || []).length === 1, 'a voice question gets a voice answer');
@@ -1269,7 +1269,10 @@ Deno.test('voice 08.12: only the answer goes to the speech model (no «Проч�
   let b64 = ''; for (let i = 0; i < pcm.length; i += 8192) b64 += String.fromCharCode(...pcm.subarray(i, i + 8192));
   state.gemini.push({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: btoa(b64) } }] } }] });
   const a = await M.tts('Fozil aka, bugun 3 ta mijoz.');
-  eq(state.lastGeminiBody.contents[0].parts[0].text, 'Fozil aka, bugun 3 ta mijoz.', 'only the answer text');
+  // 20.12: the 3.x model gets it through the Interactions API: the text alone, the way of speaking apart (speech_metadata)
+  const gb = state.lastGeminiBody, said = gb.contents ? gb.contents[0].parts[0].text : gb.input[0].content[0].text;
+  eq(said, 'Fozil aka, bugun 3 ta mijoz.', 'only the answer text');
+  if (gb.input) ok(/warm/.test(gb.input[0].content[0].annotations[0].style) && gb.generation_config.speech_config[0].voice === 'Achird', 'warm style, friendly voice');
   ok(a.pcm.length / 2 / rate < 1.6, 'cut after the last word (1.2 s + a quiet pause), not 2 s with static: ' + a.pcm.length / 2 / rate);
   const out = new DataView(a.pcm.buffer); let tail = 0; for (let i = Math.round(rate * 1.21); i < a.pcm.length / 2; i++) tail = Math.max(tail, Math.abs(out.getInt16(2 * i, true)));
   eq(tail, 0, 'silence after the last word');
@@ -1480,4 +1483,41 @@ Deno.test("19.12 one shop with two GPS points is asked once; another client or a
   ok(!V.sameClientAgain(fv(6, 'Nurmuhammad chimyon', '15:00'), crm, [r]), 'hours later it is a new visit');
   ok(!V.sameClientAgain(fv(7, 'Nurmuhammad chimyon', '12:00'), crm, [{ ...r, status: 'done' }]), 'reported already: a new visit');
   ok(!V.sameClientAgain(fv(8, 'Nurmuhammad chimyon', '11:08', 'other'), crm, [r]), 'another agent');
+});
+
+// ───────────── 20.12.2026: from the real chats of the owner and the agents ─────────────
+Deno.test('20.12: dialect requests and a day off are not visit-report answers', () => {
+  for (const t of ['Pop Hamidullo reklama razmerini tashavoring.', 'Bubun dami', 'Bugun dam olaman', 'Narxlarini tashaberinglar']) if (!V.offVisit(t)) throw new Error('should be off-visit: ' + t);
+  for (const t of ["Car Station'da 8 kunda, 10 kunda tashlab ketisharkan, haftasiga 30 karobka sotarkan.", "Bugun damas mashinada keldik, 200 dollar oldim, qarzini yopdi."]) if (V.offVisit(t)) throw new Error('is a report: ' + t);
+});
+Deno.test('20.12: a function call written out as words is caught', () => {
+  ok(M.PSEUDO_CALL.test("Hozir qarab olaylik:\n\n*(my_route va my_queue funksiyalarini chaqirib, bugungi reja bo'yicha yordam beraman)*"));
+  ok(!M.PSEUDO_CALL.test('Bugun 5 ta mijoz: Fozilxon (10:00), Sardor (11:30).'));
+});
+Deno.test('20.12 voice: speakable text, the Interactions answer, a warm friendly voice', async () => {
+  const VO = await import('../_shared/voice.ts');
+  eq(VO.speakable('✍️ Yozib qoydim #34: +$1 000\n• Qarz → 15 dekabr'), '✍️ Yozib qoydim 1 000 dollar.\n• Qarz, 15 dekabr.');
+  eq([VO.voiceOf(''), VO.voiceOf('Charon'), VO.voiceOf('Puck')], ['Achird', 'Achird', 'Puck']);
+  const pcm = new Uint8Array(9600); new DataView(pcm.buffer).setInt16(100, 1234, true);
+  const wav = VO.pcmToWav(pcm, 24000), b64 = btoa(String.fromCharCode(...wav));
+  const a = VO.interactionAudio({ steps: [{ type: 'model_output', content: [{ type: 'audio', data: b64 }] }] })!;
+  eq([a.rate, a.pcm.length, new DataView(a.pcm.buffer, a.pcm.byteOffset).getInt16(100, true)], [24000, 9600, 1234], 'WAV → PCM');
+  eq(VO.interactionAudio({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'no' }] }] }), null);
+  const body: any = VO.ttsInteractionBody('Salom', 'Achird', 'gemini-3.8-flash-tts');
+  eq([body.input[0].content[0].text, body.generation_config.speech_config[0].voice, body.response_format.type], ['Salom', 'Achird', 'audio']);
+});
+Deno.test('20.12 voice: a short hissing click 70 ms after the last word is cut, a real last syllable stays', async () => {
+  const VO = await import('../_shared/voice.ts'), rate = 24000;
+  const make = (tail: 'click' | 'word') => {
+    const pcm = new Uint8Array(rate * 2 * 2), dv = new DataView(pcm.buffer); let s = 7;
+    for (let i = 0; i < rate * 2; i++) {
+      const t = i / rate; s = (s * 16807) % 2147483647;
+      const v = t < 1.2 ? 9000 * Math.sin(2 * Math.PI * 160 * t) : t >= 1.27 && t < 1.37 ? (tail === 'click' ? (s / 2147483647 - 0.5) * 16000 : 8000 * Math.sin(2 * Math.PI * 150 * t)) : 0;
+      dv.setInt16(2 * i, Math.round(v), true);
+    }
+    return pcm;
+  };
+  const cut = VO.speechEnd(make('click'), rate) / rate, kept = VO.speechEnd(make('word'), rate) / rate;
+  ok(cut < 1.25, 'the click is cut: ' + cut);
+  ok(kept > 1.3, 'a real syllable stays: ' + kept);
 });

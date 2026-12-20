@@ -3545,3 +3545,11 @@ Deno.test("19.12: the owner confirms an agent's visit report or returns it with 
   await press('ts:ok:5'); eq(DB.team_shifts[0].owner_state, 'ok', 'the day is accepted');
   delete DB.team_visit_reports; delete DB.team_shifts;
 });
+
+D.test('20.12: every reminder rings in the app; a quiet app is said, not hidden', () => {
+  const r = { at: '21.12, 09:00', text: 'Nizomga Uma Oil haqida aytish', id: 7 };
+  assert(/📞.*ovoz bilan/.test(M.TPL_UZ.reminder_add({ ...r, phone: 'call' })), 'call promised');
+  assert(/📵.*ilovani bir marta oching/.test(M.TPL_UZ.reminder_add({ ...r, phone: 'off' })), 'app asleep is told');
+  assert(/📵/.test(M.TPL.reminder_add({ ...r, phone: 'off' })) && /📵/.test(M.TPL.phone_action({ wake: true, at: '06:30', phone: 'off' })), 'ru and the alarm too');
+  eq(M.callSpeech('Nizomga Uma Oil haqida aytish', 'Said aka'), 'Said aka, eslatma: Nizomga Uma Oil haqida aytish', 'the call says the text of the reminder');
+});

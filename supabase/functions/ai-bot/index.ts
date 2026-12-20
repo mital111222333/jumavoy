@@ -1737,14 +1737,29 @@ export function callSpeech(text: string, name = '') {
   if (w) return `${who}uyg'oning! Soat ${w[1]}. Siz meni ${w[1]} da uyg'otishimni so'ragan edingiz.${w[2] ? ' ' + w[2].trim() + '.' : ''} Turganingizni bilishim uchun yashil tugmani bosing.`;
   return `${who}eslatma: ${t.replace(/^⏰\s*/, '')}`;
 }
+// once a day (10:00): reminders are coming and the app that rings for them has not been heard from — say it plainly
+export async function callsWatch(chatId: number) {
+  const r = await kvGet(`calls_seen:${chatId}`).catch(() => null), seen = n(r?.v?.at);
+  if (!seen || Date.now() - seen <= 3 * 3600e3) return null;
+  const until = new Date(Date.now() + 24 * 3600e3).toISOString();
+  const rows = await sb(`ai_reminders?chat_id=eq.${chatId}&sent_at=is.null&due_at=lte.${q(until)}&limit=20&select=id`).catch(() => []);
+  if (!rows?.length) return null;
+  const since = localParts(new Date(seen));
+  await say(chatId, `📵 Said aka, eslatmalar qo'ng'iroq bo'lib kelmaydi: JUMAVOY ilovasi ${dm(since.date)} ${since.time} dan beri ulanmagan.\nBugun ${rows.length} ta eslatma bor — ilovani bir marta oching (fonda ishlashiga ruxsat bering), shunda har biri qo'ng'iroq qilib, ovoz bilan aytiladi. Hozircha Telegramga yozaman.`);
+  return { warned: rows.length };
+}
 export const isWakeText = (text: string) => /^⏰\s*Uyg'oning!/.test(String(text || ''));
 // 12.12: the app asks for its calls on open and every ~15 min in the background. When it last asked is kept (kv
 // «calls_seen:<chat>»), so a reminder or an alarm set in Telegram can say honestly whether the phone will ring
 let CALLS_SEEN_AT = 0;
-async function phoneRings(chatId: number, dueMs: number): Promise<'call' | 'maybe' | undefined> {
+// 20.12 (owner): EVERY reminder should come as a call with its text spoken. The server gives the app all of them already;
+// when the app has gone quiet (closed, put to sleep by the phone) he is told so — «off» — instead of silently getting a
+// plain message: on the reminder itself and once a day (callsWatch)
+async function phoneRings(chatId: number, dueMs: number): Promise<'call' | 'maybe' | 'off' | undefined> {
   if (!sbOn()) return undefined;
   const r = await kvGet(`calls_seen:${chatId}`).catch(() => null), seen = n(r?.v?.at);
-  if (!seen || Date.now() - seen > 3 * 864e5) return undefined; // no app with calls on this phone (or not for 3 days)
+  if (!seen) return undefined; // the app with calls was never on this phone
+  if (Date.now() - seen > 3 * 3600e3) return 'off'; // it syncs every ~15 min: 3 hours of silence = closed or asleep
   // the app hears the JUMAVOY chat's notifications (TgListener) → it takes the new call at once; otherwise the
   // background sync (~15 min) may come too late for a call sooner than that
   return r?.v?.instant || dueMs - Date.now() >= 16 * 60e3 ? 'call' : 'maybe';
@@ -6271,7 +6286,7 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
     if (!r.found) return `${head}\n«${r.product}» saqlangan prayslarning hech birida topilmadi.${r.brands?.length ? `\nPraysda bor: ${r.brands.join(', ')}.` : ''}${r.files?.length ? `\nSaqlangan prayslar: ${r.files.join(', ')}.` : ''}\nBoshqa praysda bo'lsa — faylni izohsiz yoki «saqla» deb yuboring, yoki nomini aniqroq yozing (brend, yopishqoqlik, hajm).`;
     return head + (r.not_in_price?.length ? `\n⚠️ Aynan «${r.product}» praysda yo'q («${r.not_in_price.join(', ')}» so'zi yo'q). O'xshashlari:` : '') + '\n' + lines(r.rows, (x: any) => `• ${x.name} — donasi ${m2(x.piece)}${x.liter ? ` (litri ${m2(x.liter)})` : ''}${x.box ? `, karobkada ${num(x.box)} dona = ${m2(x.box_price)}` : ''}`, 40);
   },
-  reminder_add: r => `⏰ Eslatib qo'yaman: ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', har kuni' : ', har hafta') : ''} — ${r.text} (#${r.id})${r.with_file ? ' — rasm ham birga keladi' : ''}${r.card ? "\n📋 Doskaga kartochka qo'shildi — holatini pastdagi tugmalar bilan o'zgartirasiz" : ''}${r.phone === 'call' ? "\n📞 Shu vaqtda JUMAVOY ilova orqali qo'ng'iroq qiladi, Telegramga ham yozadi" : r.phone === 'maybe' ? "\n📞 15 daqiqadan kam qoldi: ilova yangilanib ulgursa qo'ng'iroq qilaman (tezroq — ilovani oching); Telegramga baribir yozaman" : ''}`,
+  reminder_add: r => `⏰ Eslatib qo'yaman: ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', har kuni' : ', har hafta') : ''} — ${r.text} (#${r.id})${r.with_file ? ' — rasm ham birga keladi' : ''}${r.card ? "\n📋 Doskaga kartochka qo'shildi — holatini pastdagi tugmalar bilan o'zgartirasiz" : ''}${r.phone === 'call' ? "\n📞 Shu vaqtda JUMAVOY ilova orqali qo'ng'iroq qilib, ovoz bilan aytadi" : r.phone === 'off' ? "\n📵 Qo'ng'iroq bo'lmaydi: JUMAVOY ilovasi ulanmagan — ilovani bir marta oching, keyin har bir eslatmada qo'ng'iroq qilaman. Hozircha Telegramga yozaman" : r.phone === 'maybe' ? "\n📞 15 daqiqadan kam qoldi: ilova yangilanib ulgursa qo'ng'iroq qilaman (tezroq — ilovani oching); Telegramga baribir yozaman" : ''}`,
   reminder_list: r => !r.count ? "⏰ Eslatma yo'q." : `⏰ Eslatmalar (${r.count}):\n` + r.rows.map((x: any) => `#${x.id} ${x.status === 'doing' ? '▶️ ' : x.status === 'done' ? '✅ ' : ''}${x.at}${x.repeat ? ' 🔁' : ''} — ${x.text}`).join('\n') + '\nBekor qilish: /cancel raqam',
   reminder_cancel: r => `✅ #${r.cancelled} eslatma bekor qilindi: ${r.text}`,
   reminder_set: r => r.error ? '⚠️ ' + r.error : r.moved_to ? `🔁 #${r.id} eslatmani ${r.moved_to} ga ko'chirdim (${r.was} edi): ${r.text}` : `${r.status === 'done' ? '✅ Bajarildi' : r.status === 'doing' ? '▶️ Jarayonda' : '⬜ Bajarilmagan'}: #${r.id} eslatma — ${r.text}`,
@@ -6487,6 +6502,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
   forget: r => `🗑 Забыл #${r.deleted}: ${r.text}`,
   phone_action: r => {
     if (r.reminder) return TPL.reminder_add(r.reminder);
+    if (r.wake && r.phone === 'off') return `⏰ Разбужу: ${r.at}. 📵 Звонка не будет: приложение JUMAVOY не на связи — откройте его один раз, и оно позвонит. Пока напишу в Telegram${r.nags ? `, и ещё через 5 и 10 минут, если не нажмёте ✅` : ''}.`;
     if (r.wake && r.phone === 'maybe') return `⏰ Разбужу: ${r.at}. Это меньше чем через 15 минут: позвоню, если приложение JUMAVOY успеет обновиться (быстрее — открыть его), а в Telegram напишу в любом случае${r.nags ? `, и ещё через 5 и 10 минут, если не нажмёте ✅` : ''}.`;
     if (r.wake && (r.call || r.phone === 'call')) return `📞 Разбужу звонком: ${r.at}. JUMAVOY позвонит, ответьте — скажу голосом${r.nags ? `; не ответите — позвоню ещё через 5 и 10 минут, и в Telegram тоже напишу` : ''}.${r.night ? ' Спокойной ночи!' : ''}`;
     if (r.wake) return `⏰ Разбужу: ${r.at}. Telegram не звонит как будильник, поэтому в это время напишу${r.nags ? `, а если не нажмёте ✅ — ещё ${r.nags} раза, через 5 и 10 минут` : ''}. Включите звук уведомлений Telegram 🔔${r.night ? ' Спокойной ночи!' : ''}`;
@@ -6517,7 +6533,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
       : '🧠 Факты:\n' + r.facts.map(fact).join('\n');
     return [r.rules.length ? '📐 Правила:\n' + r.rules.map((x: any) => `#${x.id}${sphTag(x.sphere)} ${x.text}`).join('\n') : '', r.facts.length ? facts : '', 'Удалить: /forget номер'].filter(Boolean).join('\n\n');
   },
-  reminder_add: r => `⏰ Напомню ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', каждый день' : ', каждую неделю') : ''}: ${r.text} (#${r.id})${r.with_file ? ' — фото придёт вместе с напоминанием' : ''}${r.card ? '\n📋 Карточка на доске — статус можно менять кнопками ниже' : ''}${r.phone === 'call' ? '\n📞 В это время JUMAVOY позвонит через приложение и в Telegram тоже напишет' : r.phone === 'maybe' ? '\n📞 Это меньше чем через 15 минут: позвоню, если приложение успеет обновиться (быстрее — открыть его); в Telegram напишу в любом случае' : ''}`,
+  reminder_add: r => `⏰ Напомню ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', каждый день' : ', каждую неделю') : ''}: ${r.text} (#${r.id})${r.with_file ? ' — фото придёт вместе с напоминанием' : ''}${r.card ? '\n📋 Карточка на доске — статус можно менять кнопками ниже' : ''}${r.phone === 'call' ? '\n📞 В это время JUMAVOY позвонит через приложение и скажет текст голосом' : r.phone === 'off' ? '\n📵 Звонка не будет: приложение JUMAVOY не на связи — откройте его один раз, и дальше каждое напоминание будет звонком. Пока напишу в Telegram' : r.phone === 'maybe' ? '\n📞 Это меньше чем через 15 минут: позвоню, если приложение успеет обновиться (быстрее — открыть его); в Telegram напишу в любом случае' : ''}`,
   reminder_list: r => !r.count ? '⏰ Напоминаний нет.' : `⏰ Напоминания (${r.count}):\n` + r.rows.map((x: any) => `#${x.id} ${x.status === 'doing' ? '▶️ ' : x.status === 'done' ? '✅ ' : ''}${x.at}${x.repeat ? ' 🔁' : ''}${sphTag(x.sphere)} — ${x.text}`).join('\n') + '\nОтменить: /cancel номер',
   reminder_set: r => r.error ? '⚠️ ' + r.error : r.moved_to ? `🔁 Перенёс напоминание #${r.id} на ${r.moved_to} (было ${r.was}): ${r.text}` : `${r.status === 'done' ? '✅ Выполнено' : r.status === 'doing' ? '▶️ В процессе' : '⬜ К выполнению'}: напоминание #${r.id} — ${r.text}`,
   personal_debt_add: r => [`✍️ Записал #${r.saved}${sphTag(r.sphere)}: ${r.person} — ${ACT_RU[r.action]} ${money(r.amount, r.currency)}${r.note ? ` («${r.note}»)` : ''}${r.due ? `, срок ${dm(r.due)}` : ''}`,
@@ -8646,6 +8662,8 @@ async function tick() {
   const watchKeys = rcfg ? [...bdue.values()].filter(x => x.name === 'watch') : [];
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   if (rcfg) await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
+  // 📵 the app that rings for reminders went quiet — told once a day at 10:00
+  if (L.h === 10 && await once(`callswatch:${L.date}`)) for (const c of chats) await callsWatch(c).catch(e => console.warn('calls watch', redact((e as Error).message)));
   // 🤝 a word from the talk (careNote): once a working day at CARE_HOUR, not on his day off, not in quiet hours
   if (L.h === CFG.hour('CARE_HOUR', 17) && L.wd !== 'Sun' && !CFG.quiet().includes(L.wd) && await once(`care:${L.date}`))
     for (const c of chats) await careNote(c).then(x => { if (x) res.care = 1; }).catch(e => console.warn('care', redact((e as Error).message)));

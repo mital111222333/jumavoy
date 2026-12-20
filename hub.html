@@ -151,6 +151,27 @@ button{cursor:pointer}
 .sheet select,.sheet input[type=date]{border:1px solid var(--line2);border-radius:10px;padding:8px;background:var(--bg)}
 .toast{position:fixed;left:50%;bottom:calc(74px + var(--tg-safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);opacity:0;background:var(--tx);color:var(--bg);padding:9px 14px;border-radius:12px;font-weight:600;transition:.25s;pointer-events:none;z-index:30}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+/* 20.12.2026 — the look of the board and the calendar: black and orange, a big title, pill switches, a coloured hero card,
+   soft cards without borders */
+:root{--bg:#f7f6f4;--col:#ecebe7;--card:#fff;--solid:#fff;--acc:#c9431a;--acc-tx:#fff;--acc-soft:rgba(201,67,26,.11)}
+.dark{--bg:#000;--col:#1b1b1d;--card:#262628;--solid:#262628;--tx:#f0f0f0;--tx2:#cbcbcd;--mut:#98989d;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);--acc:#ff6a42;--acc-tx:#230800;--acc-soft:rgba(255,106,66,.17)}
+.dark body{background:radial-gradient(120% 60% at 30% 0,#2a100b,transparent 70%) no-repeat,var(--bg)}
+.top{margin-bottom:14px}
+.top h1{font-size:25px;line-height:1.2}
+.top p{margin:1px 0 0;font-size:14px;color:var(--mut)}
+.seg{border:1px solid var(--line2);padding:4px;border-radius:99px}
+.seg button{border-radius:99px;font-size:14px}
+.seg [aria-pressed="true"]{background:color-mix(in srgb,var(--tx) 14%,var(--col));box-shadow:none}
+.card,.mem{border:0;box-shadow:none;background:var(--col)}
+.card{border-radius:24px;padding:16px 17px}.mem{border-radius:18px;padding:12px 14px}
+:root:not(.dark) .card,:root:not(.dark) .mem{background:var(--card);box-shadow:var(--sh)}
+.tile{border:0;border-radius:16px;background:var(--bg)}
+.search input{border-radius:99px;padding:10px 16px}.btn{border-radius:99px;padding:10px 16px}
+.mem .meta button{border-radius:99px}
+.grp h3{text-transform:none;letter-spacing:0;font-size:14px;color:var(--tx2)}
+.hero-card,:root:not(.dark) .hero-card{color:#fff;background:linear-gradient(140deg,#7a3a30,#4c2524);--mut:rgba(255,255,255,.8);--line2:rgba(255,255,255,.22)}
+.hero-card .ring circle+circle{stroke:#fff}.hero-card .up{color:#a6f0c6}.hero-card .down{color:#ffc4b8}
+.sheet .box{border-radius:24px 24px 0 0}
 </style>
 </head>
 <body>
@@ -169,7 +190,7 @@ button{cursor:pointer}
   <button data-tab="memory" aria-pressed="false"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-mem"/></svg></span>Память</button>
 </nav>
 <div class="wrap">
-  <header class="top"><h1 id="ttl">Итоги</h1></header>
+  <header class="top"><div><h1 id="ttl">Итоги</h1><p id="ttlSub"></p></div></header>
   <main id="stats"></main>
   <main id="memory" hidden></main>
 </div>
@@ -196,7 +217,7 @@ button{cursor:pointer}
   if (TG) { TG.ready(); TG.expand(); try { TG.disableVerticalSwipes && TG.disableVerticalSwipes(); } catch { /* old */ } }
   const dark = TG && TG.colorScheme ? TG.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   document.documentElement.classList.toggle('dark', dark);
-  try { if (TG) { TG.setHeaderColor(dark ? '#121211' : '#f5f5f2'); TG.setBackgroundColor(dark ? '#121211' : '#f5f5f2'); } } catch { /* old Telegram */ }
+  try { if (TG) { TG.setHeaderColor(dark ? '#000000' : '#f7f6f4'); TG.setBackgroundColor(dark ? '#000000' : '#f7f6f4'); } } catch { /* old Telegram */ }
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const haptic = k => { try { k === 'ok' ? TG.HapticFeedback.notificationOccurred('success') : TG.HapticFeedback.selectionChanged(); } catch { /* none */ } };
@@ -221,6 +242,7 @@ button{cursor:pointer}
     tab = t;
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === t));
     $('#ttl').textContent = t === 'stats' ? 'Итоги' : 'Память'; scrollTo(0, 0);
+    $('#ttlSub').textContent = t === 'stats' ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()) : 'Что JUMAVOY о вас помнит';
     $('#stats').hidden = t !== 'stats'; $('#memory').hidden = t !== 'memory';
     if (t === 'stats') loadStats(); else loadMemory();
   }
@@ -263,7 +285,7 @@ button{cursor:pointer}
     const T = d.tasks || {}, R = d.period || oldPeriod(d), A = R.tasks, B = R.prev, out = [], now = R.from <= shown.today && shown.today <= R.to, span = R.from === R.to ? dm(R.from) : `${dm(R.from)}–${dm(R.to)}`;
     if (note) out.push(`<div class="card sub">${esc(note)}</div>`);
     const vs = B ? (B.from === B.to ? dm(B.from) : `${dm(B.from)}–${dm(B.to)}`) : '', df = B ? A.done - B.done : 0;
-    out.push(`<div class="card"><div class="hero"><div class="ring">${ring(A.pct, A.pct >= 70 ? 'var(--green)' : 'var(--acc)')}<div class="v"><div>${A.pct}%<small>выполнено</small></div></div></div>
+    out.push(`<div class="card hero-card"><div class="hero"><div class="ring">${ring(A.pct, A.pct >= 70 ? 'var(--green)' : 'var(--acc)')}<div class="v"><div>${A.pct}%<small>выполнено</small></div></div></div>
       <div class="txt"><div class="sub">${span}</div><p class="big">${A.done} ${plural(A.done, 'задача сделана', 'задачи сделано', 'задач сделано')}</p>
       ${B ? `<div class="sub">${df ? `<b class="${df > 0 ? 'up' : 'down'}">на ${Math.abs(df)} ${df > 0 ? 'больше' : 'меньше'}</b>, чем ${vs} (${B.done})` : `столько же, сколько ${vs}`}</div>` : ''}
       ${now ? `<div class="sub" style="margin-top:4px">${T.streak ? `${T.streak} ${plural(T.streak, 'день', 'дня', 'дней')} подряд с выполненной задачей` : 'Закройте задачу сегодня, и начнётся серия'}</div>` : ''}</div></div></div>`);

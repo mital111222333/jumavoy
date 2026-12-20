@@ -163,6 +163,30 @@ input{caret-color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:calc(74px + var(--tg-safe-area-inset-bottom,0px));transform:translate(-50%,16px);display:flex;gap:12px;align-items:center;max-width:calc(100vw - 32px);background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:11px;font-size:13px;font-weight:500;opacity:0;transition:opacity .2s,transform .3s var(--ease);z-index:60;pointer-events:none;box-shadow:var(--sh-lift)}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .toast button{border:0;background:none;color:inherit;font-weight:700;padding:4px 2px;margin:-4px 0;text-decoration:underline;text-underline-offset:3px}.toast.on button{pointer-events:auto}
+/* 20.12.2026 — the look of the board and the calendar: black and orange, a big title, round buttons, pill switches,
+   a coloured hero card, soft cards without borders. Only colours and shapes here: the layout above stays */
+:root{--bg:#f7f6f4;--col:#ecebe7;--card:#fff;--acc:#c9431a;--acc-tx:#fff;--acc-soft:rgba(201,67,26,.11)}
+.dark{--bg:#000;--col:#1b1b1d;--card:#262628;--tx:#f0f0f0;--tx2:#cbcbcd;--mut:#98989d;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);--acc:#ff6a42;--acc-tx:#230800;--acc-soft:rgba(255,106,66,.17)}
+.dark body{background:radial-gradient(120% 60% at 30% 0,#2a100b,transparent 70%),var(--bg)}
+.ttl{flex:1 1 0;min-width:0}
+.ttl h1{margin:0;font-size:25px;font-weight:700;letter-spacing:-.02em;line-height:1.2}
+.icon-btn{width:42px;height:42px;border-radius:50%;transition:background .15s,color .15s}
+.month{gap:2px;margin:1px 0 0 -6px}
+.month b{font-size:14px;font-weight:500;color:var(--mut);min-width:0;letter-spacing:0;text-align:left}
+.month .icon-btn{width:28px;height:28px;border:0;background:none;color:var(--mut)}
+.views{border:1px solid var(--line2);padding:4px;border-radius:99px}
+.views button{border-radius:99px;font-size:14px;padding:8px 6px}
+.views [aria-pressed="true"]{background:color-mix(in srgb,var(--tx) 14%,var(--col));box-shadow:none}
+.box,.it{border:0;box-shadow:none;background:var(--col)}
+.box{border-radius:24px;padding:17px}.it{border-radius:18px;padding:11px 13px}
+:root:not(.dark) .box,:root:not(.dark) .it{background:var(--card);box-shadow:var(--sh)}
+.it .ic{border-radius:50%;background:var(--bg)}
+.search{border-radius:99px}.btn{border-radius:12px}.fab{border-radius:50%}
+.bal,:root:not(.dark) .bal{color:#fff;background:linear-gradient(140deg,#7a3a30,#4c2524);box-shadow:none}
+.bal small,.bal .other,.bal .facts{color:rgba(255,255,255,.8)}.bal .facts{border-top-color:rgba(255,255,255,.18)}
+.bal .pair div{background:rgba(255,255,255,.12)}.bal .pair span{color:rgba(255,255,255,.75)}.bal .pair b,.bal .facts b{color:#fff}
+.bal .in,.bal .facts .in{color:#a6f0c6}.bal .out,.bal .facts .out{color:#ffc4b8}
+.bal .warn{background:rgba(255,255,255,.14);color:#ffe2a6}.bal .warn.over{color:#ffc4b8}
 @media (max-width:999px){body[data-tab="hist"] .facts{display:none}body[data-tab="hist"] [data-pane]:not([data-pane="hist"]),body[data-tab="an"] [data-pane]:not([data-pane="an"]),body[data-tab="lim"] [data-pane]:not([data-pane="lim"]){display:none}}
 @media (min-width:900px){
   .app{flex-direction:row-reverse}
@@ -195,7 +219,7 @@ input{caret-color:var(--acc)}
 <div class="app">
  <div class="main">
   <header class="top">
-    <div class="month"><button class="icon-btn" id="prev" aria-label="Прошлый месяц"><svg class="i" aria-hidden="true"><use href="#i-left"/></svg></button><b id="mon">…</b><button class="icon-btn" id="next" aria-label="Следующий месяц"><svg class="i" aria-hidden="true"><use href="#i-right"/></svg></button></div>
+    <div class="ttl"><h1>Кошелёк</h1><div class="month"><button class="icon-btn" id="prev" aria-label="Прошлый месяц"><svg class="i" aria-hidden="true"><use href="#i-left"/></svg></button><b id="mon">…</b><button class="icon-btn" id="next" aria-label="Следующий месяц"><svg class="i" aria-hidden="true"><use href="#i-right"/></svg></button></div></div>
     <div class="tools"><button class="icon-btn" id="findBtn" aria-label="Поиск" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button><button class="btn" id="newBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Запись</button></div>
     <nav class="views" id="tabs" aria-label="Части кошелька"><button data-t="hist" aria-pressed="true">Записи</button><button data-t="an" aria-pressed="false">Анализ</button><button data-t="lim" aria-pressed="false">Лимиты</button></nav>
   </header>

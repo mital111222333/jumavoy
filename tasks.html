@@ -32,6 +32,9 @@
      hidden: see FT (features in the answer of /tasks).
      19.12.2026: the page opens on the board, at «Сегодня»; #calendar (like the calendar of his phone): Год / Месяц / Неделя / День on one switch, where
      «День» is «Мой день», today as a timeline. The board is its own page, «Доска» in the bottom menu, in the same look. The spheres, the archive and the full screen are under «⋮». #my, #board, #archive open that page at once.
+     20.12.2026: the board is a kanban like Trello — Сегодня нужно сделать / В процессе / Нужно сделать / Готово (Неделя and
+     Месяц are gone: the calendar shows the time). The calendar colours every day by how full it is (month, week, year), and a
+     tap on a day opens the whole day in a sheet.
      Data goes to <function url>/tasks (passed as ?api=…), signed with Telegram initData. -->
 <!-- in the JUMAVOY app (?app=1) Telegram's script is not needed: with a bad connection it held the whole page -->
 <script>if (!/[?&]app=1\b/.test(location.search)) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
@@ -116,7 +119,7 @@ body[data-view="board"] .views,body[data-view="archive"] .views{display:none}
 .chip[aria-pressed="true"]{background:var(--tx);border-color:var(--tx);color:var(--bg)}
 .chip[aria-pressed="true"] b{color:inherit;opacity:.7}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--sc);flex:none}
-.strip{order:4;width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;background:var(--col);padding:3px;border-radius:13px;margin-bottom:-4px}
+.strip{order:4;width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;background:var(--col);padding:3px;border-radius:13px;margin-bottom:-4px}
 .tab{min-width:0;display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:none;padding:5px 2px 6px;border-radius:10px;color:var(--mut);font-weight:500;font-size:11.5px;line-height:1.2;transition:background .15s,color .15s}
 .tab span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tab b{font-weight:650;font-size:16px;line-height:1.15;color:var(--tx2);font-variant-numeric:tabular-nums}
@@ -244,21 +247,31 @@ body.drag,body.drag *{cursor:grabbing!important}
 /* ── the calendar, like the one of his phone: a big month, the chosen day in a ring, dots for the tasks; under it — the day */
 .cal{flex:1;min-height:0;display:flex;flex-direction:column;padding:2px 0 0}
 .cal-l{flex:none;padding:0 12px;touch-action:none}
-.cal-sum{display:none;margin:2px 0 10px;font-size:13px;color:var(--mut)}.cal-sum b{color:var(--tx2);font-weight:600}
-.wd,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal-sum{margin:0 4px 8px;font-size:13px;color:var(--mut)}.cal-sum b{color:var(--tx2);font-weight:600}
+.wd,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+/* 20.12.2026 — how full a day is: the more tasks, the brighter the orange (month, week, year, the day sheet) */
+:root{--h1:color-mix(in srgb,var(--acc) 15%,var(--col));--h2:color-mix(in srgb,var(--acc) 32%,var(--col));--h3:color-mix(in srgb,var(--acc) 58%,var(--col));--h4:var(--acc)}
+.l1{--hb:var(--h1)}.l2{--hb:var(--h2)}.l3{--hb:var(--h3)}.l4{--hb:var(--h4)}
+.heat{display:flex;align-items:center;justify-content:center;gap:5px;margin:8px 0 2px;font-size:12px;color:var(--mut)}
+.heat i{width:14px;height:14px;border-radius:4px;background:var(--hb,var(--col))}
+.ld{height:6px;border-radius:9px;background:var(--line);overflow:hidden;margin:-4px 2px 12px}.ld i{display:block;height:100%;border-radius:9px;background:var(--hb)}
+.lvl{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;font-size:13px;font-weight:600;background:var(--hb,var(--col))}
+.lvl.l3,.lvl.l4{color:var(--acc-tx)}
 .wd span{text-align:center;font-size:12px;font-weight:600;color:var(--tx2);text-transform:uppercase;padding:4px 0}.wd span:nth-child(n+6){color:var(--mut)}
-.dc{position:relative;min-width:0;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;border-radius:16px;padding-top:6px}
+.dc{position:relative;min-width:0;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;border-radius:14px;background:var(--hb,transparent);transition:box-shadow .15s}
 .six .dc{height:47px}
-.dc::before{content:"";position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%);border-radius:50%;border:1.6px solid transparent;transition:border-color .15s,background .15s}
+.dc::before{content:"";position:absolute;inset:2px;border-radius:12px;border:2px solid transparent;transition:border-color .15s,background .15s}
 .dc .d{position:relative;font-size:19px;font-weight:600;line-height:1.2}
 .dc:nth-child(7n) .d,.dc:nth-child(7n+6) .d{color:var(--mut)}
 .dc.out{opacity:.35}
 .dc.today .d{color:var(--acc);font-weight:700}
-.dc.sel::before{border-color:var(--acc)}
+.dc.today::before{border-color:var(--acc)}.dc.today.l3::before,.dc.today.l4::before{border-color:var(--acc-tx)}
+.dc.sel{box-shadow:0 0 0 2px var(--tx)}
+.cal:not(.wide) .dc.l3 .d,.cal:not(.wide) .dc.l4 .d,.cal:not(.wide) .dc.l3 .cnt,.cal:not(.wide) .dc.l4 .cnt{color:var(--acc-tx)}
 .dc.over::before{border-color:var(--acc);background:var(--acc-soft)}
-.dc .cnt{display:none;font-size:12px;font-weight:700;color:var(--mut);font-variant-numeric:tabular-nums}
+.dc .cnt{font-size:11.5px;font-weight:700;color:var(--tx2);font-variant-numeric:tabular-nums;line-height:1.1}
 .dc.late .cnt{color:var(--red)}.dc .cnt.ok{color:var(--green);font-weight:600}
-.dots{position:relative;display:flex;gap:3px;height:5px}.dots i{width:5px;height:5px;border-radius:50%;background:var(--sc)}.dots i.rp{background:none;box-shadow:inset 0 0 0 1.2px var(--mut)}.dots i.fin{background:var(--line2)}
+.dots{position:relative;display:none;gap:3px;height:5px}.dots i{width:5px;height:5px;border-radius:50%;background:var(--sc)}.dots i.rp{background:none;box-shadow:inset 0 0 0 1.2px var(--mut)}.dots i.fin{background:var(--line2)}
 .dc.late .dots i{background:var(--red)}
 .pull{display:block;width:100%;border:0;background:none;padding:7px 0 9px}.pull i{display:block;width:38px;height:4px;border-radius:9px;background:var(--line2);margin:0 auto}
 .evs{display:none}
@@ -289,8 +302,9 @@ main:focus,main:focus-visible{outline:none}
 .ym i,.ym span{font-style:normal;text-align:center;font-size:10.5px;line-height:17px;min-width:0}
 .ym i{color:var(--mut);font-size:9px;line-height:14px}
 .ym span{position:relative;font-weight:500;color:var(--tx2)}
-.ym span.has::after{content:"";position:absolute;left:50%;bottom:-1px;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:var(--acc)}
-.ym span.td{color:var(--acc-tx);z-index:0}.ym span.td::before{content:"";position:absolute;z-index:-1;left:50%;top:50%;width:19px;height:19px;transform:translate(-50%,-50%);border-radius:50%;background:var(--acc)}
+.ym span[class*="l"]{background:var(--hb);border-radius:5px}.ym span.l3,.ym span.l4{color:var(--acc-tx)}
+
+.ym span.td{color:var(--bg);background:var(--tx)!important;border-radius:5px;font-weight:700}
 
 /* ── «Мой день»: today as a timeline */
 .my{flex:1;min-height:0;overflow-y:auto;padding:4px 16px 96px;overscroll-behavior:contain}
@@ -319,6 +333,10 @@ main:focus,main:focus-visible{outline:none}
 .my .gone .t{color:var(--mut)}
 .my .add{margin:2px 0 4px 82px}.my .composer{margin:0 0 12px 82px}
 
+/* the day sheet: a tap on a day of the calendar opens the whole day by the clock */
+.dsl{flex:none;overflow:visible;padding:0}
+.dsh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.dsh .bar{flex:1 1 120px}
 /* ── the archive: years → months → days */
 .archive{flex:1;min-height:0;overflow-y:auto;padding:6px 16px 20px}
 .arc{display:grid;gap:14px;max-width:1120px;margin:0 auto}
@@ -363,7 +381,7 @@ main:focus,main:focus-visible{outline:none}
 /* ── the card sheet: from the bottom on a phone, from the right on a computer */
 .sheet{position:fixed;inset:0;z-index:40;display:none;background:rgba(12,12,10,.42);align-items:flex-end;justify-content:center}
 .sheet.on{display:flex}
-.sheet form{width:min(560px,100%);max-height:92vh;overflow-y:auto;background:var(--bg);border-radius:22px 22px 0 0;padding:10px 18px var(--bot);display:flex;flex-direction:column;gap:16px;animation:up .32s var(--ease)}
+.sheet form,.sheet .pnl{width:min(560px,100%);max-height:92vh;overflow-y:auto;background:var(--bg);border-radius:22px 22px 0 0;padding:10px 18px var(--bot);display:flex;flex-direction:column;gap:16px;animation:up .32s var(--ease)}
 @keyframes up{from{transform:translateY(48px);opacity:.3}}
 @keyframes side{from{transform:translateX(48px);opacity:.3}}
 .grab{width:40px;height:4px;border-radius:9px;background:var(--line2);margin:0 auto -4px;flex:none}
@@ -380,9 +398,10 @@ main:focus,main:focus-visible{outline:none}
 .seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));background:var(--col);border-radius:12px;padding:3px;gap:3px}
 .seg button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:none;border-radius:9px;padding:8px 6px;font-size:13px;font-weight:500;color:var(--tx2);white-space:nowrap;transition:background .15s,color .15s}
 .seg button:hover{color:var(--tx)}
-#segSt,#segSph{grid-template-columns:repeat(6,minmax(0,1fr))}
-#segSt button,#segSph button{grid-column:span 2}
-#segSt button:nth-child(n+4),#segSph button:nth-child(n+4){grid-column:span 3}
+#segSt{grid-template-columns:repeat(2,minmax(0,1fr))}
+#segSph{grid-template-columns:repeat(6,minmax(0,1fr))}
+#segSph button{grid-column:span 2}
+#segSph button:nth-child(n+4){grid-column:span 3}
 .seg button[aria-pressed="true"]{background:var(--card);color:var(--tx);font-weight:600;box-shadow:var(--sh)}
 .quick{display:flex;gap:6px;flex-wrap:wrap}
 .quick button,.quick .pick{position:relative;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);background:var(--card);border-radius:99px;padding:7px 12px;font-size:13px;font-weight:500;color:var(--tx2);white-space:nowrap}
@@ -426,7 +445,9 @@ body.drag .fab{display:none}
   .wide .cal-sum{display:block}
   .wide .cal-l{flex:1;min-width:0;display:flex;flex-direction:column;padding:0}
   .wide .grid{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);gap:6px}.wide .wd{gap:6px}
-  .wide .dc{height:auto;min-height:0;align-items:stretch;justify-content:flex-start;padding:7px;overflow:hidden;border-radius:14px;background:var(--col);border:1.5px solid transparent}
+  .wide .dc{height:auto;min-height:0;align-items:stretch;justify-content:flex-start;padding:7px;overflow:hidden;border-radius:14px;background:var(--hw,var(--col));border:1.5px solid transparent}
+  .wide .dc.l1{--hw:color-mix(in srgb,var(--acc) 9%,var(--col))}.wide .dc.l2{--hw:color-mix(in srgb,var(--acc) 18%,var(--col))}.wide .dc.l3{--hw:color-mix(in srgb,var(--acc) 30%,var(--col))}.wide .dc.l4{--hw:color-mix(in srgb,var(--acc) 44%,var(--col))}
+  .wide .dc.sel{box-shadow:none}
   .wide .dc::before{display:none}.wide .dc.sel,.wide .dc.over{border-color:var(--acc)}.wide .dc.over{background:var(--acc-soft)}
   .wide .dc .d{align-self:flex-start;font-size:15px;min-width:24px;text-align:center}
   .wide .dc.today .d{background:var(--acc);color:var(--acc-tx);border-radius:99px;padding:1px 5px}
@@ -434,7 +455,7 @@ body.drag .fab{display:none}
   .wide .dots{display:none}.wide .evs{display:flex;flex-direction:column;gap:3px;min-height:0}
   .wide .cal-day{flex:0 0 350px}
   .strip,.live{display:none}
-  .board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;overflow:hidden;padding:4px 20px 0}.list{padding-bottom:20px}
+  .board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;overflow:hidden;padding:4px 20px 0}.list{padding-bottom:20px}
   .board .card{gap:9px}.board .chk{flex-basis:24px;height:24px}.board .card:not(.ghost)::before{left:11px}.board .cb{padding:11px 13px}.board .t{font-size:14.5px}.board .add{margin-left:26px}.board .ph,.board .composer{margin-left:33px}
   .archive{padding:6px 20px 20px}
   .arc{grid-template-columns:260px minmax(0,1fr);align-items:start;gap:20px}
@@ -449,7 +470,7 @@ body.drag .fab{display:none}
   .arow .back{opacity:0}
   .arow:hover .back,.back:focus-visible{opacity:1}
   .sheet{justify-content:flex-end;align-items:stretch}
-  .sheet form{width:460px;max-height:none;height:100%;border-radius:0;border-left:1px solid var(--line2);padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)) 24px 20px;animation-name:side}
+  .sheet form,.sheet .pnl{width:460px;max-height:none;height:100%;border-radius:0;border-left:1px solid var(--line2);padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)) 24px 20px;animation-name:side}
   .grab{display:none}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.yay{animation:none}}
@@ -528,6 +549,11 @@ body.drag .fab{display:none}
   <a id="toMem" href="#"><span class="ni"><svg class="i" aria-hidden="true"><use href="#i-mem"/></svg></span>Память</a>
  </nav>
 </div>
+<div class="sheet" id="daySheet"><div class="pnl" role="dialog" aria-label="День">
+  <div class="grab"></div>
+  <div class="sh-top"><div class="ttl"><h1 id="dsT" style="font-size:22px"></h1><p id="dsS"></p></div><button type="button" class="icon-btn sm" id="dsX" aria-label="Закрыть"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="dsB"></div>
+</div></div>
 <div class="sheet" id="qaSheet"><form id="qa" autocomplete="off" aria-label="Новая задача">
   <div class="grab"></div>
   <div class="sh-top"><textarea id="qt" class="qa-t" maxlength="300" rows="2" placeholder="Что нужно сделать? Например: позвонить Азизу завтра в 10:00 !" enterkeyhint="done"></textarea></div>
@@ -599,12 +625,12 @@ body.drag .fab{display:none}
 
   const SPH = { work: ['Работа', 'var(--s-work)'], personal: ['Личное', 'var(--s-personal)'], family: ['Семья', 'var(--s-family)'], friends: ['Друзья', 'var(--s-friends)'], ideas: ['Идеи', 'var(--s-ideas)'] };
   const sphOf = t => SPH[t.sphere || 'work'] || SPH.work;
+  // 20.12.2026, a kanban like Trello: what is due today, what is started, everything else, what is done
   const COLS = [
-    { k: 'today', name: 'Сегодня', icon: 'sun', c: '#7a3a30', c2: '#4c2524' },
-    { k: 'week', name: 'Неделя', icon: 'week', c: '#55688c', c2: '#3a4763' },
-    { k: 'month', name: 'Месяц', icon: 'month', c: '#64508f', c2: '#3d3059' },
-    { k: 'doing', name: 'В процессе', icon: 'doing', c: '#80591c', c2: '#503610' },
-    { k: 'done', name: 'Готово', icon: 'done', c: '#2c6b4b', c2: '#1b4330' }];
+    { k: 'today', name: 'Сегодня нужно сделать', short: 'Сегодня', icon: 'sun', c: '#7a3a30', c2: '#4c2524' },
+    { k: 'doing', name: 'В процессе', short: 'В процессе', icon: 'doing', c: '#80591c', c2: '#503610' },
+    { k: 'todo', name: 'Нужно сделать', short: 'Нужно сделать', icon: 'note', c: '#55688c', c2: '#3a4763' },
+    { k: 'done', name: 'Готово', short: 'Готово', icon: 'done', c: '#2c6b4b', c2: '#1b4330' }];
   // his own order of the columns, kept on the device: a head (or a tab of the phone) is held and dragged sideways
   let order = (ls.get('tk_cols') || '').split(','); if ([...order].sort().join() !== COLS.map(c => c.k).sort().join()) order = COLS.map(c => c.k);
   const cols = () => order.map(k => COLS.find(c => c.k === k));
@@ -625,8 +651,7 @@ body.drag .fab{display:none}
   const ym = () => today.slice(0, 7);
   // the week runs to Sunday; on a Sunday «this week» is the next one (today already has its own column)
   const wkEnd = () => { const w = D(today).getUTCDay(); return plus(today, w === 0 ? 7 : 7 - w); };
-  const moEnd = () => { const d = D(today); return S(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))); };
-  const bucket = t => t.status === 'doing' ? 'doing' : t.status === 'done' ? 'done' : !t.due ? 'month' : t.due <= today ? 'today' : t.due <= wkEnd() ? 'week' : 'month';
+  const bucket = t => t.status === 'doing' ? 'doing' : t.status === 'done' ? 'done' : t.due && t.due <= today ? 'today' : 'todo';
 
   // ── theme: Telegram's light / dark
   const paint = () => {
@@ -719,8 +744,8 @@ body.drag .fab{display:none}
   const findTask = id =>tasks.find(x => x.id === id) || (hist.has(id) ? { ...hist.get(id), status: 'done', progress: 100 } : null);
 
   // optimistic: the card moves at once, the server confirms (or the board is redrawn from its answer).
-  // Between horizons the date changes: Сегодня → today, Неделя → until Sunday, Месяц → no date (or the later one it had)
-  const MOVED = { today: 'На сегодня', week: 'На эту неделю', month: 'На этот месяц', doing: 'В процессе', done: 'Готово!' };
+  // «Сегодня нужно сделать» → the date becomes today; «Нужно сделать» → a later date stays, else no date
+  const MOVED = { today: 'На сегодня', todo: 'В «Нужно сделать»', doing: 'В процессе', done: 'Готово!' };
   function move(id, col, at) {
     let t = tasks.find(x => x.id === id);
     if (!t) { const h = findTask(id); if (!h) return render(); t = h; tasks.push(t); }
@@ -734,8 +759,8 @@ body.drag .fab{display:none}
         if (Array.isArray(t.steps) && t.steps.length) { t.steps = t.steps.map(s => ({ ...s, d: true })); body = { op: 'edit', id, status: 'done', steps: t.steps }; } // all its parts done too
       } else { t.done_at = null; hist.delete(id); }
     } else {
-      const we = wkEnd(), open = t.status === 'todo';
-      const due = col === 'today' ? today : col === 'week' ? (open && t.due > today && t.due <= we ? t.due : we) : (t.due && t.due > we ? t.due : null);
+      const open = t.status === 'todo';
+      const due = col === 'today' ? today : (t.due && t.due > today ? t.due : null);
       body = { op: 'edit', id, due }; if (!open) body.status = 'todo';
       Object.assign(t, { status: 'todo', due, done_at: null }); hist.delete(id);
     }
@@ -838,9 +863,10 @@ body.drag .fab{display:none}
   const sortOpen = (a, b) => (b.priority || 0) - (a.priority || 0) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || a.id - b.id;
   const byDone = (a, b) => String(b.done_at || '').localeCompare(String(a.done_at || ''));
   function lists() {
-    const L = { today: [], week: [], month: [], doing: [], done: [] };
+    const L = { today: [], todo: [], doing: [], done: [] };
     for (const t of tasks) if (t.status !== 'done' && visible(t)) L[bucket(t)].push(t);
-    for (const k of ['today', 'week', 'month', 'doing']) L[k].sort(sortOpen);
+    for (const k of ['today', 'todo', 'doing']) L[k].sort(sortOpen);
+    L.todo.sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || sortOpen(a, b));
     L.done = [...hist.values()].filter(t => visible(t) && tashDay(t.done_at).slice(0, 7) === ym()).sort(byDone);
     return L;
   }
@@ -873,23 +899,23 @@ body.drag .fab{display:none}
   }
   function colSub(k, L) {
     if (k === 'today') { const late = L.today.filter(t => t.due && t.due < today).length; return late ? `<b class="late">Просрочено: ${late}</b>` : 'Срок — сегодня'; }
-    if (k === 'week') return 'до ' + fd(wkEnd(), { weekday: 'short', day: 'numeric', month: 'long' });
-    if (k === 'month') return cap(monthName(ym())) + ' и без срока';
+    if (k === 'todo') { const n = L.todo.filter(t => !t.due).length; return 'Дальше по сроку' + (n ? ' · без срока ' + n : ''); }
     if (k === 'doing') return 'Начатые задачи';
     return 'За ' + monthName(ym());
   }
   const EMPTY = {
     today: 'На сегодня свободно. Перетащите сюда задачу или добавьте новую.',
-    week: 'До воскресенья ничего не запланировано.',
-    month: 'Задачи на месяц и без срока появятся здесь.',
+    todo: 'Все задачи на потом и без срока собираются здесь.',
     doing: 'Перетащите сюда то, что уже начали.',
     done: 'Сделанное за этот месяц собирается здесь.' };
   function drawBoard(L) {
-    const board = $('#board'), keep = Object.fromEntries($$('.col').map(c => [c.dataset.col, c.querySelector('.list').scrollTop])), sx = board.scrollLeft, first = !board.querySelector('.col'), me = moEnd();
+    const board = $('#board'), keep = Object.fromEntries($$('.col').map(c => [c.dataset.col, c.querySelector('.list').scrollTop])), sx = board.scrollLeft, first = !board.querySelector('.col');
     board.innerHTML = cols().map(c => {
       const list = L[c.k];
-      let body = c.k === 'month'
-        ? list.filter(t => !t.due || t.due <= me).map(t => card(t, c.k)).join('') + (list.some(t => t.due > me) ? '<div class="later">Позже</div>' + list.filter(t => t.due > me).map(t => card(t, c.k)).join('') : '')
+      // «Нужно сделать» in three parts: this week, later, without a date
+      const part = (name, l) => l.length ? `<div class="later">${name} · ${l.length}</div>` + l.map(t => card(t, c.k)).join('') : '';
+      let body = c.k === 'todo'
+        ? part('На этой неделе', list.filter(t => t.due && t.due <= wkEnd())) + part('Позже', list.filter(t => t.due > wkEnd())) + part('Без срока', list.filter(t => !t.due))
         : list.map(t => card(t, c.k)).join('');
       if (!list.length) body = `<div class="empty">${q ? 'Здесь ничего не нашлось.' : EMPTY[c.k]}</div>`;
       const foot = c.k === 'done' ? `<button class="add" data-go="archive">${ico('archive')}Открыть архив</button>` : addBox(c.k, 'Добавить задачу');
@@ -900,14 +926,14 @@ body.drag .fab{display:none}
     $$('.col').forEach(c => { c.querySelector('.list').scrollTop = keep[c.dataset.col] || 0; });
     drawLive(L.doing);
     if (first && !gridMode()) toCol(board.querySelector('.col[data-col="today"]')); else board.scrollLeft = sx; // the board opens on «Сегодня», wherever he put it
-    $('#strip').innerHTML = cols().map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.name}</span></button>`).join('');
+    $('#strip').innerHTML = cols().map(c => `<button class="tab" data-col="${c.k}" data-tab><b>${L[c.k].length}</b><span>${c.short}</span></button>`).join('');
     markTab();
   }
   // the small «добавить» form of a column (or of a day): its text survives any redraw
   const addBox = (k, label) => comp && comp.k === k ? `<div class="composer"><textarea data-k="${k}" maxlength="300" placeholder="Что нужно сделать?" enterkeyhint="done">${esc(comp.text)}</textarea><div class="crow"><button class="btn" data-ok>Добавить</button><button class="icon-btn sm" data-no aria-label="Отмена">${ico('x')}</button><span class="hint">Enter — добавить</span></div></div>` : `<button class="add" data-add="${k}">${ico('plus')}${label}</button>`;
   function compSend() {
     if (!comp) return; const raw = comp.text.trim(); if (!raw) return;
-    const k = comp.k, b = addBody(parse(raw), { due: k === 'today' ? today : k === 'week' ? wkEnd() : k.startsWith('d:') ? k.slice(2) : null, status: k === 'doing' ? 'doing' : 'todo' });
+    const k = comp.k, b = addBody(parse(raw), { due: k === 'today' ? today : k.startsWith('d:') ? k.slice(2) : null, status: k === 'doing' ? 'doing' : 'todo' });
     comp.text = ''; haptic('light'); const ta = $('.composer textarea'); if (ta) { ta.value = ''; ta.focus(); }
     run(b, addedSay(b)).then(j => { if (!j && comp && comp.k === k && !comp.text) { comp.text = raw; render(); } }); // not added: his words come back
   }
@@ -935,6 +961,7 @@ body.drag .fab{display:none}
     if (view === 'board') drawBoard(L); else if (inCal) drawCal(); else if (view === 'my') drawMy(); else drawArchive();
     if (!inCal) $('#cal').innerHTML = ''; if (view !== 'my') $('#my').innerHTML = '';
     if (view !== 'board') $('#board').innerHTML = '';
+    if (dsDay) drawDay();
     if (comp && comp.focus) { const ta = $('.composer textarea'); if (ta) { ta.focus({ preventScroll: true }); if (comp.at != null) try { ta.setSelectionRange(comp.at, comp.at); } catch { /* old browser */ } } }
   }
   // ── search over the open cards (the archive has its own): the phone goes to the first column with a hit
@@ -956,6 +983,10 @@ body.drag .fab{display:none}
   const timeOn = (t, d) => t.remind && (tashDay(t.remind.at) === d || repeats(t, d)) ? hm(t.remind.at) : '';
   const byTime = (a, b) => (remTime(a) || '99').localeCompare(remTime(b) || '99') || sortOpen(a, b);
   const count = n => n + ' ' + plural(n, 'задача', 'задачи', 'задач');
+  // how full a day is: open tasks of the day + what was done that day → 0…4, the colour of the day
+  const lvl = n => n <= 0 ? 0 : n <= 2 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : 4;
+  const LV = ['Свободный день', 'Лёгкий день', 'Обычный день', 'Загруженный день', 'Очень загруженный день'];
+  const heat = `<div class="heat" aria-hidden="true">меньше${[0, 1, 2, 3, 4].map(k => `<i class="l${k}"></i>`).join('')}больше</div>`;
   const far = d => { const n = Math.round((D(d) - D(today)) / 864e5), k = Math.abs(n), w = k + ' ' + plural(k, 'день', 'дня', 'дней'); return k < 2 ? '' : n > 0 ? 'через ' + w : w + ' назад'; };
   const dayName = d => cap(Math.abs(D(d) - D(today)) < 2 * 864e5 ? dayWord(d) + ', ' + fd(d, { day: 'numeric', month: 'long' }) : fd(d, { weekday: 'long', day: 'numeric', month: 'long' }));
   function drawCal() {
@@ -964,19 +995,20 @@ body.drag .fab{display:none}
     for (const t of hist.values()) if (t.done_at && visible(t)) (fin[tashDay(t.done_at)] ||= []).push(t);
     const rep = open.filter(t => t.remind && t.remind.repeat);
     cal.classList.toggle('wide', wideOk && (calM === 'month' || calM === 'week'));
-    if (calM === 'year') return drawYear(cal, on);
+    if (calM === 'year') return drawYear(cal, on, fin);
     const strip = calM !== 'month', mo = calAt.slice(0, 7), a = strip ? monday(calAt) : monday(mo + '-01'), last = strip ? plus(a, 6) : monthEnd(mo);
     const z = strip ? last : plus(monday(last), 6), days = []; for (let d = a; d <= z; d = plus(d, 1)) days.push(d);
+    const load = d => (on[d] || []).length + (fin[d] || []).length;
     const lim = strip ? 14 : days.length > 35 ? 2 : 3, inM = d => strip || d.slice(0, 7) === mo, sum = k => days.filter(inM).reduce((x, d) => x + (k[d] || []).length, 0);
     const cell = d => {
       const T = (on[d] || []).sort(byTime), F = fin[d] || [], R = rep.filter(t => repeats(t, d)), n = T.length, past = d < today;
       const ev = [...T.map(t => `<div class="ev${t.priority == 2 ? ' urg' : ''}" data-id="${t.id}" style="--sc:${sphOf(t)[1]}" title="${esc(t.title)}">${remTime(t) ? `<b>${remTime(t)}</b>` : ''}<span>${esc(t.title)}</span></div>`), ...R.map(t => `<div class="ev fin" title="Повторяется">${ico('repeat')}<span>${esc(t.title)}</span></div>`), ...F.map(t => `<div class="ev fin" title="Сделано">${ico('check')}<span>${esc(t.title)}</span></div>`)];
       const say = `${fd(d, { day: 'numeric', month: 'long' })}: ${count(n)}${F.length ? ', сделано ' + F.length : ''}`;
       const dots = n ? T.slice(0, 3).map(t => `<i style="--sc:${sphOf(t)[1]}"></i>`).join('') : R.length ? '<i class="rp"></i>' : F.length ? '<i class="fin"></i>' : '';
-      return `<div class="dc${inM(d) ? '' : ' out'}${past ? ' past' : ''}${d === today ? ' today' : ''}${d === calD ? ' sel' : ''}${past && n ? ' late' : ''}" data-date="${d}" role="button" tabindex="0" aria-label="${say}"><span class="d">${+d.slice(8)}</span>${n ? `<span class="cnt">${n}</span>` : F.length ? `<span class="cnt ok">✓${F.length}</span>` : ''}<span class="dots">${dots}</span><div class="evs">${ev.slice(0, ev.length > lim ? lim - 1 : lim).join('')}${ev.length > lim ? `<span class="more">ещё ${ev.length - lim + 1}</span>` : ''}</div></div>`;
+      return `<div class="dc l${lvl(n + F.length)}${inM(d) ? '' : ' out'}${past ? ' past' : ''}${d === today ? ' today' : ''}${d === calD ? ' sel' : ''}${past && n ? ' late' : ''}" data-date="${d}" role="button" tabindex="0" aria-label="${say}"><span class="d">${+d.slice(8)}</span>${n + F.length ? `<span class="cnt">${n + F.length}</span>` : ''}<span class="dots">${dots}</span><div class="evs">${ev.slice(0, ev.length > lim ? lim - 1 : lim).join('')}${ev.length > lim ? `<span class="more">ещё ${ev.length - lim + 1}</span>` : ''}</div></div>`;
     };
     const none = open.filter(t => !dayOf(t)).sort(sortOpen);
-    const tray = none.length ? `<div class="tray" data-date=""><button data-tray aria-expanded="${trayOn}">Без срока · ${none.length}<small>${trayOn ? 'удерживайте и перетащите на день' : 'показать'}</small></button>${trayOn ? none.map(t => card(t, 'month')).join('') : ''}</div>` : '';
+    const tray = none.length ? `<div class="tray" data-date=""><button data-tray aria-expanded="${trayOn}">Без срока · ${none.length}<small>${trayOn ? 'удерживайте и перетащите на день' : 'показать'}</small></button>${trayOn ? none.map(t => card(t, 'todo')).join('') : ''}</div>` : '';
     const rpRow = t => `<div class="rp-row">${ico('repeat')}<span>${hm(t.remind.at)} · ${esc(t.title)}</span></div>`;
     const dayList = () => {
       const T = (on[calD] || []).sort(byTime), F = (fin[calD] || []).sort(byDone), R = rep.filter(t => repeats(t, calD));
@@ -986,20 +1018,21 @@ body.drag .fab{display:none}
       ${F.length ? `<div class="later">Сделано: ${F.length}</div><div style="height:8px"></div>` + F.map(t => card(t, 'done')).join('') : ''}${tray}`;
     };
     // the week on a phone: the seven days one under another
-    const weekList = () => lateBtn() + days.map(d => { const T = (on[d] || []).sort(byTime), R = rep.filter(t => repeats(t, d)), F = fin[d] || [], free = !T.length && !R.length; return `<section class="wkd${free ? ' free' : ''}${d === today ? ' now' : ''}" data-date="${d}"><div class="dayp-h"><h3>${dayName(d)}</h3><span>${[T.length ? count(T.length) : free && d >= today ? 'свободно' : '', F.length ? 'сделано ' + F.length : ''].filter(Boolean).join(' · ')}</span></div>${T.map(t => card(t, bucket(t))).join('')}${R.map(rpRow).join('')}</section>`; }).join('') + tray;
+    const weekList = () => lateBtn() + days.map(d => { const T = (on[d] || []).sort(byTime), R = rep.filter(t => repeats(t, d)), F = fin[d] || [], free = !T.length && !R.length; const n = T.length + F.length, mx = Math.max(1, ...days.map(load)); return `<section class="wkd${free ? ' free' : ''}${d === today ? ' now' : ''}" data-date="${d}"><div class="dayp-h" data-day="${d}" role="button" tabindex="0"><h3>${dayName(d)}</h3><span>${[T.length ? count(T.length) : free && d >= today ? 'свободно' : '', F.length ? 'сделано ' + F.length : ''].filter(Boolean).join(' · ')}</span></div>${n ? `<div class="ld l${lvl(n)}" title="${LV[lvl(n)]}"><i style="width:${n / mx * 100}%"></i></div>` : ''}${T.map(t => card(t, bucket(t))).join('')}${R.map(rpRow).join('')}</section>`; }).join('') + tray;
     const box = $('.cal-day'), keep = box ? box.scrollTop : 0;
-    cal.innerHTML = `<section class="cal-l"><p class="cal-sum">Запланировано <b>${sum(on)}</b> · сделано <b>${sum(fin)}</b>${none.length ? ` · без срока <b>${none.length}</b>` : ''}</p>
-      <div class="wd" aria-hidden="true">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid${days.length > 35 ? ' six' : ''}">${days.map(cell).join('')}</div>
+    const top = days.filter(inM).reduce((a, d) => load(d) > load(a) ? d : a, days.filter(inM)[0]);
+    cal.innerHTML = `<section class="cal-l"><p class="cal-sum">Задач <b>${sum(on) + sum(fin)}</b> · сделано <b>${sum(fin)}</b>${none.length ? ` · без срока <b>${none.length}</b>` : ''}${load(top) ? ` · самый загруженный <b>${fd(top, { day: 'numeric', month: 'short' }).replace('.', '')}</b>` : ''}</p>
+      <div class="wd" aria-hidden="true">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid${days.length > 35 ? ' six' : ''}">${days.map(cell).join('')}</div>${heat}
       <button class="pull" data-pull aria-label="${strip ? 'Показать весь месяц' : 'Свернуть до недели'}"><i></i></button></section>
       <section class="cal-day">${calM === 'week' && !wideOk ? weekList() : dayList()}</section>`;
     $('.cal-day').scrollTop = keep;
   }
-  function drawYear(cal, on) {
+  function drawYear(cal, on, fin) {
     const y = calAt.slice(0, 4), box = $('.year'), keep = box ? box.scrollTop : 0;
     cal.innerHTML = `<section class="year">${[...Array(12)].map((_, i) => {
-      const m = `${y}-${String(i + 1).padStart(2, '0')}`, n = +monthEnd(m).slice(8), pad = (D(m + '-01').getUTCDay() + 6) % 7, days = [...Array(n)].map((_, j) => `${m}-${String(j + 1).padStart(2, '0')}`), k = days.reduce((s, d) => s + (on[d] || []).length, 0);
-      return `<button class="ym${m === today.slice(0, 7) ? ' cur' : ''}" data-ym="${m}" aria-label="${cap(monthName(m))}: ${count(k)}"><h3>${cap(monthName(m))}</h3><div aria-hidden="true">${[...'ПВСЧПСВ'].map(x => `<i>${x}</i>`).join('')}${'<i></i>'.repeat(pad)}${days.map((d, j) => `<span class="${d === today ? 'td' : on[d] ? 'has' : ''}">${j + 1}</span>`).join('')}</div></button>`;
-    }).join('')}</section>`;
+      const m = `${y}-${String(i + 1).padStart(2, '0')}`, n = +monthEnd(m).slice(8), pad = (D(m + '-01').getUTCDay() + 6) % 7, days = [...Array(n)].map((_, j) => `${m}-${String(j + 1).padStart(2, '0')}`), ld = d => (on[d] || []).length + (fin[d] || []).length, k = days.reduce((s, d) => s + ld(d), 0);
+      return `<button class="ym${m === today.slice(0, 7) ? ' cur' : ''}" data-ym="${m}" aria-label="${cap(monthName(m))}: ${count(k)}"><h3>${cap(monthName(m))}</h3><div aria-hidden="true">${[...'ПВСЧПСВ'].map(x => `<i>${x}</i>`).join('')}${'<i></i>'.repeat(pad)}${days.map((d, j) => `<span class="${d === today ? 'td ' : ''}${ld(d) ? 'l' + lvl(ld(d)) : ''}">${j + 1}</span>`).join('')}</div></button>`;
+    }).join('')}<div style="grid-column:1/-1">${heat}</div></section>`;
     $('.year').scrollTop = keep;
   }
   // one step of what is on the screen
@@ -1030,6 +1063,8 @@ body.drag .fab{display:none}
     if (ev) { const t = findTask(+ev.dataset.id); if (t) open(t); return; }
     if (dc && calD !== dc.dataset.date) { calD = dc.dataset.date; if (calM !== 'month') calAt = calD; comp = null; haptic('sel'); const b = $('.cal-day'); if (b) b.scrollTop = 0; render(); }
     if (dc && calM === 'week') toDay();
+    if (dc && !gridMode()) dayOpen(dc.dataset.date);
+    const wh = e.target.closest('.wkd [data-day]'); if (wh) dayOpen(wh.dataset.day);
   });
   // a swipe: sideways — the next month / week / year, up and down over the days — a month ⇄ its week
   let sw = null, swiped = false;
@@ -1227,6 +1262,41 @@ body.drag .fab{display:none}
     if (tg && p) drag.cal ? setDue(p.id, tg.dataset.date) : move(p.id, tg.dataset.col, { x, y }); else render();
   }
 
+  // ── the day sheet: everything of one day by the clock — open tasks, the repeating ones, what was done; the circle ticks
+  const ds = $('#daySheet'); let dsDay = '';
+  function drawDay() {
+    const d = dsDay, open = tasks.filter(t => t.status !== 'done' && visible(t));
+    const T = open.filter(t => dayOf(t) === d || repeats(t, d)).sort((a, b) => (timeOn(a, d) || '99').localeCompare(timeOn(b, d) || '99') || sortOpen(a, b));
+    const late = d === today ? open.filter(t => t.due && t.due < today && !T.includes(t)).sort(sortOpen) : [];
+    const F = [...hist.values()].filter(t => visible(t) && t.done_at && tashDay(t.done_at) === d).sort(byDone);
+    const n = T.filter(t => !repeats(t, d)).length + F.length, L = lvl(n), all = T.length + late.length + F.length;
+    const row = (t, done) => {
+      const h = done ? hm(t.done_at) : timeOn(t, d), m = [];
+      if (!done && t.due && t.due < today) m.push(`<span class="m pill late">${ico('clock')}${dShort(t.due)}</span>`);
+      if (!done && t.priority == 2) m.push(`<span class="m pill urg">${ico('flag')}Срочно</span>`); else if (!done && t.priority == 1) m.push(`<span class="m pill imp">${ico('flag')}Важно</span>`);
+      if (!done && t.status === 'doing') m.push('<span class="m">в процессе</span>');
+      if (!done && repeats(t, d)) m.push(`<span class="m">${ico('repeat')}повторяется</span>`);
+      m.push(`<span class="m"><span class="dot" style="--sc:${sphOf(t)[1]}"></span>${sphOf(t)[0]}</span>`);
+      return `<article class="card${done ? ' done' : ''}" data-id="${t.id}" tabindex="0" style="--sc:${sphOf(t)[1]}"><span class="tm">${h}</span><button class="chk" data-chk aria-label="${done ? 'Вернуть в работу' : 'Отметить готовой'}">${ico('check')}</button><div class="bub">${!done && t.status === 'doing' ? stage(t) : ''}<div class="t">${esc(t.title)}</div><div class="meta">${m.join('')}</div></div></article>`;
+    };
+    $('#dsT').textContent = dayName(d); $('#dsS').textContent = far(d);
+    $('#dsB').innerHTML = `<div class="dsh"><span class="lvl l${L}">${LV[L]}${n ? ' · ' + count(n) : ''}</span>${all ? `<div class="bar${F.length === all ? ' full' : ''}" title="Сделано ${F.length} из ${all}"><i style="width:${F.length / all * 100}%"></i></div><small style="color:var(--mut)">сделано ${F.length} из ${all}</small>` : ''}</div>
+      <div class="my dsl">${late.length ? `<div class="later">Просрочено · ${late.length}</div><div class="line">${late.map(t => row(t)).join('')}</div>` : ''}
+      ${T.length ? `<div class="later">${d < today ? 'Не закрыто' : 'План дня'} · ${T.length}</div><div class="line">${T.map(t => row(t)).join('')}</div>` : !late.length ? `<div class="empty" style="margin-top:14px">${d < today ? 'Незакрытых задач в этот день нет.' : 'На этот день задач нет.'}</div>` : ''}
+      ${F.length ? `<div class="later">Сделано · ${F.length}</div><div class="line">${F.map(t => row(t, true)).join('')}</div>` : ''}</div>
+      <div class="foot">${d === today ? '<button type="button" class="del" style="color:var(--acc)" data-myday>Открыть «Мой день»</button>' : '<span></span>'}${d >= today ? '<button type="button" class="btn" data-dadd>+ Задача на этот день</button>' : ''}</div>`;
+  }
+  function dayOpen(d) { dsDay = d; drawDay(); ds.classList.add('on'); tgBack(true); ds.querySelector('.pnl').scrollTop = 0; }
+  function dayClose() { if (!dsDay) return; dsDay = ''; ds.classList.remove('on'); $('#dsB').innerHTML = ''; tgBack(false); }
+  ds.addEventListener('click', e => {
+    if (e.target === ds || e.target.closest('#dsX')) return dayClose();
+    if (e.target.closest('[data-dadd]')) { calD = dsDay; return qaOpen(); }
+    if (e.target.closest('[data-myday]')) { dayClose(); return setView('my'); }
+    const c = e.target.closest('.card'); if (!c) return; const t = findTask(+c.dataset.id); if (!t) return;
+    if (e.target.closest('[data-chk]')) { const b = e.target.closest('[data-chk]').getBoundingClientRect(); return move(t.id, t.status === 'done' ? bucket({ status: 'todo', due: t.due }) : 'done', { x: b.left + b.width / 2, y: b.top + b.height / 2 }); }
+    open(t);
+  });
+
   // ── the archive: every finished task, by year → month → day; «Вернуть» puts it back on today's list
   function drawArchive() {
     const all = [...hist.values()].filter(t => t.done_at && visible(t)), Y = new Map();
@@ -1287,26 +1357,25 @@ body.drag .fab{display:none}
   const seg = (box, items, val) => { box.innerHTML = items.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${k === val}">${l}</button>`).join(''); box.dataset.v = val; };
   const segSet = (box, v) => { box.dataset.v = v; box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === v))); };
   function onWhen(v) {
-    const d = ef.due.value, we = wkEnd();
+    const d = ef.due.value;
     if (v === 'today') ef.due.value = today;
-    else if (v === 'week') ef.due.value = d > today && d <= we ? d : we;
-    else if (v === 'month') ef.due.value = d > we ? d : '';
+    else if (v === 'todo') ef.due.value = d > today ? d : '';
     $('#pgRow').hidden = v !== 'doing' || steps.length > 0;
   }
   [$('#segSt'), $('#segPr'), $('#segSph'), $('#segRp')].forEach(box => { box.onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; segSet(box, b.dataset.v); if (box.id === 'segSt') onWhen(b.dataset.v); haptic('sel'); }; });
-  ef.due.oninput = () => { const v = $('#segSt').dataset.v; if (['today', 'week', 'month'].includes(v)) segSet($('#segSt'), bucket({ status: 'todo', due: ef.due.value })); };
+  ef.due.oninput = () => { const v = $('#segSt').dataset.v; if (['today', 'todo'].includes(v)) segSet($('#segSt'), bucket({ status: 'todo', due: ef.due.value })); };
   $('#dueQ').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; ef.due.value = b.dataset.d ? plus(today, +b.dataset.d) : ''; ef.due.oninput(); haptic('sel'); };
   $('#remOff').onclick = () => { ef.time.value = ''; segSet($('#segRp'), 'none'); haptic('sel'); };
   // Telegram's own «Back» closes the open sheet, not the whole Mini App
-  const tgBack = on => { if (on) $('#toast').classList.remove('on'); try { on ? TG.BackButton.show() : TG.BackButton.hide(); } catch { /* old Telegram */ } };
-  try { TG.BackButton.onClick(() => { close(); qaClose(); }); } catch { /* old Telegram */ }
+  const tgBack = on => { if (on) $('#toast').classList.remove('on'); try { on || $('.sheet.on') ? TG.BackButton.show() : TG.BackButton.hide(); } catch { /* old Telegram */ } };
+  try { TG.BackButton.onClick(() => { if (sheet.classList.contains('on')) close(); else if (qs.classList.contains('on')) qaClose(); else dayClose(); }); } catch { /* old Telegram */ }
   function open(t) {
     editing = t;
     ef.title.value = t.title; ef.note.value = t.note || ''; ef.due.value = t.due || '';
     $('#remRow').hidden = !FT.has('remind') || t.status === 'done'; ef.time.value = remTime(t); seg($('#segRp'), [['none', 'Один раз'], ['daily', 'Каждый день'], ['weekly', 'Каждую неделю']], (remTime(t) && t.remind.repeat) || 'none');
     $('#stRow').hidden = !tasks.some(x => x.id === t.id); // an old card from the archive: its parts are not on the phone
     ef.progress.value = t.progress || 0; $('#pv').textContent = (t.progress || 0) + '%';
-    seg($('#segSt'), COLS.map(c => [c.k, c.name]), bucket(t)); seg($('#segPr'), PR, String(t.priority || 0));
+    seg($('#segSt'), COLS.map(c => [c.k, c.short]), bucket(t)); seg($('#segPr'), PR, String(t.priority || 0));
     seg($('#segSph'), Object.entries(SPH).map(([k, v]) => [k, `<span class="dot" style="--sc:${v[1]}"></span>${v[0]}`]), SPH[t.sphere] ? t.sphere : 'work');
     steps = Array.isArray(t.steps) ? t.steps.map(s => ({ t: s.t, d: !!s.d })) : []; $('#stNew').value = '';
     drawSteps();
@@ -1421,6 +1490,7 @@ body.drag .fab{display:none}
     if (e.key === 'Escape' && !$('#menu').hidden) return menu(false);
     if (e.key === 'Escape' && sheet.classList.contains('on')) return close();
     if (e.key === 'Escape' && qs.classList.contains('on')) return qaClose();
+    if (e.key === 'Escape' && dsDay) return dayClose();
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select') || $('.sheet.on')) return;
     if (e.code === 'KeyN' && view !== 'archive') { e.preventDefault(); qaOpen(); }
     else if (e.key === '/' && view !== 'archive') { e.preventDefault(); findToggle(true); }

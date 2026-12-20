@@ -15,15 +15,22 @@ Uzbekistan). Russian UI; task titles are often in Uzbek or Russian.
   It opens on the month with the list of the chosen day.
 - **День** opens **Мой день**: today as a timeline: overdue, all day, morning, day, evening, in progress, done.
 - Spheres, the archive and full screen are under «⋮».
+- How full a day is shows by colour (20.12.2026): the more tasks (open + done that day), the brighter the orange —
+  in the month, the week (a bar under every day) and the year, with a «меньше … больше» legend. A tap on a day (phone)
+  opens the whole day in a sheet: its load, the plan by the clock, what is done, «+ Задача на этот день».
+
+## One look for every page (20.12.2026)
+The wallet, «Итоги» and «Память» share the look of the board and the calendar: black (or Telegram's light) with orange,
+a big title with a grey subtitle, round icon buttons, pill switches, a red-brown gradient hero card, soft cards without borders.
 
 ## The task board (**Доска** in the bottom menu, the first screen of `tasks.html`)
 - The bot's «Доска» button opens it on **Сегодня**, wherever that column stands.
 - A kanban in the look of «Мой день»: coloured column heads, tasks on a dotted line. A phone swipes the columns sideways (anywhere on the board).
 - The order of the columns is his own: hold a head or a tab and drag it sideways (kept on each device).
 - A started task shows its stage on the card and in the plate over the columns; a finished one is met with fireworks.
-- Planning horizons are the core idea: **Сегодня → Неделя → Месяц**, then **В процессе** and **Готово**.
-  The horizon of an open task comes from its due date (overdue or today → Сегодня, until Sunday → Неделя,
-  later or no date → Месяц); moving a card between horizons changes its date.
+- A kanban like Trello (20.12.2026): **Сегодня нужно сделать → В процессе → Нужно сделать → Готово**.
+  An open task is in «Сегодня нужно сделать» when it is overdue or due today, else in «Нужно сделать» (inside: this week,
+  later, without a date). Moving a card to «Сегодня» sets today's date; to «Нужно сделать» keeps a later date or clears it.
 - Done work is kept forever: **Готово** shows the current month, older months live in the **Архив**,
   grouped by month and by year.
 - Tasks also arrive from the chat («поставь задачу … до пятницы») and from reminders.

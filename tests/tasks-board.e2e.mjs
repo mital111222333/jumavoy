@@ -1,5 +1,5 @@
-// The task board (tasks.html, Telegram Mini App) in headless Chrome: the five columns (Сегодня / Неделя / Месяц /
-// В процессе / Готово), horizons by due date, tap-to-done, drag by mouse and by a finger (also onto the phone's tabs),
+// The task board (tasks.html, Telegram Mini App) in headless Chrome: the four columns (20.12: Сегодня нужно сделать /
+// В процессе / Нужно сделать / Готово), horizons by due date, tap-to-done, drag by mouse and by a finger (also onto the phone's tabs),
 // quick add per column, the card sheet, filters, the archive by month and year, desktop grid, dark theme.
 // 18.12: the calendar, «+» with the date in words, search, «Отменить», the reminder in the card, overdue → today, the agents' bot.
 // 19.12: the calendar is the home (year / month / week / day on one switch), «День» is «Мой день»; the board is a page of its own again («Доска»), swiped sideways.
@@ -71,17 +71,17 @@ const shot = (p, n) => p.screenshot({ path: path.join(OUT, `board-${n}.png`) });
 const p = await page('light');
 await shot(p, 'light');
 const cols = await p.$$eval('.col h2', hs => hs.map(h => h.textContent.trim()));
-check('five columns: Сегодня, Неделя, Месяц, В процессе, Готово', cols.join('|') === 'Сегодня|Неделя|Месяц|В процессе|Готово', cols.join(' | '));
+check('four columns, like Trello: Сегодня нужно сделать, В процессе, Нужно сделать, Готово', cols.join('|') === 'Сегодня нужно сделать|В процессе|Нужно сделать|Готово', cols.join(' | '));
 const where = {}; for (const i of [1, 2, 3, 4, 5, 6, 7, 8]) where[i] = await colOf(p, i);
-check('horizons by date: overdue+today → Сегодня, tomorrow → Неделя, none/far → Месяц', where[1] === 'today' && where[2] === 'today' && where[6] === 'week' && where[3] === 'month' && where[8] === 'month', JSON.stringify(where));
+check('by date: overdue+today → Сегодня нужно сделать, tomorrow / far / none → Нужно сделать', where[1] === 'today' && where[2] === 'today' && where[6] === 'todo' && where[3] === 'todo' && where[8] === 'todo', JSON.stringify(where));
 check('doing, done this month, an old month only in the archive', where[4] === 'doing' && where[5] === 'done' && where[7] === null);
-check('a far date sits under «Позже» in Месяц', await p.$eval('.col[data-col="month"]', c => !!c.querySelector('.later') && c.querySelector('.later').nextElementSibling?.dataset.id === '8'));
+check('«Нужно сделать» in parts: this week, later, without a date', await p.$eval('.col[data-col="todo"]', c => { const L = [...c.querySelectorAll('.later')]; const at = w => L.find(x => x.textContent.startsWith(w))?.nextElementSibling?.dataset.id; return at('На этой неделе') === '6' && at('Позже') === '8' && at('Без срока') === '3'; }));
 const b1 = await p.$eval('.card[data-id="1"]', e => e.textContent);
 check('labels: urgent, overdue, description', /Срочно/.test(b1) && /просрочено/.test(b1) && !!(await p.$('.card[data-id="1"] .pill.late')) && !!(await p.$('.card[data-id="1"] [title="Есть описание"]')), b1.replace(/\s+/g, ' '));
 check('reminder badge', !!(await p.$('.card[data-id="3"] .m.rem')));
 check('phone: the columns stand side by side, the next one peeks in, the page itself does not move', await p.$eval('.board', b => b.scrollWidth > b.clientWidth * 3 && document.documentElement.scrollWidth <= innerWidth) && await p.$$eval('.col', c => c.every((x, i) => !i || x.offsetLeft > c[i - 1].offsetLeft) && c[1].getBoundingClientRect().left < innerWidth - 10));
-check('the column tabs on top, with counts', (await p.$$eval('.strip .tab', ts => ts.map(t => t.textContent))).join('|') === '2Сегодня|1Неделя|2Месяц|1В процессе|1Готово');
-check('all five tabs fit on the phone screen (each is a drop target)', await p.$$eval('.strip .tab', ts => ts.every(t => { const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1; })));
+check('the column tabs on top, with counts', (await p.$$eval('.strip .tab', ts => ts.map(t => t.textContent))).join('|') === '2Сегодня|1В процессе|3Нужно сделать|1Готово');
+check('all four tabs fit on the phone screen (each is a drop target)', await p.$$eval('.strip .tab', ts => ts.every(t => { const r = t.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1; })));
 await p.tap('.strip .tab[data-col="doing"]'); await p.waitForFunction(() => document.querySelector('.tab.on')?.dataset.col === 'doing' && Math.abs(document.querySelector('.col[data-col=doing]').getBoundingClientRect().left - 16) < 3, { timeout: 3000 }).catch(() => {});
 check('a tap on a tab goes to its column', await p.$eval('.col[data-col="doing"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3)); await toCol(p, 'today');
 // tap the circle → done
@@ -102,10 +102,10 @@ const tabDoing = await center(p, '.tab[data-col="doing"]');
 check('long press lifts the card', await fingerTo('.card[data-id="1"]', tabDoing));
 check('finger drag onto the «В процессе» tab', (await colOf(p, 1)) === 'doing' && (await ops(p)).some(o => o.op === 'move' && o.id === 1 && o.status === 'doing'), 'now in ' + await colOf(p, 1));
 check('no ghost left', !(await p.$('.ghost')) && !(await p.$('.ph')));
-// Месяц → Сегодня sets the date to today: swipe to the month column, drag the card onto the «Сегодня» tab
-await toCol(p, 'month');
+// Нужно сделать → Сегодня sets the date to today: swipe to that column, drag the card onto the «Сегодня» tab
+await toCol(p, 'todo');
 await fingerTo('.card[data-id="3"]', await center(p, '.tab[data-col="today"]'));
-check('Месяц → Сегодня: the date becomes today', (await colOf(p, 3)) === 'today' && (await ops(p)).some(o => o.op === 'edit' && o.id === 3 && o.due === T && !o.status), JSON.stringify((await ops(p)).find(o => o.id === 3)));
+check('Нужно сделать → Сегодня: the date becomes today', (await colOf(p, 3)) === 'today' && (await ops(p)).some(o => o.op === 'edit' && o.id === 3 && o.due === T && !o.status), JSON.stringify((await ops(p)).find(o => o.id === 3)));
 // a short swipe is a scroll, not a drag
 await p.evaluate(() => { document.querySelector('.board').scrollLeft = 0; }); await wait(150);
 const n0 = (await ops(p)).length, c3 = await center(p, '.col[data-col="today"] .card');
@@ -119,7 +119,7 @@ check('quick add in Сегодня gets today\'s date', (await ops(p)).some(o =>
 check('the composer stays open for the next card', !!(await p.$('.composer textarea')));
 await p.keyboard.press('Escape'); await wait(50);
 // open a card → sheet → «В процессе» + urgent → save
-await toCol(p, 'week');
+await toCol(p, 'todo');
 await p.tap('.card[data-id="6"] .t'); await wait(200);
 await shot(p, 'sheet');
 check('a tap opens the card', await p.$eval('#sheet', e => e.classList.contains('on')));
@@ -127,13 +127,14 @@ await p.click('#segSt [data-v="doing"]'); await p.click('#segPr [data-v="2"]');
 await p.click('#edit .btn'); await wait(150);
 const ed = (await ops(p)).find(o => o.op === 'edit' && o.id === 6);
 check('sheet saves status and priority', ed && ed.status === 'doing' && ed.priority === 2 && (await colOf(p, 6)) === 'doing', JSON.stringify(ed));
-// «Когда: Неделя» in the sheet sets the date to Sunday
-await toCol(p, 'month');
+// «Когда: Сегодня» in the sheet sets the date to today
+await toCol(p, 'todo');
 await p.tap('.card[data-id="8"] .t'); await wait(200);
-await p.click('#segSt [data-v="week"]');
-check('«Когда» sets the date', (await p.$eval('#edit [name=due]', e => e.value)) === WE);
+check('«Когда» has the four columns', (await p.$$eval('#segSt button', b => b.map(x => x.textContent).join())) === 'Сегодня,В процессе,Нужно сделать,Готово');
+await p.click('#segSt [data-v="today"]');
+check('«Когда» sets the date', (await p.$eval('#edit [name=due]', e => e.value)) === T);
 await p.click('#edit .btn'); await wait(150);
-check('…and the card moves to Неделя', (await colOf(p, 8)) === 'week' && (await ops(p)).some(o => o.op === 'edit' && o.id === 8 && o.due === WE && !o.status));
+check('…and the card moves to Сегодня нужно сделать', (await colOf(p, 8)) === 'today' && (await ops(p)).some(o => o.op === 'edit' && o.id === 8 && o.due === T && !o.status));
 // filters
 await menu(p, '.chip[data-f="family"]');
 check('sphere filter', (await p.$$eval('.card', cs => cs.length)) === 1);
@@ -230,7 +231,14 @@ check('calendar: today is chosen, with its list', await n.$eval(`.dc[data-date="
 check('calendar: how many tasks tomorrow', +(await cnt(TOM)) >= 3, await cnt(TOM));
 check('calendar: the overdue day is red', await n.$eval(`.dc[data-date="${Y}"]`, e => e.classList.contains('late')));
 check('calendar: the whole month fits, nothing sticks out', await n.$$eval('.dc', d => d.every(x => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom < innerHeight; })));
-await n.tap(`.dc[data-date="${TOM}"]`); await wait(120);
+// 20.12: how full a day is — the colour of the day, the legend, and the whole day on a tap
+check('calendar: a fuller day is brighter (3+ tasks tomorrow → level 2+)', await n.$eval(`.dc[data-date="${TOM}"]`, e => /\bl[234]\b/.test(e.className)) && !!(await n.$('.cal-l .heat')), await n.$eval(`.dc[data-date="${TOM}"]`, e => e.className));
+check('calendar: the summary names the busiest day', /самый загруженный/.test(await n.$eval('.cal-sum', e => e.textContent)));
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(200);
+await shot(n, 'day-sheet');
+const dsx = await n.$eval('#daySheet', e => e.textContent).catch(() => '');
+check('a tap on a day opens the whole day: its load and its tasks by the clock', await n.$eval('#daySheet', e => e.classList.contains('on')) && /Ombor/.test(dsx) && /день · \d/.test(dsx), dsx.replace(/\s+/g, ' ').slice(0, 200));
+await n.tap('#dsX'); await wait(120); check('…and closes', !(await n.$eval('#daySheet', e => e.classList.contains('on'))));
 check('a tap on a day shows what to do', (await n.$$eval('.cal-day > .card', c => c.map(x => x.textContent))).some(x => /Ombor/.test(x)));
 await n.$eval('.cal-day [data-add]', e => e.scrollIntoView({ block: 'center' })); await n.tap('.cal-day [data-add]'); await wait(80); await n.type('.composer textarea', 'Kalendardan'); await n.keyboard.press('Enter'); await wait(150);
 check('adding on that day', (await lastOp(n, 'add')).due === TOM && (await lastOp(n, 'add')).title === 'Kalendardan');
@@ -251,16 +259,16 @@ await swipe(200, 330, 0, -120); check('a swipe up: the month folds into the week
 await n.tap('[data-pull]'); await wait(100); check('…and the handle opens the month', (await n.$$('.dc')).length >= 28);
 // the year
 await n.tap('#views [data-cm="year"]'); await wait(150); await shot(n, 'new-year');
-check('the year: twelve months fit in width, this one is marked', (await n.$$('.ym')).length === 12 && await n.$$eval('.ym', m => m.every(x => x.getBoundingClientRect().right <= innerWidth && x.scrollWidth <= x.clientWidth + 1)) && await n.$eval('.ym.cur', (e, m) => e.dataset.ym === m, T.slice(0, 7)) && (await n.$$('.ym .td')).length === 1);
+check('the year: twelve months fit in width, this one is marked, busy days coloured', (await n.$$('.ym span.l2,.ym span.l3,.ym span.l4,.ym span.l1')).length > 0 && (await n.$$('.ym')).length === 12 && await n.$$eval('.ym', m => m.every(x => x.getBoundingClientRect().right <= innerWidth && x.scrollWidth <= x.clientWidth + 1)) && await n.$eval('.ym.cur', (e, m) => e.dataset.ym === m, T.slice(0, 7)) && (await n.$$('.ym .td')).length === 1);
 const other = T.slice(5, 7) === '02' ? ['03', 'Март'] : ['02', 'Февраль'];
 await n.tap(`.ym[data-ym$="-${other[0]}"]`); await wait(150); check('a tap on a month opens it', (await n.$eval('#ttl', e => e.textContent)).startsWith(other[1])); await n.tap('#nowBtn'); await wait(100);
 // «День» is «Мой день»: today, with the switch to go back
-await n.tap(`.dc[data-date="${TOM}"]`); await wait(80); await n.tap('#views [data-cm="day"]'); await wait(150);
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(80); await n.tap('#dsX'); await wait(80); await n.tap('#views [data-cm="day"]'); await wait(150);
 check('«День» opens «Мой день»', (await n.$eval('#ttl', e => e.textContent)) === 'Мой день' && !!(await n.$('.my .hero')) && (await n.$eval('#views [aria-pressed="true"]', e => e.textContent)) === 'День' && (await n.$eval('.nav [aria-pressed="true"]', e => e.textContent)) === 'Календарь');
 await n.tap('#views [data-cm="month"]'); await wait(100);
 // the reminder in the card
 const openCal6 = async () => { await n.$eval('.cal-day > .card[data-id="6"]', e => e.scrollIntoView({ block: 'center' })); await wait(80); await n.tap('.cal-day > .card[data-id="6"] .t'); await wait(150); };
-await n.tap(`.dc[data-date="${TOM}"]`); await wait(100); await openCal6();
+await n.tap(`.dc[data-date="${TOM}"]`); await wait(100); await n.tap('#dsX'); await wait(80); await openCal6();
 await n.$eval('#edit [name=time]', e => { e.value = '09:30'; }); await n.click('#segRp [data-v="weekly"]'); await n.$eval('#remRow', e => e.scrollIntoView({ block: 'center' })); await shot(n, 'new-sheet'); await n.click('#edit .foot .btn'); await wait(250);
 const rm = await lastOp(n, 'remind'); check('the reminder is set in the card', rm && rm.id === 6 && rm.at === TOM + 'T09:30' && rm.repeat === 'weekly', JSON.stringify(rm));
 check('…and is seen on the card', !!(await n.$('.card[data-id="6"] .m.rem')));
@@ -298,12 +306,12 @@ const s = await page('dark'), sc = await s.createCDPSession(), tt = (type, x, y)
 for (const [n, y] of [['head', (await center(s, '.col-h')).y], ['card', (await center(s, '.col[data-col="today"] .card .cb')).y], ['empty place below', 640]]) {
   await s.$eval('.board', b => { b.scrollLeft = 0; }); await still(s);
   await tt('touchStart', 300, y); for (let i = 1; i <= 12; i++) { await tt('touchMove', 300 - i * 20, y); await wait(12); } await tt('touchEnd'); await still(s);
-  check('a swipe on the ' + n + ' turns the board', await s.$eval('.col[data-col="week"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3));
+  check('a swipe on the ' + n + ' turns the board', await s.$eval('.col[data-col="doing"]', c => Math.abs(c.getBoundingClientRect().left - 16) < 3));
 }
 await s.$eval('.board', b => { b.scrollLeft = 0; }); await still(s);
 const names = p => p.$$eval('.col h2', h => h.map(x => x.textContent).join()), hd = await center(s, '.tab[data-col="doing"]');
 await tt('touchStart', hd.x, hd.y); await s.waitForSelector('.cg', { timeout: 2000 }).catch(() => {}); for (let i = 1; i <= 10; i++) { await tt('touchMove', hd.x - i * 21.5, hd.y); await wait(15); } await shot(s, 'cols-drag'); await tt('touchEnd'); await still(s);
-check('a tab is held and dragged: «В процессе» comes first', await names(s) === 'В процессе,Сегодня,Неделя,Месяц,Готово' && (await s.$$eval('.strip .tab', t => t.map(x => x.dataset.col).join())) === 'doing,today,week,month,done' && !(await s.$('.cg,.lift')), await names(s));
+check('a tab is held and dragged: «В процессе» comes first', await names(s) === 'В процессе,Сегодня нужно сделать,Нужно сделать,Готово' && (await s.$$eval('.strip .tab', t => t.map(x => x.dataset.col).join())) === 'doing,today,todo,done' && !(await s.$('.cg,.lift')), await names(s));
 check('dragging a column sends nothing to the server', !(await ops(s)).length);
 await shot(s, 'cols-done');
 await s.reload(); await s.waitForSelector('.card'); await wait(300); await still(s); check('…and it is remembered', (await names(s)).startsWith('В процессе,Сегодня'));
@@ -329,7 +337,7 @@ check('a newer version is taken by itself, once', await verOf() === 'new' && get
 
 // 2) desktop with a mouse: all five columns at once, drag at once, the sheet from the side, full screen button
 const d = await page('light', 1440, 860, false);
-check('desktop: all five columns fit on the screen', await d.$$eval('.col', cs => cs.length === 5 && cs.every(c => c.getBoundingClientRect().right <= innerWidth)));
+check('desktop: all four columns fit on the screen', await d.$$eval('.col', cs => cs.length === 4 && cs.every(c => c.getBoundingClientRect().right <= innerWidth)));
 await d.click('#menuBtn'); check('desktop: the full screen button', await d.$eval('#fs', b => !b.hidden && b.offsetHeight > 0)); await d.keyboard.press('Escape');
 const a = await center(d, '.card[data-id="4"]'), b = await d.$eval('.col[data-col="done"] .list', e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 40 }; });
 await d.mouse.move(a.x, a.y); await d.mouse.down();
@@ -340,7 +348,7 @@ check('the drop did not open the sheet', !(await d.$eval('#sheet', e => e.classL
 await shot(d, 'desktop');
 const hA = await center(d, '.col[data-col="done"] .col-h'), hB = await center(d, '.col[data-col="today"] .col-h');
 await d.mouse.move(hA.x, hA.y); await d.mouse.down(); for (let i = 1; i <= 10; i++) await d.mouse.move(hA.x + (hB.x - hA.x) * i / 10, hA.y); await d.mouse.up(); await wait(100);
-check('desktop: a column is dragged by its head', (await d.$$eval('.col', c => c.map(x => x.dataset.col).join())) === 'done,today,week,month,doing');
+check('desktop: a column is dragged by its head', (await d.$$eval('.col', c => c.map(x => x.dataset.col).join())) === 'done,today,doing,todo');
 await d.click('.card[data-id="6"] .t'); await wait(450);
 check('desktop: the sheet comes from the side', await d.$eval('#edit', f => { const r = f.getBoundingClientRect(); return r.right >= innerWidth - 1 && r.width < 500 && r.height >= innerHeight - 1; }));
 await shot(d, 'desktop-sheet');

@@ -76,7 +76,7 @@ await p.screenshot({ path: OUT + '/hub-memory.png' });
 check('the menu keeps the api link', await p.$eval('#toWallet', a => /wallet\.html\?api=/.test(a.href)) && await p.$eval('#toBoard', a => /tasks\.html\?api=/.test(a.href)));
 check('no page errors', !(await p.evaluate(() => __errors.length)), String(await p.evaluate(() => __errors)));
 
-const d = await page('dark'); check('dark theme', await d.evaluate(() => document.documentElement.classList.contains('dark') && getComputedStyle(document.body).backgroundColor === 'rgb(18, 18, 17)')); await d.screenshot({ path: OUT + '/hub-dark.png', fullPage: true });
+const d = await page('dark'); check('dark theme', await d.evaluate(() => document.documentElement.classList.contains('dark') && getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)')); await d.screenshot({ path: OUT + '/hub-dark.png', fullPage: true });
 const g = await page('light', { old: true }); t = await txt(g); check('the old server: the month as before, no periods', /12 задач сделано/.test(t) && /60%/.test(t) && !(await g.$('[data-per]')) && !/undefined|NaN/.test(t) && !(await g.evaluate(() => __errors.length)), t);
 const a = await page('light', { app: true }); check('the app signs with its own key', (await ops(a))[0]._app.chat === '111' && /‹ JUMAVOY/.test(await txt(a, '.top')) && /5 задач/.test(await txt(a)));
 const m = await page('light', { hash: '#memory' }); check('#memory opens the memory at once', await m.$eval('#stats', e => e.hidden) && /choy yashil/.test(await txt(m, '#memory')));

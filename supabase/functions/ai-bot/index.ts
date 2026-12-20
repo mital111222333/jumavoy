@@ -7414,14 +7414,31 @@ const CALL_ASK = /(позвони|набери меня|звякни|qo'?ng'?iro
 const CALL_ME = /(мне|меня|менга|манга|мангa|menga|manga|meni|мени|сейчас|hozir|хозир|ҳозир|через|keyin|кейин|кейн|dan keyin|дан кейин|минут|daqiqa|дакика|дақиқа|soat|соат)/i;
 // «2 минутан кейн», «через 20 минут», «5 daqiqadan keyin», «через час» → minutes from now. 12.12 real chat: «2 минутан
 // кейн тел квор» → the AI set 23:18 at 23:13 (5 minutes). A relative time he said is counted by the code, not the AI
+// «через 15 минут», «15 minutdan keyin», «o'n besh daqiqadan keyin», «bir soatdan keyin», «yarim soat»: the delay is counted
+// HERE, never by the AI. 20.12: «15 minutdan keyin» (Uzbek «minut» was not in the list) at 12:08 became 16:23
+const NUM_WORDS: Record<string, number> = {
+  bir: 1, ikki: 2, uch: 3, "to'rt": 4, tort: 4, besh: 5, olti: 6, yetti: 7, sakkiz: 8, "to'qqiz": 9, toqqiz: 9, "o'n": 10, on: 10,
+  yigirma: 20, "o'ttiz": 30, ottiz: 30, qirq: 40, ellik: 50, oltmish: 60,
+  один: 1, одну: 1, две: 2, два: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10,
+  пятнадцать: 15, двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, полтора: 1.5,
+  бир: 1, икки: 2, уч: 3, беш: 5, ўн: 10, он: 10, йигирма: 20, ўттиз: 30, оттиз: 30, қирқ: 40,
+};
+const UNIT = "(минут[a-zа-яёқғўҳ']*|мин\\b|minut[a-z']*|minot[a-z']*|min\\b|daqiqa[a-z']*|дақиқа[a-zа-яёқғўҳ']*|дакика[a-zа-яёқғўҳ']*|минот[a-zа-яёқғўҳ']*|soat[a-z']*|соат[a-zа-яёқғўҳ']*|час[a-zа-яёқғўҳ']*|ча\\b)";
+const AFTER = "(?:dan|дан)?\\s*(keyin|kein|kiyin|кейин|кейн|кейинг|после|spustya|спустя)";
 export function relMinutes(q: string): number | null {
-  const s = String(q || '').toLowerCase().replace(/[ʻ’‘`]/g, "'");
+  let s = ' ' + String(q || '').toLowerCase().replace(/[ʻ’‘`]/g, "'") + ' ';
+  // number words → digits («o'n besh» = 15, «yigirma besh» = 25, «пятнадцать» = 15)
+  s = s.replace(/(?<=\s)([a-zа-яёқғўҳ']+)(?:\s+(bir|ikki|uch|to'rt|besh|olti|yetti|sakkiz|to'qqiz|бир|икки|уч|беш|один|два|три|четыре|пять))?(?=\s)/g, (all, w, u) => {
+    const a = NUM_WORDS[w]; if (a == null) return all;
+    const b = u ? NUM_WORDS[u] : 0; return ' ' + String(a >= 10 && b ? a + b : a) + (u && !(a >= 10 && b) ? ' ' + u : '');
+  });
   const unit = (u: string) => /^(soat|соат|час|ча)/.test(u) ? 60 : 1;
-  let m = s.match(/через\s+(\d+(?:[.,]\d+)?)?\s*(минут[a-zа-яёқғўҳ']*|мин\b|час[a-zа-яёқғўҳ']*)/);
+  let m = s.match(new RegExp("через\\s+(\\d+(?:[.,]\\d+)?)?\\s*" + UNIT));
   if (m) return Math.round((m[1] ? parseFloat(m[1].replace(',', '.')) : 1) * unit(m[2]));
-  m = s.match(/(\d+(?:[.,]\d+)?)\s*(минут[a-zа-яёқғўҳ']*|мин\b|daqiqa[a-zа-яёқғўҳ']*|дақиқа[a-zа-яёқғўҳ']*|дакика[a-zа-яёқғўҳ']*|soat[a-zа-яёқғўҳ']*|соат[a-zа-яёқғўҳ']*|час[a-zа-яёқғўҳ']*)\s*(?:dan|дан)?\s*(keyin|кейин|кейн|кейинг|после|spustya|спустя)/);
+  m = s.match(new RegExp("(\\d+(?:[.,]\\d+)?)\\s*" + UNIT + "\\s*" + AFTER));
   if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * unit(m[2]));
-  if (/через\s+полчаса|yarim soat(dan)? keyin|ярим соат(дан)? кейин/.test(s)) return 30;
+  if (/через\s+полчаса|yarim soat(dan)? (keyin|kein)|ярим соат(дан)? (кейин|кейн)/.test(s)) return 30;
+  if (new RegExp("(^|\\s)(soat|соат|час)(dan|дан)?\\s*" + AFTER.slice(AFTER.indexOf('\\s*'))).test(s)) return 60; // «soatdan keyin» = in an hour
   return null;
 }
 export const callAsk = (q: string) => CALL_ASK.test(q) && CALL_ME.test(q) && !/\+?\d[\d\s-]{8,}/.test(q); // a number = he dials someone

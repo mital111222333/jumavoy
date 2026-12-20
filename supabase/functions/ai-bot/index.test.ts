@@ -3553,3 +3553,10 @@ D.test('20.12: every reminder rings in the app; a quiet app is said, not hidden'
   assert(/📵/.test(M.TPL.reminder_add({ ...r, phone: 'off' })) && /📵/.test(M.TPL.phone_action({ wake: true, at: '06:30', phone: 'off' })), 'ru and the alarm too');
   eq(M.callSpeech('Nizomga Uma Oil haqida aytish', 'Said aka'), 'Said aka, eslatma: Nizomga Uma Oil haqida aytish', 'the call says the text of the reminder');
 });
+
+D.test('20.12: «15 minutdan keyin» at 12:08 became 16:23 — the delay is counted by code, Uzbek and number words too', () => {
+  const cases: [string, number | null][] = [["Jumavoy, 15 minutdan keyin eslatib yubor.", 15], ["o'n besh daqiqadan keyin eslat", 15], ['через 15 минут напомни', 15],
+    ['через пятнадцать минут', 15], ['2 минутан кейн тел квор', 2], ['bir soatdan keyin eslat', 60], ['yarim soatdan keyin', 30], ['через час', 60],
+    ['ertaga soat 10 da eslat', null], ['yigirma besh minutdan keyin', 25], ['20 minutdan kein', 20], ['3 soatdan keyin', 180], ['soatdan keyin eslat', 60]];
+  for (const [t, want] of cases) eq(M.relMinutes(t), want, t);
+});

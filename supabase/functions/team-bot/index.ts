@@ -1452,6 +1452,47 @@ export async function voiceApi(req: Request, url: URL) {
 // 21.12 (owner): POST ?act=vedit {id, data, dossier?} — the owner corrects a report of a visit himself (CRM «Отчёты агентов»), waiting or
 // already approved. Who may: the same as visit_review — a manager or the owner of the agent's base. Everything the report brought (prices,
 // facts, competitors) is made again from the corrected report; an approved one is approved again at once, with his own login.
+// 21.12 (owner): the report was about another client (b.client, a name from the agent's cabinet). What it wrote about the wrong one goes,
+// everything is made again for the right one. Both names change: the visit's place name would otherwise tie the two clients together
+// (clientAliases) and glue their dossiers.
+// The wrong client's dossier: the text of before the report comes back; the other visits that were written into the same waiting
+// dossier are written again without it. false — it has been rewritten since, so only the owner can clean it.
+async function undoDossier(row: any, names: string[], owner: string): Promise<boolean> {
+  const sel = 'id,row,prev,client', id = row.id;
+  const own = ((await sb(`kb_pending?report_id=eq.${id}&kind=eq.dossier&status=in.(ok,edited)&select=${sel}&order=id.desc&limit=1`)) || [])[0];
+  const wait = ((await sb(`kb_pending?owner_id=eq.${owner}&kind=eq.dossier&status=eq.new&${orEq('client', names)}&select=${sel}&order=id.desc&limit=1`)) || [])[0];
+  const olds = (await dossierRows(names)) || [];
+  let clean = !!wait || !!own || !olds.length;
+  if (own) {
+    const cur = olds.find((r: any) => r.client === own.row?.client);
+    if (cur && cur.notes === String(own.row?.notes || '').slice(0, 4000)) {
+      const at = `team_client_notes?${orEq('client', [cur.client])}`;
+      if (own.prev) {
+        const last = ((await sb(`team_visit_reports?${orEq('crm_client', names)}&status=eq.done&id=neq.${id}&select=day,user_id&order=day.desc&limit=1`)) || [])[0];
+        await sb(at, { method: 'PATCH', body: { notes: own.prev, visits: Math.max(1, n(cur.visits) - 1), last_day: last?.day || null, last_user: last?.user_id || null, updated_at: nowIso() } });
+      } else await sb(at, { method: 'DELETE' });
+    } else clean = !cur;
+    await sb(`kb_pending?id=eq.${own.id}`, { method: 'PATCH', body: { status: 'auto' } });
+  }
+  if (wait) {
+    const left = Math.min(4, n(wait.row?.visits) - olds.reduce((s: number, r: any) => s + n(r.visits), 0) - (own ? 0 : 1));
+    await sb(`kb_pending?id=eq.${wait.id}&status=eq.new`, { method: 'PATCH', body: { status: 'auto' } });
+    const more = left > 0 ? ((await sb(`team_visit_reports?or=(${names.flatMap(x => [`crm_client.eq.${pv(x)}`, `client.eq.${pv(x)}`]).join(',')})&status=eq.done&id=neq.${id}&select=${VSEL}&order=started_at.desc&limit=${left}`)) || []) : [];
+    for (const r of more.reverse()) if (hasVisitData(r)) await updateDossier({ ...r, flow_id: r.id }, r.data);
+  }
+  return clean;
+}
+// what waits under the client's name outside the base: his wishes («Заявки») and the agent's two reminders from this report
+async function moveLoose(row: any, from: string, to: string) {
+  await sb(`client_wants?report_id=eq.${row.id}`, { method: 'PATCH', body: { client: to } }).catch(e => console.warn('move: wants', redact(e.message)));
+  const d = row.data || {}, due = d.payment?.promise_date;
+  if (!row.chat_id || (!due && !d.next)) return;
+  const list = (await sb(`team_reminders?chat_id=eq.${row.chat_id}&sent_at=is.null&select=id,text,due_at&limit=500`).catch(() => [])) || [];
+  for (const r of list) {
+    const t = String(r.text), pre = d.next && t.startsWith(`➡️ ${from}: ${d.next} (`) ? `➡️ ${from}` : due && t.startsWith(`💵 ${from} bugun`) && localToUtc(`${due}T09:30`)?.getTime() === Date.parse(r.due_at) ? `💵 ${from}` : '';
+    if (pre) await sb(`team_reminders?id=eq.${r.id}&sent_at=is.null`, { method: 'PATCH', body: { text: pre.replace(from, () => to) + t.slice(pre.length) } }).catch(e => console.warn('move: reminder', redact(e.message)));
+  }
+}
 export async function visitEditApi(req: Request) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''), anon = env('SUPABASE_ANON_KEY');
   if (!tok) return json({ error: 'Войдите в CRM' }, 401);
@@ -1467,9 +1508,20 @@ export async function visitEditApi(req: Request) {
   if (!row || (!boss && owner !== user.id)) return json({ error: 'Отчёт не найден или нет доступа' }, 404);
   if (!['new', 'ok'].includes(row.owner_state) || !hasVisitData(row)) return json({ error: 'Этот отчёт сейчас у агента — исправить нельзя' }, 409);
   if (!owner) return json({ error: 'У агента нет базы клиентов' }, 409);
-  const { data, lines, rename } = SH.ownerEdit(row.data, b.data), was = row.owner_state, client = row.crm_client || row.client;
-  data.owner_edit = { at: nowIso(), by: user.id, lines: [...(row.data.owner_edit?.lines || []), ...lines].slice(-60) };
-  const moved = was === 'new' || JSON.stringify(data.competitors) !== JSON.stringify(SHOP.toCompetitors(row.data.prices || [], row.data.others || [])); // (the database gives the keys in its own order)
+  const { data, lines, rename } = SH.ownerEdit(row.data, b.data), was = row.owner_state, from = row.crm_client || row.client;
+  const client = typeof b.client === 'string' && b.client.trim() ? b.client.trim() : from, other = client !== from;
+  const cab = other || was === 'new' ? await cabinetOf(row.user_id) : null;
+  if (other && !clientsOf(cab).some(c => c.name === client)) return json({ error: 'Такого клиента нет в списке этого агента' }, 400);
+  if (other) lines.push(`клиент: ${from} → ${client}`);
+  const first = row.data.owner_edit?.client?.from || from; // the client the bot had written down
+  data.owner_edit = { at: nowIso(), by: user.id, lines: [...(row.data.owner_edit?.lines || []), ...lines].slice(-60), ...(first !== client ? { client: { from: first, to: client } } : {}) };
+  const names = other ? await clientAliases(row.crm_client || null, row.client || null) : [];
+  const who: any = {};
+  if (other) {
+    const mem = await clientMem(row.user_id, cab, client, null, row.day).catch(() => null), plan = RT.plannedOf(cab, row.user_id, row.day);
+    Object.assign(who, { client, crm_client: client, facts: { ...V.visitFacts(cab, client, [], row.day), ...(mem ? { memory: V.memoryFacts(mem) } : {}) }, ...(plan ? { planned: plan.includes(client) } : {}) });
+  }
+  const moved = other || was === 'new' || JSON.stringify(data.competitors) !== JSON.stringify(SHOP.toCompetitors(row.data.prices || [], row.data.others || [])); // (the database gives the keys in its own order)
   // approved: the records it wrote into the base go, what they had replaced comes back; a newer record of the same thing is never undone
   const src = (await sb(`kb_pending?report_id=eq.${id}&kind=in.(fact,rival)&status=in.(new,ok,edited)&select=id,kind,status,target_id`)) || [];
   const undo: { t: string; id: number }[] = [];
@@ -1480,9 +1532,9 @@ export async function visitEditApi(req: Request) {
     undo.push(...rows.map((r: any) => ({ t, id: r.id })));
   }
   // from here the report waits again: if anything below fails, it stays in the queue and nothing is lost
-  const up = await sb(`team_visit_reports?id=eq.${id}&owner_state=eq.${was}`, { method: 'PATCH', prefer: 'return=representation', body: { data, owner_state: 'new', flags: V.visitFlags(row.facts, data, n(row.minutes)) } });
+  const up = await sb(`team_visit_reports?id=eq.${id}&owner_state=eq.${was}`, { method: 'PATCH', prefer: 'return=representation', body: { data, ...who, owner_state: 'new', flags: V.visitFlags(who.facts || row.facts, data, n(row.minutes)) } });
   if (!up?.length) return json({ error: 'Отчёт только что изменился — обновите страницу' }, 409);
-  const next = { ...row, data };
+  const next = { ...row, ...who, data };
   if (moved) {
     for (const x of undo) {
       await sb(`${x.t}?replaced_by=eq.${x.id}&owner_id=eq.${owner}`, { method: 'PATCH', body: { replaced_by: null } });
@@ -1490,15 +1542,22 @@ export async function visitEditApi(req: Request) {
     }
     if (src.length) await sb(`kb_pending?id=in.(${src.map((k: any) => k.id).join(',')})`, { method: 'PATCH', body: { status: 'auto' } });
     const facts = V.visitClientFacts(client, data, row.agent, row.day);
-    if (facts.length) await saveClientFacts({ ...next, about: row.day, flow_id: id }, await cabinetOf(row.user_id), { competitors: [] } as any, facts);
+    if (facts.length) await saveClientFacts({ ...next, about: row.day, flow_id: id }, cab || await cabinetOf(row.user_id), { competitors: [] } as any, facts);
     await saveRivals(data.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client, report_id: id });
   }
   const prices = SHOP.priceRows(data.prices || [], { owner_id: owner, user_id: row.user_id, supervisor_id: row.supervisor_id || null, agent: row.agent || '', report_id: id, day: row.day, client, region: (await baseOf(row.user_id)).region }, await FL.rate());
   await sb(`client_prices?report_id=eq.${id}`, { method: 'DELETE' });
   if (prices.length) await sb('client_prices', { method: 'POST', body: prices });
   if (Array.isArray(b.data.wants)) await saveWants(next, data);
+  let oldClean = true;
+  if (other) {
+    await moveLoose(row, from, client);
+    // one after another: the wrong client's waiting dossier carries this report's number and must be put aside first
+    oldClean = await undoDossier(row, names, owner).catch(e => { console.warn('move: dossier', redact(e.message)); return false; });
+    await updateDossier({ ...next, flow_id: id }, data);
+  }
   const dos = ((await sb(`kb_pending?report_id=eq.${id}&kind=eq.dossier&status=eq.new&select=id,row&limit=1`)) || [])[0];
-  if (dos) {
+  if (dos && !other) {
     const notes = rename(typeof b.dossier === 'string' && b.dossier.trim() ? b.dossier.trim().slice(0, 4000) : String(dos.row?.notes || ''));
     if (notes !== dos.row?.notes) await sb(`kb_pending?id=eq.${dos.id}&status=eq.new`, { method: 'PATCH', body: { row: { ...dos.row, notes } } });
   }
@@ -1507,7 +1566,7 @@ export async function visitEditApi(req: Request) {
     if (!r.ok) return json({ error: 'Исправлено, но в базу не записано — отчёт снова ждёт вашего подтверждения' }, 502);
   }
   const learned = await learnWords(owner, LW.learn(row.data.prices || [], b.data.prices), { id, client });
-  return json({ ok: true, state: was, changed: lines.length, learned });
+  return json({ ok: true, state: was, changed: lines.length, learned, ...(other ? { moved: { from, to: client, dossier: !!dos, old: oldClean } } : {}) });
 }
 export async function linkApi(req: Request) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');

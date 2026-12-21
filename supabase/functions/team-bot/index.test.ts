@@ -97,6 +97,7 @@ function reset() {
     if (method === 'POST') { for (const b of [].concat(body)) rem.push({ id: rem.length + 1, sent_at: null, ...(b as any) }); return J(null, 201); }
     if (method === 'PATCH') { const id = +(path.match(/id=eq\.(\d+)/) || [])[1]; const hit = rem.filter((r: any) => r.id === id && !r.sent_at); for (const r of hit) Object.assign(r, body); return J(hit); }
     if (path.includes('text=eq.')) return J(rem.filter((r: any) => r.text === '§plan'));
+    if (path.includes('select=id,text,due_at&limit=500')) return J(rem.filter((r: any) => !r.sent_at)); // 21.12: a report moved to another client
     if (/[?&]id=eq\./.test(path)) { const id = +(path.match(/[?&]id=eq\.(\d+)/) || [])[1]; return J(rem.filter((r: any) => r.id === id && !r.sent_at)); }
     return J(rem.filter((r: any) => !r.sent_at && Date.parse(r.due_at) <= Date.now()));
   }
@@ -1713,6 +1714,54 @@ Deno.test('21.12 owner edit (CRM): only the owner of the base; prices and compet
     st(521).owner_state = 'ok'; Object.assign(state.kb_pending.find((k: any) => k.report_id === 521 && k.kind === 'fact' && k.status === 'new'), { status: 'ok', target_id: 90 }); state.ai_client_info.push({ id: 90, owner_id: B, replaced_by: 91 });
     eq((await call('tokB', { id: 521, data: { prices: [] } })).status, 409); eq(st(521).owner_state, 'ok');
   } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; M._resetDay(); }
+});
+
+Deno.test('21.12 another client: the report moves whole — prices, wishes, reminders, both dossiers; the old client is as before', async () => {
+  reset(); M._resetReview(); M._resetDay();
+  state.owner = B; E.set('SUPABASE_ANON_KEY', 'anon_test');
+  const W = 'Iqbol Fargona', T = 'Fozilxon Fargona', D = (t: string) => state.gemini.push({ candidates: [{ content: { parts: [{ text: t }] } }] });
+  const rep = (id: number, st: string, day = '2026-12-21') => ({ id, visit_id: id, user_id: A, chat_id: 100, supervisor_id: null, agent: 'Fozil', day, client: W, crm_client: W, status: 'done', owner_state: st, minutes: 10, started_at: `${day}T0${id % 10}:00:00Z`, facts: { crm: W, debt: 0.01 }, transcript: 'x', data: { ...OWN_REP(), next: 'Narx olib boraman', next_date: '2027-01-05' }, data_len: 1, voices: [] });
+  const f0 = (globalThis as any).fetch, reviewed: any[] = [], wants: any[] = [];
+  (globalThis as any).fetch = async (input: any, init: any = {}) => {
+    const u = String(input?.url || input);
+    if (u.endsWith('/rpc/is_manager')) return new Response('false');
+    if (u.endsWith('/rpc/visit_review')) { reviewed.push(JSON.parse(init.body).p_id); return new Response('{"status":"ok"}'); }
+    if (u.includes('/client_wants?') && init.method === 'PATCH') { wants.push([u.split('?')[1], JSON.parse(init.body)]); return new Response('[]'); }
+    return f0(input, init);
+  };
+  const call = async (b: any) => { const r = await M.visitEditApi(new Request('https://x/team-bot?act=vedit', { method: 'POST', headers: { Authorization: 'Bearer tokB' }, body: JSON.stringify({ data: {}, ...b }) })); return { status: r.status, body: await r.json() }; };
+  const st = (id: number) => state.team_visit_reports.find((r: any) => r.id === id), kb = (f: (k: any) => boolean) => state.kb_pending.filter(f), notes = (c: string) => state.team_client_notes.find((x: any) => x.client === c);
+  try {
+    // 1. approved, its dossier was the last one
+    state.team_visit_reports = [rep(500, 'ok', '2026-12-03'), rep(524, 'ok')];
+    state.client_prices = [{ id: 1, report_id: 524, client: W, brand: 'Mitanol', status: 'ok' }];
+    state.competitor_info = [{ id: 7, owner_id: B, brand: 'Cortex', product: '', kind: 'price', side: 'buy', region: '', client: W, price: 14, currency: 'USD', detail: '', replaced_by: null }];
+    state.kb_pending = [{ id: 214, owner_id: B, report_id: 524, kind: 'dossier', status: 'ok', client: W, prev: '• asl matn', row: { client: W, notes: '• 913 dollar qarz' } }, { id: 215, owner_id: B, report_id: 524, kind: 'rival', status: 'ok', target_id: 7, client: W, row: {} }];
+    state.team_client_notes = [{ client: W, notes: '• 913 dollar qarz', visits: 2, last_day: '2026-12-21', owner_id: B }];
+    state.rem = [{ id: 1, chat_id: 100, sent_at: null, due_at: '2027-01-05T04:00:00Z', text: `➡️ ${W}: Narx olib boraman (o'tgan)` }, { id: 2, chat_id: 100, sent_at: null, due_at: '2027-01-05T04:00:00Z', text: `➡️ ${W}: boshqa ish (o'tgan)` }];
+    eq((await call({ id: 524, client: 'Nobody' })).status, 400); eq([st(524).client, st(524).owner_state], [W, 'ok'], 'an unknown client changes nothing');
+    D('• Fozilxon: 913 dollar qarzi bor'); calls = [];
+    const a = await call({ id: 524, client: T }); eq(a.status, 200, JSON.stringify(a.body)); eq(a.body.moved, { from: W, to: T, dossier: true, old: true });
+    eq([st(524).client, st(524).crm_client, st(524).facts.crm, st(524).facts.debt], [T, T, T, 12444.52]); eq(st(524).data.owner_edit.client, { from: W, to: T });
+    ok(state.client_prices.length > 0 && state.client_prices.every((p: any) => p.client === T)); eq(wants, [['report_id=eq.524', { client: T }]]);
+    eq([notes(W).notes, notes(W).visits, notes(W).last_day], ['• asl matn', 1, '2026-12-03'], 'the old client is as before');
+    ok(!state.competitor_info.some((c: any) => c.id === 7)); ok(kb((k: any) => k.kind === 'rival' && k.status === 'new').every((k: any) => k.row.client === T) && kb((k: any) => k.kind === 'rival' && k.status === 'new').length > 0);
+    eq(kb((k: any) => k.kind === 'dossier' && k.status === 'new').map((k: any) => [k.client, k.report_id, k.row.notes, k.row.dups]), [[T, 524, '• Fozilxon: 913 dollar qarzi bor', []]], 'the two clients are not glued');
+    eq(state.rem.map((r: any) => r.text.split(':')[0]), [`➡️ ${T}`, `➡️ ${W}`], 'only the reminder of this report'); eq(reviewed, [524], 'approved again');
+    ok(calls.some(c => c.url.includes('generativelanguage') && JSON.stringify(c.body).includes('не на того клиента')));
+    // 2. a waiting dossier that holds two visits: the other visit is written again without this one
+    state.team_client_notes = []; state.team_visit_reports = [rep(601, 'new'), rep(602, 'new')];
+    state.kb_pending = [{ id: 301, owner_id: B, report_id: 602, kind: 'dossier', status: 'new', client: W, prev: null, row: { client: W, notes: '• ikkalasi', visits: 2 } }];
+    D('• faqat ikkinchi tashrif haqida'); D('• Fozilxon haqida yangi matn');
+    const b = await call({ id: 601, client: T }); eq(b.body.moved?.old, true, JSON.stringify(b.body)); eq(reviewed.length, 1, 'still waits');
+    eq(kb((k: any) => k.kind === 'dossier' && k.status === 'new').map((k: any) => [k.client, k.report_id, k.row.visits]), [[W, 602, 1], [T, 601, 1]]);
+    // 3. rewritten since: nothing is lost, the owner is told; the AI is silent → no dossier, the rest is moved
+    state.team_visit_reports = [rep(701, 'ok')]; state.team_client_notes = [{ client: W, notes: '• keyingi matn', visits: 3 }];
+    state.kb_pending = [{ id: 401, owner_id: B, report_id: 701, kind: 'dossier', status: 'ok', client: W, prev: '• asl', row: { client: W, notes: '• xato' } }];
+    D(''); const c = await call({ id: 701, client: T }); eq([c.body.moved.old, c.body.moved.dossier, notes(W).notes, st(701).client], [false, false, '• keyingi matn', T]);
+    // moved back: the mark of the mistake goes
+    st(701).owner_state = 'ok'; D('• yana'); eq((await call({ id: 701, client: W })).status, 200); eq([st(701).crm_client, st(701).data.owner_edit.client], [W, undefined]);
+  } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; state.rem = []; M._resetDay(); }
 });
 
 // ───────────── 21.12: the assistant learns from the owner's corrections ─────────────

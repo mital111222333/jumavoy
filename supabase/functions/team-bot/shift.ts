@@ -269,6 +269,8 @@ export function dayWord(text: string): '' | 'start' | 'next' | 'end' {
   const t = String(text || '').replace(/[^\p{L}\s]/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
   return t === 'kunni boshlash' || t === 'kun boshlash' ? 'start' : t === 'keyingi mijoz' ? 'next' : t === 'kunni tugatish' ? 'end' : '';
 }
+// above the card that comes by itself, before the visit (21.12)
+export const HEAD = { first: "1️⃣ BUGUNGI BIRINCHI MIJOZ — borishdan oldin o'qib oling:", next: "➡️ KEYINGI MIJOZ (marshrut bo'yicha) — yo'lda tanishib oling:" };
 export function nextText(done: number, total: number, next: string | null) {
   return next ? `Keyingi mijozga qanday borasiz?\n🗺 Marshrut bo'yicha navbatdagi: ${next}\n(marshrutda ${done}/${total} ta mijozga kirildi)`
     : total ? `🎉 Marshrutdagi hamma mijozlar ko'rildi (${done}/${total}). Yana kimgadir kirasizmi?` : "Bugun marshrut yo'q. Qaysi mijozga borasiz?";

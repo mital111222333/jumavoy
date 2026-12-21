@@ -32,6 +32,7 @@ import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, r
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
+import { honestCal } from './debt.ts';
 import { moneyDay, nkey as moneyKey } from '../_shared/agentday.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
 const INVISIBLE = /[\u0000-\u001f\u007f\u00a0\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
@@ -166,7 +167,7 @@ export async function cabinetOf(userId: string): Promise<any | null> {
   const c = CAB.get(userId); if (c && Date.now() - c.at < 60e3) return c.v;
   const rows = await sb(`agent_cabinets?agent_id=eq.${userId}&select=data,updated_at`);
   // 09.12: an agent with THE owner's route (routes.ts) — it replaces the CRM's weekly route everywhere
-  const v0 = rows?.[0]?.data && rows[0].data.role !== 'store' ? rows[0].data : null, v = v0 ? RT.applyRoute(v0, userId) : null;
+  const v0 = rows?.[0]?.data && rows[0].data.role !== 'store' ? rows[0].data : null, v = v0 ? honestCal(RT.applyRoute(v0, userId), todayStr()) : null; // 21.12: one debt is counted once (debt.ts)
   CAB.set(userId, { at: Date.now(), v }); return v;
 }
 
@@ -176,6 +177,8 @@ function findClient(cab: any, query: string) {
   const names = new Set<string>([...clientsOf(cab).map(c => c.name), ...Object.keys(cab?.cards || {})]);
   return best(query, [...names], x => x, 5);
 }
+// 21.12: where the GPS says he is → whose shop it is (strict: a wrong client's debt is worse than none), see visit.ts
+export const placeOf = (cab: any, place: string) => { const names = new Set(clientsOf(cab).map(c => c.name)); return V.placeClient(place, [...clientsOf(cab), ...Object.keys(cab?.cards || {}).filter(k => !names.has(k)).map(name => ({ name }))], norm, RT.CITIES); };
 const last = (a: any, k = 10) => Array.isArray(a) ? a.slice(-k) : [];
 const sumOf = (rows: any[], f: string) => r2(rows.reduce((s, r) => s + n(r[f]), 0));
 const daysSince = (d: any) => d ? Math.round((Date.parse(todayStr()) - Date.parse(String(d).slice(0, 10))) / 864e5) : null;
@@ -1920,13 +1923,12 @@ export async function briefTick(vis: any[], asked: any[], byUser: Map<any, any>,
     // 19.12: with the working day on he gets the whole card of the client instead (code, no AI request)
     if (FL.now()) {
       const cab = await cabinetOf(fv.agent_user); if (!cab) continue;
-      const hit = findClient(cab, fv.place_name)[0];
       await setSetting(chatId, 'brief', JSON.stringify({ d: day, c: [...seen, fv.place_name].slice(-40) }));
-      await FL.arrived(fv, chatId, cab, hit && hit.s >= 0.75 ? hit.x : null); sent++; continue;
+      await FL.arrived(fv, chatId, cab, placeOf(cab, fv.place_name)); sent++; continue;
     }
     await setSetting(chatId, 'brief', JSON.stringify({ d: day, c: [...seen, fv.place_name].slice(-40) })); // marked first: one brief even if below fails
     const cab = await cabinetOf(fv.agent_user); if (!cab) continue;
-    const hit = findClient(cab, fv.place_name)[0], crm = hit && hit.s >= 0.75 ? hit.x : null;
+    const crm = placeOf(cab, fv.place_name);
     const m = await clientMem(fv.agent_user, cab, crm, fv.place_name, day); if (!m) continue;
     const client = crm || fv.place_name, tips = V.briefTips(m);
     let ai = '';
@@ -1969,6 +1971,7 @@ export async function visitTick() {
       const minutes = Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 60000);
       await sb(`team_visit_reports?id=eq.${r.id}`, { method: 'PATCH', body: { started_at: e.started_at, ended_at: e.ended_at, minutes } }).catch(() => {});
       r.ended_at = e.ended_at;
+      if (flow) await FL.ahead(r.user_id).catch(er => console.warn('visit: ahead', redact((er as Error).message))); // the next client's card while he is on the road
       if (flow && ['asked', 'open'].includes(r.status)) await FL.left(r.id).catch(er => console.warn('visit: left', redact((er as Error).message)));
     }
   }
@@ -1979,7 +1982,7 @@ export async function visitTick() {
     if (!chatId) continue;
     const who = await whoIs(chatId); if (!who) continue;
     const cab = await cabinetOf(fv.agent_user);
-    const hit = cab ? findClient(cab, fv.place_name)[0] : null, crm = hit && hit.s >= 0.75 ? hit.x : null;
+    const crm = cab ? placeOf(cab, fv.place_name) : null;
     if (flow && V.sameClientAgain(fv, crm, asked)) continue; // the same shop by another GPS point, or he stepped out for a while
     const mem = cab ? await clientMem(fv.agent_user, cab, crm, fv.place_name, p.date).catch(() => null) : null;
     const facts: any = V.visitFacts(cab, crm, fv.outcome || [], p.date), agent = cab?.agent || who.name;
@@ -1990,6 +1993,7 @@ export async function visitTick() {
     asked.push({ status: 'asked', ...row[0], user_id: fv.agent_user, client: fv.place_name, crm_client: crm, ended_at: fv.ended_at || null });
     const qv = { agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes };
     if (flow) await FL.arrived(fv, chatId, cab, crm).catch(e => console.warn('visit: arrived', redact((e as Error).message))); // a visit first seen after it ended starts the day too
+    if (flow && fv.ended_at) await FL.ahead(fv.agent_user).catch(e => console.warn('visit: ahead', redact((e as Error).message)));
     const r = await tg('sendMessage', { chat_id: chatId, text: flow ? await FL.questions(qv, facts, [crm, fv.place_name], fv.agent_user, V.historyQuestions(mem)) : V.visitQuestions(qv, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
     if (r?.result?.message_id) await sb(`team_visit_reports?id=eq.${row[0].id}`, { method: 'PATCH', body: { asked_msg: r.result.message_id } }).catch(() => {});
     await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`);
@@ -2131,7 +2135,11 @@ export async function planTick() {
     if (!c?.length) continue;
     const id = (await whoIs(chat)) ? await sendPinned(chat, r.text, Array.isArray(r.data?.msgs) ? r.data.msgs : []).catch(e => { console.warn('plan: send', redact((e as Error).message)); return 0; }) : 0;
     await sb(`team_day_plans?id=eq.${r.id}`, { method: 'PATCH', body: id ? { msg_id: id, sent_at: nowIso() } : { msg_id: null } }).catch(() => {});
-    if (id) { sent++; waiting--; }
+    if (id) {
+      sent++; waiting--;
+      // 21.12: right after the route — everything about the first client of it
+      await FL.first(r.user_id, chat, (r.data?.lines || []).map((l: any) => l.client)).catch(e => console.warn('plan: first card', redact((e as Error).message)));
+    }
   }
   PLAN_CHECK.done = !waiting && agents.every(a => rows.some(r => r.user_id === a.user_id));
   return sent;

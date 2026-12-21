@@ -78,6 +78,7 @@ function reset() {
   if (path.startsWith('team_memory')) {
     const mem = (state.memory ||= []);
     if (method === 'POST') { mem.push({ id: mem.length + 1, ...body }); return J(null, 201); }
+    if (method === 'DELETE' && path.includes('created_at=lt.')) return J(null, 204); // only the old rows — there are none here
     if (method === 'DELETE') { const like = decodeURIComponent((path.match(/text=like\.([^&]+)/) || [])[1] || '').replace(/\*$/, ''); state.memory = mem.filter((r: any) => !(like && r.text.startsWith(like))); return J(null, 204); }
     const chat = +((path.match(/chat_id=eq\.(\d+)/) || [])[1] || 0); return J(mem.filter((r: any) => !chat || r.chat_id === chat));
   }
@@ -266,8 +267,9 @@ Deno.test('secrets never leak into logs', () => { eq(M.redact('https://api.teleg
 Deno.test('keys: the owner key is never used; a spent key moves to the next one', async () => {
   reset(); state.quota429 = ['keyAAAAAA1'];
   const d1 = await M.gemini({ contents: [] });
+  const d2 = await M.gemini({ contents: [] }); // two calls: the keys take turns, by now the spent one has been the first one too
   const spentA = () => state.keys.filter((k: string) => k === 'keyAAAAAA1').length, a1 = spentA();
-  const d2 = await M.gemini({ contents: [] }), d3 = await M.gemini({ contents: [] });
+  await M.gemini({ contents: [] }); const d3 = await M.gemini({ contents: [] });
   ok(d1.candidates && d2.candidates && d3.candidates);
   ok(!state.keys.includes('OWNERKEY'), 'owner key used!');
   ok(state.keys.includes('keyBBBBBB2'));
@@ -1520,4 +1522,64 @@ Deno.test('20.12 voice: a short hissing click 70 ms after the last word is cut, 
   const cut = VO.speechEnd(make('click'), rate) / rate, kept = VO.speechEnd(make('word'), rate) / rate;
   ok(cut < 1.25, 'the click is cut: ' + cut);
   ok(kept > 1.3, 'a real syllable stays: ' + kept);
+});
+
+// ───────────── 21.12: one debt counted once, the routes of all four agents, the next client's card on the way, no mixed-up clients ─────────────
+Deno.test('21.12 overdue: order parts and the promise are one debt; the unpaid rest counts; never more than the debt', async () => {
+  const { openRows, honestCal } = await import('./debt.ts'), T = '2026-12-21';
+  const cab = {
+    clients: [{ name: 'Baxtiyor', debt: 1260.52 }, { name: 'Umid', debt: 1000 }, { name: 'Zero', debt: 0.02 }, { name: 'Ct', debt: 5000 }, { name: 'Prom', debt: 400 }],
+    cards: { Baxtiyor: { ord: [{ parts: [{ d: '2026-12-01', s: 549.63, u: 161.26 }, { d: '2026-12-08', s: 549.63, u: 549.63 }, { d: '2026-12-15', s: 549.63, u: 549.63 }] }] }, Umid: { ord: [{ parts: [{ d: '2026-12-10', s: 500, u: 500 }, { d: '2026-12-28', s: 500, u: 500 }] }] } },
+    contracts: { long: [{ client: 'Ct', months: [{ to: '2026-11-20', plan: 1000, paid: 850.15 }, { to: '2026-12-20', plan: 1000, paid: 650 }, { to: '2027-01-20', plan: 1000, paid: 0 }] }] },
+    cal: [...['2026-12-01', '2026-12-08', '2026-12-15'].map(d => ({ d, s: 549.63, st: 'late', kind: 'spec', client: 'Baxtiyor' })), { d: '2026-12-12', s: 562, st: 'late', kind: 'prom', client: 'Baxtiyor' },
+      { d: '2026-12-10', s: 500, st: 'late', kind: 'spec', client: 'Umid' }, { d: '2026-12-28', s: 500, st: 'wait', kind: 'spec', client: 'Umid' }, { d: T, s: 700, st: 'wait', kind: 'prom', client: 'Umid' }, { d: '2026-11-01', s: 90, st: 'paid', kind: 'spec', client: 'Umid' },
+      { d: '2026-12-05', s: 2885, st: 'late', kind: 'prom', client: 'Zero' }, ...['2026-11-20', '2026-12-20', '2027-01-20'].map(d => ({ d, s: 1000, st: d < T ? 'late' : 'wait', kind: 'ct', client: 'Ct' })),
+      { d: '2026-12-05', s: 1000, st: 'late', kind: 'prom', client: 'Prom' }],
+  };
+  const rows = openRows(cab, T), sum = (c: string, st?: string) => Math.round(rows.filter(r => r.client === c && (!st || r.st === st)).reduce((s, r) => s + r.s, 0) * 100) / 100;
+  eq([sum('Baxtiyor', 'late'), sum('Umid', 'late'), sum('Zero'), sum('Ct', 'late'), sum('Prom', 'late')], [1260.52, 500, 0, 499.85, 400]);
+  eq(rows.filter(r => r.client === 'Umid').map(r => [r.d, r.s]), [['2026-12-10', 500], [T, 200], ['2026-12-28', 300]], 'the promise for today and the parts are the same $1000');
+  eq(honestCal(cab, T).cal.filter((x: any) => x.st === 'paid').length, 1, 'paid rows stay'); eq(honestCal(null, T), null);
+  const card = SH.cardText({ client: 'Baxtiyor', place: '', row: cab.clients[0], card: cab.cards.Baxtiyor, cal: rows.filter(r => r.client === 'Baxtiyor'), once: [], long: [], ask: [], offer: [], agreed: [], prices: [], today: T } as any);
+  ok(/muddati o'tgan: \$1.?260[.,]52/.test(card), card);
+});
+Deno.test('21.12 routes of Qahramonjon and Abdulmutallib: the tables of 17.12, lunch in its place, an agent by name', async () => {
+  const RT = await import('./routes.ts'), Q = '9dde888a-777e-41b8-af12-e7a48b02b233', AB = '1ce1ef65-59c6-4b50-9f09-e309a6387f19';
+  const count = (id: string) => Object.values(RT.ROUTES[id].days).reduce((s: number, d: any) => s + d.stops.length, 0);
+  eq([count(Q), count(AB)], [43, 36], 'clients per week as in the tables');
+  eq([RT.routeByName('Кахрамонжон')?.id, RT.routeByName('Абдулмуттолиб')?.id, RT.routeByName('Qahramonjon')?.id, RT.routeByName('Атхамджон')?.r.agent], [Q, AB, Q, 'Adhamjon']);
+  const t = RT.routeText(RT.ROUTES[Q], '2026-12-21').split('\n');
+  const i = t.findIndex(x => x.startsWith('🍽 12:30')); ok(t[i - 1].startsWith('6. 11:55') && t[i + 1].startsWith('7. 13:30'), t.join('\n'));
+  const wed = RT.routeText(RT.ROUTES[Q], '2026-12-23'); ok(!wed.includes('🍽') && wed.includes('08:45–12:15') && !wed.includes('undefined'), wed);
+  ok(!JSON.stringify(RT.routeData(RT.ROUTES[Q], '2026-12-23')).includes('lunch'), 'no lunch that day');
+  for (const r of Object.values(RT.ROUTES)) for (const d of Object.values(r.days)) ok(d.stops.every((s, k) => !k || s[3] > d.stops[k - 1][3]), 'times go up');
+});
+Deno.test('21.12 a GPS place is never another client: real pairs of December', () => {
+  const at = (place: string, names: string[]) => M.placeOf({ clients: names.map((name, i) => ({ name, debt: i })) }, place);
+  const mar = ["Marg'ilon Muhammadjon", "Marg'ilon Jasurbek", "Marg'ilon Boburjon Yangi Bog", "Marg'ilon Izzatillo Baxrin", "Marg'ilon Muhammadyunus Akvapark"];
+  eq([at("Marg'ilon Muhammadrasul", mar), at("Boburbek Marg'ilon", mar), at('Yozyovon Muhammadali', ['Yozyovon Muhammadsolih']), at('Bahodir uchqorgon', ["Uchqo'rg'on Baxtiyor"]), at('fargona 2 sklad', ["Farg'ona Iqbol"]), at('Namangan Rustam', ['Chortoq Rustam Moychi'])], [null, null, null, null, null, null]);
+  eq(at("Marg'ilon Muhammadjon Baxrin", mar), "Marg'ilon Muhammadjon");
+  eq(at('uychi fozilxon', ['Uychi Foziljon', 'Uychi Fozilxon Saku']), 'Uychi Fozilxon Saku');
+  const good: [string, string][] = [['Doston gunoz', "To'raqo'rg'on Doston Gulnoz"], ['Umitjon chortoq', 'Chortoq Umidjon'], ['Muminjon koson', 'Kosonsoy Mumunjon'], ['Kotibjon Koson', 'Kosonsoy Kotibjon'], ['Husanboyaka mashat', 'Uychi Husanboy Mashat'], ['farhod toshloq', 'Toshloq Farxod'],
+    ['boburjon aka buramatut', 'Uychi Boburjon Buramatut'], ['Abdugafar naymancha', 'Uychi Abdugafor Naymancha'], ['Nurmuhammad chimyon 1', 'Chimyon Nurmuhammad'], ['Eshobod Asrorbek', 'Namangan Asrorbek Eshobod Zapravka'], ['Baxtiyor oxunbabaev', 'Namangan Baxtiyor Oxunbabayev'], ['Hamidullo pop', 'Pop Hamidullo'], ['Fazliddin zakanal', "Farg'ona Fazliddin Zakanal"], ['Shokirjon chortoq sentr', 'Chortoq Shokirjon Sentr'], ['ismoilhon rovuston', 'Namangan Ismoilxon Rovuston']];
+  const all = good.map(g => g[1]); for (const [p, c] of good) eq(at(p, all), c, p);
+  eq([at('Quva Alisher', ['Quva Alisher Spets', 'Quva Alisher']), at('Xabibulloh motorist', ['Namangan Xabibulloh Motorist Spets', 'Namangan Xabibulloh Motorist Shartnoma'])], ['Quva Alisher', 'Namangan Xabibulloh Motorist Shartnoma']);
+});
+Deno.test('21.12 the cards come along the route by themselves: the first with the plan, the next when he leaves; each once', async () => {
+  flowOn(); state.team_shifts = [];
+  try {
+    const cards = () => state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text)).map((s: any) => s.text);
+    await M.FL.first(A, 100, ['Fozilxon Fargona', 'Iqbol Fargona']); await M.FL.first(A, 100, ['Fozilxon Fargona', 'Iqbol Fargona']);
+    eq(cards().length, 1, 'the first client once'); ok(cards()[0].startsWith('1️⃣ BUGUNGI BIRINCHI MIJOZ') && cards()[0].includes('1/2 · Fozilxon Fargona'), cards()[0]); eq(state.team_shifts.length, 0, 'the working day has not begun');
+    // he comes to the first client (GPS): the day begins, the card is not repeated
+    state.field_visits = [{ id: 821, day: today, agent_user: A, place_name: 'Fozilxon Fargona', started_at: iso(-8), ended_at: null, outcome: [] }];
+    await M.visitTick(); eq([state.team_shifts.length, cards().length], [1, 1]);
+    state.team_shifts[0].route = ['Fozilxon Fargona', 'Iqbol Fargona', 'Nasibilloh Quva'];
+    // he leaves → the card of the second, then the reminder about the report (last on the screen)
+    state.field_visits[0].ended_at = iso(0); await M.visitTick(); await M.visitTick();
+    eq(cards().length, 2); ok(cards()[1].startsWith('➡️ KEYINGI MIJOZ') && cards()[1].includes('2/3 · Iqbol Fargona'), cards()[1]); ok(state.sent.at(-1).text.includes('dan chiqdingiz'), state.sent.at(-1).text);
+    // he went to the third instead: its card on arrival, nothing is sent twice after it
+    state.field_visits.push({ id: 822, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-7), ended_at: null, outcome: [] });
+    await M.visitTick(); eq(cards().length, 3); state.field_visits[1].ended_at = iso(0); await M.visitTick(); eq(cards().length, 3, 'Iqbol had been sent');
+  } finally { flowOff(); }
 });

@@ -2,12 +2,12 @@
 // THE weekly routes of the agents (owner, 09.12.2026: «the newest route, the only one»). When an agent has a route here, it is
 // THE route: the morning plan, «my route», the owner's JUMAVOY — nothing is taken from LINKO or the MitalCRM weekly route.
 // Copied from the owner's tables «Маршрут на неделю» (photos of 09.12.2026): the order, the road and visit minutes, the arrival
-// time; «Обед и намаз» — 60 minutes at the time given there. Key = the agent's profile id (profiles.id).
+// time; «Обед и намаз» — 60 minutes at the time given there. 21.12: Qahramonjon and Abdulmutallib too (tables of 17.12). Key = the agent's profile id (profiles.id).
 // Pure — used by team-bot (index.ts) and the owner's bot (ai-bot).
 
 // [client, road min, visit min (null — not set), arrival HH:MM, new?]
 type Stop = [string, number, number | null, string, boolean?];
-type Day = { stops: Stop[]; lunch: string; end: string };
+type Day = { stops: Stop[]; lunch?: string; end: string }; // no lunch — the day is over before it
 export type Route = { agent: string; names: string[]; since: string; start: string; days: Record<number, Day> };
 
 const TUE_FRI_ADHAM: Stop[] = [
@@ -67,6 +67,61 @@ export const ROUTES: Record<string, Route> = {
         ['Namangan Sodiqjon Nematjon Qishloq', 15, 30, '15:45'], ['Namangan Ismoilxon Rovuston', 15, 60, '16:30'], ['Namangan Xabibulloh Motorist Shartnoma', 15, 60, '17:45']] },
     },
   },
+  // Qahramonjon Abduxakimov (the owner's table of 17.12.2026)
+  '9dde888a-777e-41b8-af12-e7a48b02b233': {
+    agent: 'Qahramonjon', names: ['кахрамон', 'каҳрамон', 'қаҳрамон', 'qahramon', 'qaxramon', 'kahramon', 'kaxramon'], since: '2026-12-17', start: '08:45',
+    days: {
+      1: { end: '17:05', lunch: '12:30', stops: [
+        ["Marg'ilon Abdurashid Okmasjid Tex", 10, 15, '08:55'], ["Marg'ilon Boburjon Yangi Bog", 10, 15, '09:20'], ["Marg'ilon Anvarjon", 5, 15, '09:40'],
+        ["Marg'ilon Jasurbek", 10, 45, '10:05'], ["Marg'ilon Hikmatillo", 15, 45, '11:05'], ["Marg'ilon Muhammadyunus Akvapark", 5, 15, '11:55'],
+        ["Marg'ilon Lutfullo", 15, 15, '13:30'], ["Marg'ilon Dilshodbek", 10, 45, '13:55'], ["Marg'ilon Abdusamad", 15, 15, '14:55'],
+        ["Marg'ilon Qudratillo", 20, 45, '15:30'], ["Marg'ilon Izzatillo Baxrin", 5, 45, '16:20']] },
+      2: { end: '17:25', lunch: '12:30', stops: [
+        ["Oltiariq Otabek Poloson", 60, 15, '09:45'], ["Oltiariq Nurmuhammad", 15, 30, '10:15'], ["Oltiariq Sohibjon Motorist", 20, 30, '11:05'],
+        ["Oltiariq Arabboy", 20, 45, '13:30'], ["Oltiariq Bahodir Motorist", 15, 15, '14:30'], ["Oltiariq Hayotbek", 20, 30, '15:05'],
+        ["Oltiariq Aliakbar", 10, 15, '15:45'], ["Oltiariq Abbosali", 20, 30, '16:20'], ["Oltiariq Asilbek", 20, 15, '17:10']] },
+      3: { end: '12:15', stops: [
+        ["Qo'shtepa Abdurashid Qumtepa Oil", 25, 25, '09:10'], ["Qo'shtepa Mahmudjon", 15, 30, '09:50'], ["Qo'shtepa Abdumalik", 5, 15, '10:25'],
+        ["Qo'shtepa Doniyorbek", 15, 15, '10:55'], ["Qo'shtepa Mansurjon", 20, 45, '11:30']] },
+      4: { end: '14:15', lunch: '12:30', stops: [
+        ["Rishton Hofizbek", 60, 30, '09:45'], ["Rishton Sherzodjon", 10, 45, '10:25'], ["Rishton Lazizbek", 20, 30, '11:30'],
+        ["Rishton Sanjarbek", 25, 45, '13:30']] },
+      5: { end: '17:05', lunch: '12:30', stops: [
+        ["Toshloq Azizbek", 15, 45, '09:00'], ["Toshloq Muhammadyusuf", 10, 45, '09:55'], ["Toshloq Boburjon", 15, 45, '10:55'],
+        ["Toshloq Gulomjon", 20, 30, '12:00'], ["Toshloq Paxlavon", 15, 30, '13:45'], ["Toshloq Toxirjon", 20, 45, '14:35'],
+        ["Toshloq Izzatillo", 5, 30, '15:25'], ["Toshloq Shukurillo GlobalLionInvest", 5, 30, '16:00'], ["Toshloq Abdulhamid Beshalsh Garaj", 5, 30, '16:35']] },
+      6: { end: '14:20', lunch: '12:30', stops: [
+        ["Yozyovon Valisher", 45, 30, '09:30'], ["Yozyovon Muhammadsolih", 10, 45, '10:10'], ["Yozyovon Nuriddin", 10, 30, '11:05'],
+        ["Yozyovon Rustamjon", 15, 30, '11:50'], ["Marg'ilon Abdusamatjon", 45, 15, '14:05']] },
+    },
+  },
+  // Abdulmutallib Sobirov (the owner's table of 17.12.2026)
+  '1ce1ef65-59c6-4b50-9f09-e309a6387f19': {
+    agent: 'Abdulmutallib', names: ['абдулмуттолиб', 'абдулмутталиб', 'абдулмуталиб', 'абдулмуталлиб', 'abdulmutallib', 'abdulmutalib', 'abdulmuttalib', 'abdulmuttolib', 'abdulmottolib'], since: '2026-12-17', start: '08:45',
+    days: {
+      1: { end: '14:05', lunch: '12:30', stops: [
+        ["Vodil Navroz", 40, 30, '09:25'], ["Vodil Jahongir", 10, 45, '10:05'], ["Vodil Ilhomjon Arka", 15, 30, '11:05'],
+        ["Avval Azamat", 60, 30, '13:35']] },
+      2: { end: '18:00', lunch: '12:30', stops: [
+        ["Farg'ona Iqboljon Zakanal", 20, 40, '09:05'], ["Farg'ona Fazliddin Zakanal", 10, 30, '09:55'], ["Farg'ona Abrorjon Zakanal", 10, 20, '10:35'],
+        ["Farg'ona Muhammadjon Zakanal", 5, 40, '11:00'], ["Quvasoy Muhammadshukur", 40, 40, '13:30'], ["Quvasoy Abdumajid Valik", 30, 20, '14:40'],
+        ["Quvasoy Farhod Qo'chqorchi", 30, 30, '15:30'], ["Farg'ona Ahadjon Oil Sentr", 20, 30, '16:20'], ["Farg'ona Lochinbek", 5, 30, '16:55'],
+        ["Farg'ona Abdulahad", 5, 30, '17:30']] },
+      3: { end: '16:10', lunch: '12:30', stops: [
+        ["Farg'ona Xusniddin", 30, 40, '09:15'], ["Farg'ona Nasibilloh", 5, 20, '10:00'], ["Farg'ona Nematillo Komsomolskiy", 5, 20, '10:25'],
+        ["Farg'ona Xojiakbar Urjuza Choraxa", 5, 20, '10:50'], ["Farg'ona Muhammadjon", 5, 30, '11:15'], ["Farg'ona Xayotbek", 5, 60, '13:30'],
+        ["Farg'ona Salohiddin Kirgili Tex", 10, 20, '14:40'], ["Farg'ona Yusuf Kirgili Tex", 5, 20, '15:05'], ["Farg'ona Dilshodjon Dizel", 15, 30, '15:40']] },
+      4: { end: '15:45', lunch: '12:30', stops: [
+        ["Farg'ona Elyorjon", 30, 30, '09:15'], ["Farg'ona Saidjon Howo Sentr", 15, 30, '10:00'], ["Farg'ona Ziyodillo Motorist", 5, 30, '10:35'],
+        ["Farg'ona Abubakr Korobka", 5, 30, '11:10'], ["Farg'ona Abdulaziz Gorgaz", 15, 30, '11:55'], ["Farg'ona Fozilxon", 15, 90, '13:40'],
+        ["Farg'ona Iqbol", 15, 20, '15:25']] },
+      5: { end: '15:45', lunch: '12:30', stops: [
+        ["Farg'ona Nodirbek Beshbola", 30, 30, '09:15'], ["Quva Alisher", 60, 60, '10:45'], ["Quva Muhammadsodiq", 5, 60, '13:30'],
+        ["Quva Xusanboy", 15, 60, '14:45']] },
+      6: { end: '14:00', lunch: '12:30', stops: [
+        ["Chimyon Nurmuhammad", 60, 90, '09:45'], ["Farg'ona Muhammadyusuf Aeroport", 60, 30, '13:30']] },
+    },
+  },
 };
 
 const WD_UZ = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
@@ -85,7 +140,9 @@ export function routeByName(name: string): { id: string; r: Route } | null {
 export function dayOf(r: Route, date: string) { return r.days[weekdayOf(date)] || null; }
 
 // the route client → the CRM client (its debt, phone): the same name, else the most shared distinctive words
-const CITY = new Set(['namangan', 'chortoq', 'kosonsoy', 'uychi', 'chust', 'pop', 'norin', 'uchqorgon', 'yangiqorgon', 'toraqorgon', 'mingbuloq', 'yoli', 'bozor', 'bozori']);
+export const CITIES = ['namangan', 'chortoq', 'kosonsoy', 'uychi', 'chust', 'pop', 'norin', 'uchqorgon', 'yangiqorgon', 'toraqorgon', 'mingbuloq',
+  'margilon', 'fargona', 'oltiariq', 'qoshtepa', 'rishton', 'toshloq', 'yozyovon', 'vodil', 'avval', 'quvasoy', 'quva', 'chimyon'];
+const CITY = new Set([...CITIES, 'yoli', 'bozor', 'bozori']);
 export function crmName(name: string, clients: string[]): string | null {
   const kn = key(name); if (!kn) return null;
   const exact = clients.find(c => key(c) === kn); if (exact) return exact;
@@ -125,13 +182,15 @@ export function routeText(r: Route, date: string, debts?: Map<string, number>) {
     const debt = debts?.get(s[0]);
     return `${i + 1}. ${s[3]} — ${s[0]}${s[4] ? ' 🆕' : ''}${s[2] ? ` · ${s[2]} daq` : ''}${debt && debt > 0.5 ? ` · qarz $${Math.round(debt).toLocaleString('ru-RU').replace(/\s/g, ' ')}` : ''}`;
   });
+  // lunch stands where it is in the day: before the first client he reaches after it
+  if (d.lunch) { const i = d.stops.findIndex(s => s[3] > d.lunch!); lines.splice(i < 0 ? lines.length : i, 0, `🍽 ${d.lunch} — tushlik va namoz (60 daq)`); }
   return [`🗺 Bugungi marshrut — ${WD_UZ[wd]}, ${dm}`, `Chiqish ${r.start} · ${d.stops.length} ta mijoz · ${r.start}–${d.end}`, '', ...lines,
-    `🍽 ${d.lunch} — tushlik va namoz (60 daq)`, '', "Vaqt — mijozga yetib borish vaqti. Ketma-ketlikni o'zgartirmang."].join('\n');
+    '', "Vaqt — mijozga yetib borish vaqti. Ketma-ketlikni o'zgartirmang."].join('\n');
 }
 // the same as data (the AI tools of both bots)
 export function routeData(r: Route, date: string) {
   const wd = weekdayOf(date), d = r.days[wd];
   if (!d) return { agent: r.agent, day: WD_RU[wd], date, note: 'воскресенье — выходной, маршрута нет' };
   return { agent: r.agent, day: WD_RU[wd], weekday_uz: WD_UZ[wd], date, start: r.start, end: d.end, clients_count: d.stops.length, source: `маршрут владельца от ${r.since} (единственный действующий)`,
-    stops: d.stops.map((s, i) => ({ n: i + 1, client: s[0], arrive: s[3], road_min: s[1], visit_min: s[2], new: s[4] || undefined })), lunch_namaz: { at: d.lunch, min: 60 } };
+    stops: d.stops.map((s, i) => ({ n: i + 1, client: s[0], arrive: s[3], road_min: s[1], visit_min: s[2], new: s[4] || undefined })), lunch_namaz: d.lunch ? { at: d.lunch, min: 60 } : undefined };
 }

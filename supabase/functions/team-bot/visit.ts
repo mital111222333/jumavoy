@@ -55,6 +55,42 @@ export function sameClientAgain(fv: any, crm: string | null, asked: any[]) {
     && (!r.ended_at || start - Date.parse(r.ended_at) <= (r.status === 'asked' ? 90 : VISIT.REASK_GAP_MIN) * 60000));
 }
 
+// 21.12: a GPS place → the client of the CRM. The usual search by likeness gave «Marg'ilon Muhammadrasul» the card (and the debt!)
+// of «Marg'ilon Muhammadjon», «Boburbek» — of «Jasurbek». Here every distinctive word (not the city, not «spets») of the shorter
+// name must be in the longer one, at most one letter apart; another ending of the name (-jon / -xon / -bek) or another city is
+// another man. Not sure → null: the bot shows the place's own name and no numbers.
+const VARIANT = new Set(['spets', 'shartnoma', 'sxartnoma', 'gb']), GENERIC = new Set(['yoli', 'bozor', 'bozori', 'aka']), ENDING = /(jon|xon|bek|boy|ali|xoja)$/;
+const near = (a: string, b: string) => { // one letter changed, missing or extra
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = a.length, k = b.length; while (i < j && i < k && a[i] === b[i]) i++;
+  while (j > i && k > i && a[j - 1] === b[k - 1]) { j--; k--; }
+  return j - i <= 1 && k - i <= 1;
+};
+export function placeClient(place: string, clients: { name: string; debt?: any }[], norm: (s: any) => string, cities: string[]): string | null {
+  const city = cities.map(norm), exact = clients.find(c => norm(c.name) === norm(place)); if (exact) return exact.name;
+  const cityOf = (w: string) => city.find(c => c === w) || (w.length >= 5 ? city.find(c => c.startsWith(w)) : undefined);
+  const parse = (s: string) => {
+    const ws = norm(s).split(' ').map(w => w.length > 6 ? w.replace(/aka$/, '') : w).filter(w => w && !/^\d+$/.test(w));
+    return { towns: ws.map(cityOf).filter(Boolean) as string[], words: [...new Set(ws.filter(w => !cityOf(w) && !GENERIC.has(w) && !VARIANT.has(w)))], variant: ws.some(w => VARIANT.has(w)) };
+  };
+  const like = (a: string, b: string) => {
+    if (a === b) return 1; if (a.length < 5 || b.length < 5 || !near(a, b)) return 0;
+    const x = a.match(ENDING)?.[1], y = b.match(ENDING)?.[1]; return x && y && x !== y ? 0 : 0.8;
+  };
+  const p = parse(place); if (!p.words.length) return null;
+  const hits = clients.map(c => {
+    const q = parse(c.name), [few, many] = p.words.length <= q.words.length ? [p.words, q.words] : [q.words, p.words];
+    if (!few.length || (p.towns.length && q.towns.length && !p.towns.some(t => q.towns.includes(t)))) return null;
+    const got = few.map(w => Math.max(...many.map(m => like(w, m)))); if (got.some(g => !g)) return null;
+    return { c, key: [...q.words].sort().join(' '), variant: q.variant, s: got.reduce((a, b) => a + b, 0) - (many.length - few.length) * 0.1 };
+  }).filter(Boolean) as { c: any; key: string; variant: boolean; s: number }[];
+  if (!hits.length) return null;
+  const top = Math.max(...hits.map(h => h.s)), best = hits.filter(h => h.s > top - 0.001);
+  if (new Set(best.map(h => h.key)).size > 1) return null; // two different people fit alike
+  // one shop with several accounts («…», «… Spets», «… Shartnoma»): the plain one, else the one that owes more
+  return best.sort((a, b) => Number(a.variant) - Number(b.variant) || (Number(b.c.debt) || 0) - (Number(a.c.debt) || 0))[0].c.name;
+}
+
 const LINKO_UZ: Record<string, string> = { order: '🛒 zakaz', payment: "💵 to'lov", order_return: '↩ qaytarish', rejection: '✋ rad', march_report: '📷 foto' };
 const linkoLine = (out: any[]) => (Array.isArray(out) ? out : []).filter(o => o?.status === 'done' && LINKO_UZ[o.type])
   .map(o => o.type === 'rejection' && o.text ? `✋ rad: ${clip(String(o.text).replace(/^\s*Отказ:\s*/i, ''), 80)}` : LINKO_UZ[o.type]).join(', ');

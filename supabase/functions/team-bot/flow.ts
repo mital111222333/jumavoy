@@ -61,12 +61,21 @@ export function makeFlow(D: Deps) {
   // ── the day's row ──
   const shiftOf = async (uid: string, day = today()) => ((await sb(`team_shifts?user_id=eq.${uid}&day=eq.${day}&select=*`)) || [])[0] || null;
   const setShift = async (id: number, body: any, cond = '') => ((await sb(`team_shifts?id=eq.${id}${cond}`, { method: 'PATCH', prefer: 'return=representation', body })) || [])[0] || null;
+  // 21.12: the owner changed the route while the day is on → the day goes on by the new one
+  async function sameRoute(s: any, cab: any) {
+    const r = s.status === 'active' ? RT.plannedOf(cab, s.user_id, s.day) : null;
+    return r?.length && JSON.stringify(r) !== JSON.stringify(s.route || []) ? await setShift(s.id, { route: r }, '&status=eq.active') || s : s;
+  }
+  // the cards sent before the day has its row (the first client's one, with the morning route)
+  async function morningCards(chatId: number): Promise<string[]> {
+    try { const j = JSON.parse((await D.setting(chatId, 'ahead')) || '{}'); return j.d === today() && Array.isArray(j.c) ? j.c : []; } catch { return []; }
+  }
   async function ensureShift(who: any, chatId: number, cab: any, by: 'button' | 'gps'): Promise<{ s: any; fresh: boolean }> {
     const uid = who.user_id, day = today(), have = await shiftOf(uid, day);
-    if (have) return { s: have, fresh: false };
-    const x = await D.planExtra(uid, cab).catch(e => { warn('route')(e); return {}; }), b = await D.baseOf(uid);
+    if (have) return { s: await sameRoute(have, cab), fresh: false };
+    const x = await D.planExtra(uid, cab).catch(e => { warn('route')(e); return {}; }), b = await D.baseOf(uid), seen = await morningCards(chatId);
     const ins = await sb('team_shifts?on_conflict=user_id,day', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation',
-      body: { user_id: uid, supervisor_id: who.supervisor_id || null, owner_id: b.owner, agent: cab?.agent || who.name || '', chat_id: chatId, day, start_by: by, route: PL.routeOf(cab, x, day), data: {} } });
+      body: { user_id: uid, supervisor_id: who.supervisor_id || null, owner_id: b.owner, agent: cab?.agent || who.name || '', chat_id: chatId, day, start_by: by, route: PL.routeOf(cab, x, day), data: seen.length ? { cards: seen } : {} } });
     return ins?.[0] ? { s: ins[0], fresh: true } : { s: await shiftOf(uid, day), fresh: false };
   }
   const dayRows = async (uid: string, day = today()) => (await sb(`team_visit_reports?user_id=eq.${uid}&day=eq.${day}&select=${FSEL}&order=started_at.desc`)) || [];
@@ -77,7 +86,10 @@ export function makeFlow(D: Deps) {
     // «Chust Akmal» of the route = «Chust Akmal Moychi» of the GPS zone: every word of the shorter name is in the longer one
     const within = (a: string, b: string) => { const [x, y] = [a.split(' '), b.split(' ')].sort((p, q) => p.length - q.length); return x.length >= 2 && x.every(w => y.includes(w)); };
     const been = (c: string) => { const k = DY.nkey(c); return keys.some(x => x === k || within(x, k)); };
-    return { route, done: route.filter(been).length, next: route.find(c => !been(c) && !skip.includes(c)) || null };
+    // the next one = the first not visited AFTER the client he was at last; those left behind come at the end
+    let at = -1;
+    for (const r of rows) if (r.status !== 'skipped') { const ks = [DY.nkey(r.crm_client), DY.nkey(r.client)].filter(Boolean); at = route.findIndex(c => { const k = DY.nkey(c); return ks.some(x => x === k || within(x, k)); }); if (at >= 0) break; }
+    return { route, done: route.filter(been).length, next: [...route.slice(at + 1), ...route.slice(0, at + 1)].find(c => !been(c) && !skip.includes(c)) || null };
   }
 
   // ── the prices known at this client: approved ones + his own that still wait ──
@@ -101,11 +113,25 @@ export function makeFlow(D: Deps) {
       last: info.last || null, dossier: (dos || []).map((d: any) => d.notes).filter(Boolean)[0] || '', prices, today: day };
   }
   const panelKb = (extra = '') => ({ inline_keyboard: [[{ text: SH.BTN.panel, web_app: { url: url(extra) } }]] });
-  async function sendCard(chatId: number, uid: string, cab: any, client: string, s: any) {
+  async function sendCard(chatId: number, uid: string, cab: any, client: string, s: any, head = '') {
     const c = await cardOf(uid, cab, client, s);
-    await say(chatId, SH.cardText(c, await rate()), panelKb(`&c=${q(client)}`));
+    await say(chatId, (head ? head + '\n\n' : '') + SH.cardText(c, await rate()), panelKb(`&c=${q(client)}`));
     const cards = [...new Set([...(s?.data?.cards || []), client])].slice(-60);
     if (s?.id) await setShift(s.id, { data: { ...(s.data || {}), cards } }).catch(warn('cards'));
+  }
+  // 21.12 (owner): the information about the clients comes along the route, before he is there — the first client's card with the
+  // morning route, the next one's as soon as he leaves a client. Once a day per client; where he goes is still his own choice.
+  async function first(uid: string, chatId: number, route: string[]) {
+    if (!route.length || !await on() || await shiftOf(uid)) return;
+    const cab = await D.cabinetOf(uid); if (!cab || (await morningCards(chatId)).includes(route[0])) return;
+    await D.setSetting(chatId, 'ahead', JSON.stringify({ d: today(), c: [route[0]] })); // marked first: never twice
+    await sendCard(chatId, uid, cab, route[0], { route }, SH.HEAD.first);
+  }
+  async function ahead(uid: string) {
+    const s0 = await shiftOf(uid); if (s0?.status !== 'active' || !s0.chat_id || !(await D.whoIs(s0.chat_id))) return;
+    const cab = await D.cabinetOf(uid); if (!cab) return;
+    const s = await sameRoute(s0, cab), next = routeState(s, await dayRows(uid)).next;
+    if (next && !(s.data?.cards || []).includes(next)) await sendCard(s.chat_id, uid, cab, next, s, SH.HEAD.next);
   }
   async function goTo(chatId: number, uid: string, cab: any, s: any, client: string) {
     const up = await setShift(s.id, { cur_client: client, cur_route: (s.route || []).includes(client) });
@@ -120,7 +146,7 @@ export function makeFlow(D: Deps) {
     const rows = await dayRows(who.user_id), st = routeState(s, rows);
     await say(chatId, fresh ? `☀️ Ish kuni boshlandi — ${hm(s.started_at)}. Marshrutda ${st.route.length} ta mijoz.\nHar bir mijozdan chiqqach pastdagi «${SH.BTN.next}» ni bosing.` : `Ish kuni ${hm(s.started_at)} da boshlangan ✅`, SH.dayKeyboard);
     if (s.status === 'review') await setShift(s.id, { status: 'active', ended_at: null });
-    if (fresh && st.next) return goTo(chatId, who.user_id, cab, s, st.next);
+    if (fresh && st.next && !(s.data?.cards || []).includes(st.next)) return goTo(chatId, who.user_id, cab, s, st.next); // (his card may be here since the morning)
     return askRoute(chatId, s, rows);
   }
   async function askRoute(chatId: number, s: any, rows?: any[]) {
@@ -487,6 +513,6 @@ export function makeFlow(D: Deps) {
     return bad('op?');
   }
   const word = (chatId: number, who: any, cab: any, w: string) => w === 'start' ? start(chatId, who, cab) : w === 'next' ? next(chatId, who, cab) : end(chatId, who, cab);
-  return { on, now: () => GATE.v, rate, start, next, end, word, step, target, fixMode, visitButton, dayButton, arrived, questions, left, sendReview, tick, api, url, panelKb, buildDay, known, _reset: () => { GATE = { at: 0, v: false }; RATE = { at: 0, v: null }; } };
+  return { on, now: () => GATE.v, rate, start, next, end, word, step, target, fixMode, visitButton, dayButton, arrived, first, ahead, questions, left, sendReview, tick, api, url, panelKb, buildDay, known, _reset: () => { GATE = { at: 0, v: false }; RATE = { at: 0, v: null }; } };
 }
 export type Flow = ReturnType<typeof makeFlow>;

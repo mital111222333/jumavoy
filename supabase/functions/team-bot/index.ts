@@ -26,6 +26,7 @@ import * as KB from './kb.ts';
 import * as PL from './plan.ts';
 import * as DY from './day.ts';
 import * as SH from './shift.ts';
+import * as SHOP from './shop.ts';
 import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
@@ -1445,6 +1446,65 @@ export async function voiceApi(req: Request, url: URL) {
   if (!a.ok) return json({ error: 'Telegram не ответил — попробуйте ещё раз' }, 502);
   return new Response(a.body, { headers: { ...CORS, 'Content-Type': 'audio/ogg', 'Cache-Control': 'private, max-age=86400' } });
 }
+// 21.12 (owner): POST ?act=vedit {id, data, dossier?} — the owner corrects a report of a visit himself (CRM «Отчёты агентов»), waiting or
+// already approved. Who may: the same as visit_review — a manager or the owner of the agent's base. Everything the report brought (prices,
+// facts, competitors) is made again from the corrected report; an approved one is approved again at once, with his own login.
+export async function visitEditApi(req: Request) {
+  const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''), anon = env('SUPABASE_ANON_KEY');
+  if (!tok) return json({ error: 'Войдите в CRM' }, 401);
+  if (!anon) return json({ error: 'no anon key' }, 503);
+  const mine = (path: string, body?: any) => fetchT(`${CFG.sbUrl()}${path}`, { method: body ? 'POST' : 'GET', headers: { apikey: anon, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const u = await mine('/auth/v1/user'), user = u.ok ? await u.json().catch(() => null) : null;
+  if (!user?.id) return json({ error: 'Сессия устарела — войдите снова' }, 401);
+  const b = await req.json().catch(() => ({})), id = Number(b?.id);
+  if (!Number.isInteger(id) || id <= 0 || !b.data || typeof b.data !== 'object') return json({ error: 'bad request' }, 400);
+  const row = ((await sb(`team_visit_reports?id=eq.${id}&select=${VSEL},voices,owner_state`)) || [])[0];
+  const owner = row ? (await baseOf(row.user_id)).owner : null;
+  const boss = await mine('/rest/v1/rpc/is_manager', {}).then(async r => r.ok && await r.json() === true, () => false);
+  if (!row || (!boss && owner !== user.id)) return json({ error: 'Отчёт не найден или нет доступа' }, 404);
+  if (!['new', 'ok'].includes(row.owner_state) || !hasVisitData(row)) return json({ error: 'Этот отчёт сейчас у агента — исправить нельзя' }, 409);
+  if (!owner) return json({ error: 'У агента нет базы клиентов' }, 409);
+  const { data, lines, rename } = SH.ownerEdit(row.data, b.data), was = row.owner_state, client = row.crm_client || row.client;
+  data.owner_edit = { at: nowIso(), by: user.id, lines: [...(row.data.owner_edit?.lines || []), ...lines].slice(-60) };
+  const moved = was === 'new' || JSON.stringify(data.competitors) !== JSON.stringify(SHOP.toCompetitors(row.data.prices || [], row.data.others || [])); // (the database gives the keys in its own order)
+  // approved: the records it wrote into the base go, what they had replaced comes back; a newer record of the same thing is never undone
+  const src = (await sb(`kb_pending?report_id=eq.${id}&kind=in.(fact,rival)&status=in.(new,ok,edited)&select=id,kind,status,target_id`)) || [];
+  const undo: { t: string; id: number }[] = [];
+  if (was === 'ok' && moved) for (const [kind, t] of [['fact', 'ai_client_info'], ['rival', 'competitor_info']]) {
+    const ids = src.filter((k: any) => k.kind === kind && k.target_id).map((k: any) => k.target_id); if (!ids.length) continue;
+    const rows = (await sb(`${t}?id=in.(${ids.join(',')})&owner_id=eq.${owner}&select=id,replaced_by`)) || [];
+    if (rows.some((r: any) => r.replaced_by)) return json({ error: 'По этому товару в базе уже есть более новая запись — цены здесь не меняю. Исправьте в «Базе клиентов» или «Конкурентах».' }, 409);
+    undo.push(...rows.map((r: any) => ({ t, id: r.id })));
+  }
+  // from here the report waits again: if anything below fails, it stays in the queue and nothing is lost
+  const up = await sb(`team_visit_reports?id=eq.${id}&owner_state=eq.${was}`, { method: 'PATCH', prefer: 'return=representation', body: { data, owner_state: 'new', flags: V.visitFlags(row.facts, data, n(row.minutes)) } });
+  if (!up?.length) return json({ error: 'Отчёт только что изменился — обновите страницу' }, 409);
+  const next = { ...row, data };
+  if (moved) {
+    for (const x of undo) {
+      await sb(`${x.t}?replaced_by=eq.${x.id}&owner_id=eq.${owner}`, { method: 'PATCH', body: { replaced_by: null } });
+      await sb(`${x.t}?id=eq.${x.id}&owner_id=eq.${owner}`, { method: 'DELETE' });
+    }
+    if (src.length) await sb(`kb_pending?id=in.(${src.map((k: any) => k.id).join(',')})`, { method: 'PATCH', body: { status: 'auto' } });
+    const facts = V.visitClientFacts(client, data, row.agent, row.day);
+    if (facts.length) await saveClientFacts({ ...next, about: row.day, flow_id: id }, await cabinetOf(row.user_id), { competitors: [] } as any, facts);
+    await saveRivals(data.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client, report_id: id });
+  }
+  const prices = SHOP.priceRows(data.prices || [], { owner_id: owner, user_id: row.user_id, supervisor_id: row.supervisor_id || null, agent: row.agent || '', report_id: id, day: row.day, client, region: (await baseOf(row.user_id)).region }, await FL.rate());
+  await sb(`client_prices?report_id=eq.${id}`, { method: 'DELETE' });
+  if (prices.length) await sb('client_prices', { method: 'POST', body: prices });
+  if (Array.isArray(b.data.wants)) await saveWants(next, data);
+  const dos = ((await sb(`kb_pending?report_id=eq.${id}&kind=eq.dossier&status=eq.new&select=id,row&limit=1`)) || [])[0];
+  if (dos) {
+    const notes = rename(typeof b.dossier === 'string' && b.dossier.trim() ? b.dossier.trim().slice(0, 4000) : String(dos.row?.notes || ''));
+    if (notes !== dos.row?.notes) await sb(`kb_pending?id=eq.${dos.id}&status=eq.new`, { method: 'PATCH', body: { row: { ...dos.row, notes } } });
+  }
+  if (was === 'ok') {
+    const r = await mine('/rest/v1/rpc/visit_review', { p_id: id, p_ok: true, p_note: '' });
+    if (!r.ok) return json({ error: 'Исправлено, но в базу не записано — отчёт снова ждёт вашего подтверждения' }, 502);
+  }
+  return json({ ok: true, state: was, changed: lines.length });
+}
 export async function linkApi(req: Request) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!tok) return json({ error: 'Войдите в кабинет по логину' }, 401);
@@ -2692,6 +2752,7 @@ export async function serve(req: Request) {
   try {
     if (url.searchParams.get('act') === 'link' && req.method === 'POST') return await linkApi(req);
     if (url.searchParams.get('act') === 'voice' && req.method === 'GET') return await voiceApi(req, url);
+    if (url.searchParams.get('act') === 'vedit' && req.method === 'POST') return await visitEditApi(req);
     if (url.searchParams.get('act') === 'day' && req.method === 'POST') return await dayApi(req);
     if (url.pathname.endsWith('/tasks')) return await miniApi(req, 'tasks');   // the agent's own board (tasks.html)
     if (url.pathname.endsWith('/wallet')) return await miniApi(req, 'wallet'); // the agent's own wallet (wallet.html)

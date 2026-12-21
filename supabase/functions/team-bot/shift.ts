@@ -133,6 +133,35 @@ export function editVisit(prev: any, sent: any): { data: any; lines: string[] } 
   return { data: finishData(keep), lines };
 }
 
+// ───────────── 21.12 (owner): the owner corrects a report himself in the CRM instead of sending it back ─────────────
+// sent: only what he changed (Russian words), prices — the whole table with the keys of the old rows. A brand / a product renamed in the
+// table is renamed in every text of the report too: «Cortex» → «Kortex» is typed once.
+const RX = (s: string) => new RegExp(`(?<![\\p{L}\\d])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'giu');
+export function renamer(prev: S.Price[], sent: any[]): (t: string) => string {
+  const pairs: [RegExp, string][] = [];
+  const add = (a: string, b: string, min: number) => { if (a && b && a !== b && a.length >= min) pairs.push([RX(a), b]); };
+  for (const x of Array.isArray(sent) ? sent : []) {
+    const old = prev.find(p => p.key === String(x?.key || '')), p = old && S.cleanPrice(x);
+    if (old && p) { add(old.product, p.product, 4); add(old.brand, p.brand, 2); }
+  }
+  return t => pairs.reduce((s, [re, to]) => s.replace(re, () => to), t);
+}
+const deep = (v: any, f: (t: string) => string): any => typeof v === 'string' ? f(v) : Array.isArray(v) ? v.map(x => deep(x, f)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, f)])) : v;
+export function ownerEdit(prev: any, sent: any): { data: any; lines: string[]; rename: (t: string) => string } {
+  const s = { ...(sent && typeof sent === 'object' ? sent : {}) }, old = prev || {};
+  // the owner reads the Russian words, the agent the Uzbek ones: an untouched Russian text is not an edit
+  for (const p of TEXTS) if (p in s && same(clip(s[p], 700), clip(at(old, p), 700))) delete s[p];
+  const rename = renamer(old.prices || [], s.prices), e = editVisit(old, s), lines = [...e.lines];
+  let d: any = e.data;
+  for (const k of ['problems', 'requests'] as const) if (Array.isArray(s[k])) {
+    const l = s[k].map((x: any) => clip(x, 300)).filter(Boolean).slice(0, 12);
+    if (JSON.stringify(l) !== JSON.stringify(d[k] || [])) { d[k] = l; lines.push(`${k}: ${l.join('; ') || '—'}`); }
+  }
+  const { prices, gone, ...words } = d;
+  d = { ...deep(words, rename), prices, ...(gone ? { gone } : {}) };
+  return { data: finishData(d), lines, rename };
+}
+
 // ───────────── the questions, 5 minutes after he came in ─────────────
 export function flowQuestions(v: { agent: string; client: string; started: string; ended: string | null; minutes: number }, f: any, known: any[] = [], extra: string[] = []) {
   const out = [v.ended ? `🏪 ${v.client} — chiqdingiz (${v.minutes} daqiqa, ${v.started}–${v.ended}).` : `🏪 ${v.client} — ${v.minutes} daqiqadan beri shu yerdasiz (${v.started} dan).`];

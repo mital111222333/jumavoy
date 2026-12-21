@@ -9,7 +9,8 @@ export const OWN = ['MITAL', 'Mitanol', 'DELPIN', 'MATTEX', 'Golden Booster', 'L
 // the MAIN competitors on the Fergana market — the owner's list «Бренд давлат» (02.12.2026); they go to the speech model first
 export const RIVALS_MAIN = ['Mannol', 'Fanfaro', 'Total', 'Forsaj', 'Castrol', 'ZIC', 'Pemco', 'Valvoline', 'Graumann', 'ZOON', 'Synheon', 'Aveno',
   'Hyundai XTeer', 'Lukoil', 'Zitron', 'Liqui Moly', 'Fosser', 'SRS', 'Fuchs', 'LUXE', 'Rowe', 'Shell', 'Micking', 'Winiron', 'Korion', 'Lotos',
-  'Wolf', 'Champion', 'Petrovoll', 'Germangold', 'Auster', 'Speedex', 'Wezer', 'MN', 'S-Oil Seven', 'Sintec', 'Rolf', 'Valesco'];
+  'Wolf', 'Champion', 'Petrovoll', 'Germangold', 'Auster', 'Speedex', 'Wezer', 'MN', 'S-Oil Seven', 'Sintec', 'Rolf', 'Valesco',
+  'Kortex']; // 21.12: the owner's word — written with K
 // 05.12: + the owner's full list of oil brands on the Uzbek market (by country). Mitanol, Golden Booster, DELPIN, Liman/Leman were in that
 // list too — they are OURS and stay out of here (a test checks it).
 const RIVALS_BY_ORIGIN: [string, string[]][] = [
@@ -33,7 +34,7 @@ export const RIVALS = [...RIVALS_MAIN, ...RIVALS_OTHER];
 // «дубайское масло», «корейское» — the AI knows which brands the agent means
 export const ORIGINS = RIVALS_BY_ORIGIN.map(([c, b]) => `${c}: ${b.join(', ')}`).join('; ');
 export const SPECS = ['0W-20', '5W-30', '5W-40', '10W-40', '10W-60', '15W-40', '20W-50', '75W-90', '75W-80', 'ATF', 'Dexron', 'Dexron VI', 'CVT', 'DCT',
-  'SAE', 'API', 'SN', 'SP', 'SL', 'CF', 'GL-5', 'C3'];
+  'SAE', 'API', 'SN', 'SP', 'SL', 'CF', 'GL-5', 'C3', 'CI-4', 'CK-4', 'CJ-4', 'CH-4'];
 // Uzbek / Russian trade words of the agents
 export const WORDS = ['moy', "yog'", 'motor moyi', 'sintetika', 'yarim sintetika', 'polusintetika', 'mineral', 'transmissiya moyi', 'karobka moyi',
   'antifriz', 'tosol', 'tormoz suyuqligi', 'filtr', 'moy filtri', 'havo filtri', 'kanistra', 'bochka', 'karobka', 'dona', 'litr', 'motorist', 'usta',
@@ -67,6 +68,9 @@ const ALIASES: [RegExp, string][] = [
   [W('spidex|spideks|speedex|спидекс'), 'Speedex'],
   [W('vezer|wezer|везер'), 'Wezer'],
   [W('valesko|valesco|валеско'), 'Valesco'],
+  [W('cortex|korteks|kortex|cortecs|кортекс'), 'Kortex'],
+  [W("diz[\\s-]?el'?n[iy]{1,2}y?"), 'dizel'],
+  [W("c[\\s-]?i[\\s-]?4|(?:си|ци)[\\s-]?(?:ай|и)[\\s-]?(?:4|четыре)|si[\\s-]?ay[\\s-]?(?:4|to'?rt)"), 'CI-4'],
   [W('zoon|зун|зоон'), 'ZOON'],
   [W('(?:likvi|likvid|liki|ликви|ликвид)[\\s-]+(?:moli|moly|molli|моли|молли)'), 'Liqui Moly'],
   [W('motyul|мотюль|мотуль'), 'Motul'],
@@ -179,4 +183,6 @@ export const STT_TERMS = [...OWN, 'Mitanol S-Force', 'Mitanol X-Force', 'Mitanol
 export const HINTS = `НАШИ марки (компания MITAL — это мы, НЕ конкуренты): ${OWN.join(', ')}; линейки: Mitanol S-Force / X-Force / M-Force / Turbo / Syngear, DELPIN Classic SX / Extreme / Gasoline / Premium SP, MATTEX Impulse, Golden Booster Purple / Red / Hybrid, Liman (и Liman green).
 ГЛАВНЫЕ КОНКУРЕНТЫ на рынке Ферганы (пиши марку ТАК, если звучит похоже): ${RIVALS_MAIN.join(', ')}. Другие марки рынка Узбекистана по странам — ${ORIGINS}. («Дубайское / корейское / турецкое / местное масло» — это марки из этих групп; если марка не названа, так и пиши: «дубайское масло», не выдумывай марку.)
 Как это часто слышится: «Дельфин / Delfin» = DELPIN; «Матекс» = MATTEX; «Метанол / Митанол» = Mitanol; «Голден бустер» = Golden Booster; «Корион / Koryon» = Korion; «Микинг» = Micking; «Зитрон / Битрон» = Zitron; «Авено / Авеста» = Aveno; «Форсаж» = Forsaj; «Герман голд» = Germangold; «Зун» = ZOON (конкурент, Корея); «Любек» = Lubex; «Ликви моли» = Liqui Moly; «Кикс» = Kixx; «Экстир», «Хёндай G700» = Hyundai XTeer (G700 — линейка масла XTeer, не машина); «Зик» = ZIC; «Эс ойл» = S-Oil Seven.
+«Кортекс / Cortex» = Kortex (конкурент, пишется через K).
+ДИЗЕЛЬНОЕ 10W-40 («dizel pozitsiya», «дизельная позиция», для фур, Isuzu, КамАЗ) у Mitanol — это класс CI-4: пиши «10W-40 CI-4», НЕ «SL». SL — бензиновый класс; если агент сказал «дизель» и послышалось «SL», это CI-4.
 Вязкость пиши так: 5W-30, 10W-40 («besh v o'ttiz», «пять в тридцать» = 5W-30). karobka moyi / коробка = трансмиссионное масло (ATF); tosol / antifriz = охлаждающая жидкость.`;

@@ -1651,3 +1651,66 @@ Deno.test('21.12 💰📊🧠 the agents\' limits, exchange, results and memory 
   await M.hubOp(A, { op: 'forget', id: items[0].id }); ok(!state.memory.some((r: any) => r.text === 'ovozli javob') && state.memory.some((r: any) => r.id === 90), 'forgotten, only his');
   eq((await M.hubOp('00000000-0000-4000-8000-000000000009', { op: 'dashboard' })).status, 401, 'unlinked');
 });
+
+// ───────────── 21.12 (owner): he corrects a report himself in the CRM — waiting or already approved; a renamed brand is renamed everywhere ─────────────
+const OWN_REP = () => ({ is_report: true, talk: 'Клиент продвигает Cortex по 14', talk_uz: 'Mijoz Cortex sotyapti', answer: 'берёт Cortex', answer_uz: 'Cortex olyapti', order: { made: false, why_not: 'Cortex дешевле', sum: null, currency: 'USD', what: '' }, payment: { paid: null, promise_amount: null, promise_date: null, currency: 'USD' },
+  problems: ['Перешёл на Cortex'], requests: [], wants: [], others: [], manual: {}, summary: 'Cortex по 14',
+  prices: [{ key: 'cortex|||pack', ours: false, brand: 'Cortex', product: '', pack: '', per: 'pack', buy: 14, currency: 'USD', sell: null, sell_currency: 'USD', supplier: '', terms: '', stock: '', top: true },
+    { key: 'mitanol|10w-40sl||pack', ours: true, brand: 'Mitanol', product: '10W-40 SL', pack: '', per: 'pack', buy: null, currency: 'USD', sell: 150, sell_currency: 'USD', supplier: '', terms: '', stock: '', top: false }],
+  competitors: [{ competitor: 'Cortex', product: '', unit: '', price: 14, currency: 'USD', kind: 'price', side: '', note: 'продаётся лучше всего', valid_to: null }] });
+Deno.test('21.12 vocab: Kortex with K; the diesel 10W-40 is CI-4', () => {
+  eq(VOC.fixTerms('Cortex moyi, кортекс'), 'Kortex moyi, Kortex');
+  eq(VOC.fixTerms("diz elniy 10w40 si ay to'rt"), 'dizel 10W-40 CI-4'); eq(VOC.fixTerms('10W-40 ci4'), '10W-40 CI-4');
+  ok(VOC.HINTS.includes('CI-4') && VOC.RIVALS.includes('Kortex'));
+});
+Deno.test('21.12 owner edit (pure): one rename goes through every text; untouched words stay as they were', async () => {
+  const SHF = await import('./shift.ts'), old = OWN_REP();
+  const r = SHF.ownerEdit(old, { talk: old.talk, answer: 'возьмёт через месяц', prices: [{ ...old.prices[0], brand: 'Kortex' }, { ...old.prices[1], product: '10W-40 CI-4' }], problems: [...old.problems, 'Нет денег'] });
+  ok(!JSON.stringify({ ...r.data, prices: 0, gone: 0 }).includes('Cortex'), JSON.stringify(r.data));
+  eq(r.data.talk_uz, 'Mijoz Kortex sotyapti', 'the Uzbek words are kept'); eq(r.data.answer, 'возьмёт через месяц'); eq(r.data.answer_uz, 'возьмёт через месяц');
+  eq(r.data.prices.map((p: any) => [p.brand, p.product, p.buy, p.sell]), [['Kortex', '', 14, null], ['Mitanol', '10W-40 CI-4', null, 150]]);
+  eq(r.data.competitors.map((c: any) => c.competitor), ['Kortex']); eq(r.data.problems, ['Перешёл на Kortex', 'Нет денег']);
+  eq(SHF.ownerEdit(old, { talk: old.talk, prices: [{ ...old.prices[0], brand: 'Kortex' }, old.prices[1]] }).lines.length, 1, 'only the renamed row'); eq(SHF.ownerEdit(r.data, { talk: r.data.talk, prices: r.data.prices }).lines, [], 'nothing changed');
+});
+Deno.test('21.12 owner edit (CRM): only the owner of the base; prices and competitors are made again; an approved report is corrected in the base', async () => {
+  reset(); M._resetReview(); M._resetDay();
+  state.owner = B; E.set('SUPABASE_ANON_KEY', 'anon_test');
+  const rep = (id: number, st: string) => ({ id, visit_id: id, user_id: A, chat_id: 100, supervisor_id: null, agent: 'Fozil', day: '2026-12-21', client: 'Iqbol', crm_client: 'Iqbol', status: 'done', owner_state: st, minutes: 10, facts: {}, transcript: 'x', data: OWN_REP(), data_len: 1, voices: [] });
+  state.team_visit_reports = [rep(520, 'new'), rep(521, 'ok'), rep(522, 'back')];
+  state.client_prices = [{ id: 1, report_id: 520, brand: 'Cortex', status: 'new' }, { id: 2, report_id: 521, brand: 'Cortex', status: 'ok' }];
+  state.ai_client_info = [{ id: 40, owner_id: B, client: 'Iqbol', party: 'Old', replaced_by: 88 }, { id: 88, owner_id: B, client: 'Iqbol', category: 'price', subject: '', party: 'Cortex', side: 'buy', price: 14, detail: '', replaced_by: null }];
+  state.competitor_info = [{ id: 7, owner_id: B, brand: 'Cortex', product: '', kind: 'price', side: 'buy', region: '', price: 14, currency: 'USD', detail: '', replaced_by: null }];
+  state.kb_pending = [{ id: 215, owner_id: B, report_id: 520, kind: 'rival', status: 'new', target_id: null, client: 'Iqbol', row: { brand: 'Cortex' } }, { id: 217, owner_id: B, report_id: 520, kind: 'dossier', status: 'new', client: 'Iqbol', row: { notes: 'Cortex 14' } },
+    { id: 315, owner_id: B, report_id: 521, kind: 'fact', status: 'ok', target_id: 88, client: 'Iqbol', row: {} }, { id: 316, owner_id: B, report_id: 521, kind: 'rival', status: 'ok', target_id: 7, client: 'Iqbol', row: {} }];
+  const f0 = (globalThis as any).fetch, reviewed: any[] = [];
+  (globalThis as any).fetch = async (input: any, init: any = {}) => {
+    const u = String(input?.url || input);
+    if (u.endsWith('/rpc/is_manager')) return new Response('false');
+    if (u.endsWith('/rpc/visit_review')) { reviewed.push([init.headers.Authorization, JSON.parse(init.body)]); return new Response('{"status":"ok"}'); }
+    return f0(input, init);
+  };
+  const call = async (tok: string, b: any) => { const r = await M.visitEditApi(new Request('https://x/team-bot?act=vedit', { method: 'POST', headers: tok ? { Authorization: 'Bearer ' + tok } : {}, body: JSON.stringify(b) })); return { status: r.status, body: await r.json() }; };
+  const data = { prices: [{ ...OWN_REP().prices[0], brand: 'Kortex' }, { ...OWN_REP().prices[1], product: '10W-40 CI-4' }] };
+  try {
+    eq((await call('', { id: 520, data })).status, 401); eq((await call('tokA', { id: 520, data })).status, 404, 'the agent himself may not');
+    eq((await call('tokB', { id: 522, data })).status, 409, 'at the agent'); eq((await call('tokB', { id: 520 })).status, 400);
+    const a = await call('tokB', { id: 520, data }); eq(a.status, 200, JSON.stringify(a.body));
+    const st = (id: number) => state.team_visit_reports.find((r: any) => r.id === id);
+    eq([st(520).owner_state, reviewed.length], ['new', 0], 'still waits for the button');
+    eq(state.client_prices.filter((p: any) => p.report_id === 520).map((p: any) => [p.brand, p.product]), [['Kortex', ''], ['Mitanol', '10W-40 CI-4']]);
+    eq(state.kb_pending.find((k: any) => k.id === 215).status, 'auto'); eq(state.kb_pending.find((k: any) => k.id === 217).row.notes, 'Kortex 14');
+    ok(state.kb_pending.some((k: any) => k.report_id === 520 && k.kind === 'rival' && k.status === 'new' && k.row.brand === 'Kortex'), 'the competitor waits under the right name');
+    // approved: only words changed → the base is not touched
+    state.kb_pending = state.kb_pending.filter((k: any) => k.report_id !== 520);
+    eq((await call('tokB', { id: 521, data: { contact: 'владелец' } })).status, 200); ok(state.competitor_info.some((c: any) => c.id === 7)); eq(reviewed.length, 1);
+    st(521).owner_state = 'ok'; // (visit_review does it in the database)
+    const c = await call('tokB', { id: 521, data }); eq(c.status, 200, JSON.stringify(c.body));
+    ok(!state.competitor_info.some((x: any) => x.id === 7) && !state.ai_client_info.some((x: any) => x.id === 88), 'the wrong records are gone');
+    eq(state.ai_client_info.find((x: any) => x.id === 40).replaced_by, null, 'what they had replaced is back');
+    ok(state.kb_pending.some((k: any) => k.report_id === 521 && k.kind === 'fact' && k.status === 'new' && k.row.party === 'Kortex'));
+    eq(reviewed[1], ['Bearer tokB', { p_id: 521, p_ok: true, p_note: '' }], 'approved again with his own login');
+    // a newer record of the same thing exists → nothing is undone
+    st(521).owner_state = 'ok'; Object.assign(state.kb_pending.find((k: any) => k.report_id === 521 && k.kind === 'fact' && k.status === 'new'), { status: 'ok', target_id: 90 }); state.ai_client_info.push({ id: 90, owner_id: B, replaced_by: 91 });
+    eq((await call('tokB', { id: 521, data: { prices: [] } })).status, 409); eq(st(521).owner_state, 'ok');
+  } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; M._resetDay(); }
+});

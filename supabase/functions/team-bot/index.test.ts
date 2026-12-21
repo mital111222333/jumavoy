@@ -1714,3 +1714,53 @@ Deno.test('21.12 owner edit (CRM): only the owner of the base; prices and compet
     eq((await call('tokB', { id: 521, data: { prices: [] } })).status, 409); eq(st(521).owner_state, 'ok');
   } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; M._resetDay(); }
 });
+
+// ───────────── 21.12: the assistant learns from the owner's corrections ─────────────
+const LW = await import('./learn.ts');
+const LP = (key: string, brand: string, product = '') => ({ key, brand, product });
+Deno.test('21.12 learn (pure): a spelling is learned, another brand / grade / price is not; whole words only, JSON fields stay', () => {
+  const L = (a: any, b: any) => LW.learn([a], [{ ...b, key: a.key }]);
+  eq(L(LP('k', 'Kartex'), LP('', 'Kortex')), [{ kind: 'word', wrong: 'Kartex', good: 'Kortex' }]);
+  eq(L(LP('k', 'Шэлл'), LP('', 'Shell')).length, 1, 'Cyrillic → Latin is a spelling');
+  eq(L(LP('k', 'Shell'), LP('', 'Castrol')), [], 'another brand'); eq(L(LP('k', 'Mobil'), LP('', 'Mobis')), [], 'two real brands');
+  eq(L(LP('k', 'Zitron'), LP('', 'Citron')).map(w => w.kind), ['hint'], 'a brand we know is never replaced by code');
+  eq(L(LP('k', 'Mitanol', '10W-40 SL'), LP('', 'Mitanol', '10W-40 CI-4')), [{ kind: 'hint', wrong: 'Mitanol 10W-40 SL', good: 'Mitanol 10W-40 CI-4' }]);
+  eq(L(LP('k', 'X-Oil', '5W-30'), LP('', 'X-Oil', '10W-40')), []); eq(L(LP('k', 'X-Oil', '10W-40'), LP('', 'X-Oil', '10W-40 SN')), [], 'more detail');
+  eq(LW.learn([LP('k', 'Kartex')], [{ brand: 'Kortex' }]), [], 'a new row is no correction');
+  const w: any = [{ kind: 'word', wrong: 'Kartex', good: 'Kortex' }, { kind: 'word', wrong: 'price', good: 'X' }, { kind: 'word', wrong: 'Abba', good: 'Babba' }, { kind: 'word', wrong: 'Babba', good: 'Cabba' }, { kind: 'hint', wrong: 'Zitron', good: 'Citron' }];
+  eq(LW.fix('Kartex, kartexni, Kartexlardan, Kartexoil, Zitron, Abba', w), 'Kortex, Kortexni, Kortexlardan, Kartexoil, Zitron, Babba');
+  eq(LW.fix('{"price":1,"kartex":2,"kind":"price"}', w), '{"price":1,"kartex":2,"kind":"price"}'); eq(LW.fix('x', []), 'x');
+  ok(LW.hints(w).includes('«Zitron» → «Citron»')); eq(LW.hints([]), '');
+  eq(LW.hints([{ kind: 'word', wrong: 'a"\nb', good: 'c\\d' }]).includes('"'), false);
+});
+Deno.test('21.12 learn (bot): corrected once → the next report of any agent of this base is right; no table → all works', async () => {
+  reset(); M._resetReview(); M._resetDay(); M._resetLearned(); M._resetSpent(); M._resetDead();
+  state.owner = B; E.set('SUPABASE_ANON_KEY', 'anon_test');
+  const f0 = (globalThis as any).fetch; let table = true; const words: any[] = [{ id: 1, owner_id: B, kind: 'word', wrong: 'Kortexx', good: 'Kartex' }, { id: 2, owner_id: 'other', kind: 'word', wrong: 'Iqbol', good: 'WRONG' }];
+  (globalThis as any).fetch = async (input: any, init: any = {}) => {
+    const u = decodeURIComponent(String(input?.url || input)), J = (v: any, s = 200) => new Response(JSON.stringify(v), { status: s });
+    if (u.endsWith('/rpc/is_manager')) return J(false);
+    if (!u.includes('/team_words')) return f0(input, init);
+    if (!table) return J({ message: 'relation "team_words" does not exist' }, 404);
+    const own = (u.match(/owner_id=eq\.([^&]+)/) || [])[1], key = (u.match(/[?&]key=eq\.([^&]+)/) || [])[1], good = (u.match(/[?&]good=eq\.([^&]+)/) || [])[1];
+    if (init.method === 'POST') { words.push({ id: words.length + 1, ...JSON.parse(init.body) }); return J(null, 201); }
+    const hit = words.filter(w => w.owner_id === own && (!key || w.wrong.toLowerCase() === key) && (!good || w.good === good));
+    if (init.method === 'DELETE') { for (const h of hit) words.splice(words.indexOf(h), 1); return J([]); }
+    if (init.method === 'PATCH') { for (const h of hit) Object.assign(h, JSON.parse(init.body)); return J([]); }
+    return J(hit);
+  };
+  const rep = (id: number) => ({ id, visit_id: id, user_id: A, chat_id: 100, supervisor_id: null, agent: 'Fozil', day: '2026-12-21', client: 'Iqbol', crm_client: 'Iqbol', status: 'done', owner_state: 'new', minutes: 10, facts: {}, transcript: 'x', data: { ...OWN_REP(), prices: [{ ...OWN_REP().prices[0], key: 'kartex|||pack', brand: 'Kartex' }] }, data_len: 1, voices: [] });
+  state.team_visit_reports = [rep(700), rep(701)];
+  const edit = async (id: number, x: any) => (await M.visitEditApi(new Request('https://x/team-bot?act=vedit', { method: 'POST', headers: { Authorization: 'Bearer tokB' }, body: JSON.stringify({ id, data: { prices: [{ ...rep(id).data.prices[0], ...x }] } }) }))).json();
+  try {
+    const a = await edit(700, { brand: 'Kortex' }); eq(a.learned, [{ kind: 'word', wrong: 'Kartex', good: 'Kortex' }], JSON.stringify(a));
+    eq(words.filter(w => w.owner_id === B).map(w => [w.wrong, w.good]), [['Kortexx', 'Kortex'], ['Kartex', 'Kortex']], 'the old rule leads to the right word too');
+    eq((await M.learnedOf(A)).length, 2, 'another base is not seen');
+    const row = { ...rep(702), status: 'open', data: null, transcript: '' }; state.team_visit_reports.push(row);
+    state.gemini.push({ candidates: [{ content: { parts: [{ text: JSON.stringify({ is_report: true, talk: 'Продаёт Kartex', competitors: [{ competitor: 'Kartex', product: '5W-30', price: 14, currency: 'USD', kind: 'price' }] }) }] } }] });
+    calls = []; await M.visitStep(100, CAB_A, row, 'Kartex 14 dollar');
+    const saved = state.team_visit_reports.find((r: any) => r.id === 702).data; eq([saved.talk, saved.competitors[0].competitor], ['Продаёт Kortex', 'Kortex']);
+    ok(calls.some(c => c.url.includes('generativelanguage') && JSON.stringify(c.body).includes('«Kartex» = Kortex')), 'the AI is told too');
+    table = false; M._resetLearned(); eq(await M.learnedOf(A), []); const b = await edit(701, { brand: 'Kortex' }); eq([b.ok, b.learned], [true, []], 'no table: the edit itself is saved');
+  } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; M._resetDay(); M._resetLearned(); }
+});

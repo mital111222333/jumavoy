@@ -21,6 +21,7 @@
 import * as R from './report.ts';
 import * as V from './visit.ts';
 import * as VOC from './vocab.ts';
+import * as LW from './learn.ts';
 import * as P from './price.ts';
 import * as KB from './kb.ts';
 import * as PL from './plan.ts';
@@ -1330,10 +1331,12 @@ export async function handle(u: any): Promise<unknown> {
   if (v) {
     if (n(v.duration) > (tgt ? 600 : 180)) return say(chatId, tgt ? 'Ovozli xabar 10 daqiqagacha boʻlsin — boʻlib yuboring. / Голосовое — до 10 минут, разбейте на части.' : 'Ovozli xabar 3 daqiqagacha boʻlsin. / Голосовое — до 3 минут.');
     const media = { inlineData: { mimeType: v.mime_type || 'audio/ogg', data: b64(await tgDownload(v.file_id)) } };
-    let h = await transcribe(chatId, media, cab, tgt ? 14000 : 2000, names);
+    const learned = await learnedOf(who.user_id);
+    let h = await transcribe(chatId, media, cab, tgt ? 14000 : 2000, [...names, ...LW.names(learned)]);
     if (!h) return say(chatId, h === '' ? 'Ovozni tushunmadim, qaytadan ayting. / Не расслышал — повторите.' : 'Ovozni yozib boʻlmadi — qaytadan yuboring yoki yozing. / Не получилось распознать голос — пришлите ещё раз или напишите.');
     // a report answer is long and full of names: one more pass corrects the Uzbek spelling and the client names
-    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media, VOC.productLines(cab)); }
+    if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media, VOC.productLines(cab), learned); }
+    h = LW.fix(h, learned);
     heard = h;
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
     const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
@@ -1503,7 +1506,8 @@ export async function visitEditApi(req: Request) {
     const r = await mine('/rest/v1/rpc/visit_review', { p_id: id, p_ok: true, p_note: '' });
     if (!r.ok) return json({ error: 'Исправлено, но в базу не записано — отчёт снова ждёт вашего подтверждения' }, 502);
   }
-  return json({ ok: true, state: was, changed: lines.length });
+  const learned = await learnWords(owner, LW.learn(row.data.prices || [], b.data.prices), { id, client });
+  return json({ ok: true, state: was, changed: lines.length, learned });
 }
 export async function linkApi(req: Request) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -1620,11 +1624,11 @@ async function linkoMoneyDay0(day: string) {
 const reportNames = (rep: any) => [...new Set<string>([...(rep?.facts?.visited || []).map((v: any) => v.client), ...(rep?.facts?.route_today || [])].filter(Boolean))];
 // the speech model's words → corrected Uzbek Latin with the right client names (one cheap text request); the raw text if it fails
 // 02.12: the correction pass LISTENS to the voice too (the draft text alone cannot tell «Micking» from «Liqui Moly»); text only if the audio pass fails
-async function polishReport(chatId: number, raw: string, names: string[], media: any = null, lines: string[] = []) {
+async function polishReport(chatId: number, raw: string, names: string[], media: any = null, lines: string[] = [], learned: LW.Word[] = []) {
   if (!RCFG.polish() || raw.length < 20) return raw;
   try {
     // by ear: 40 s per model (a hung request used to eat the whole 90 s and lose the pass), then the text alone
-    const ask = (audio: boolean) => gemini({ contents: [{ role: 'user', parts: [...(audio ? [media] : []), { text: R.polishPrompt(raw, names, audio, lines) }] }], generationConfig: { temperature: 0 } }, { models: CFG.smart(), think: audio ? 'low' : 'minimal', ms: audio ? 40000 : 25000 });
+    const ask = (audio: boolean) => gemini({ contents: [{ role: 'user', parts: [...(audio ? [media] : []), { text: LW.hints(learned) + R.polishPrompt(raw, names, audio, lines) }] }], generationConfig: { temperature: 0 } }, { models: CFG.smart(), think: audio ? 'low' : 'minimal', ms: audio ? 40000 : 25000 });
     let d: any = null;
     if (media) try { d = await ask(true); } catch (e) { if ((e as any).user) throw e; console.warn('report: polish audio', redact((e as Error).message)); }
     d ||= await ask(false);
@@ -1636,10 +1640,10 @@ async function polishReport(chatId: number, raw: string, names: string[], media:
 }
 const clientMatcher = (cab: any) => (name: string) => { const h = findClient(cab, name); return h[0] && h[0].s >= 0.6 ? h[0].x : null; };
 async function extractReport(chatId: number, cab: any, rep: any, transcript: string, latest?: string) {
-  const prompt = R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups), latest });
+  const learned = await learnedOf(rep.user_id), prompt = LW.hints(learned) + R.extractPrompt({ agent: rep.agent || cab.agent, today: rep.day, about: rep.about, facts: rep.facts, transcript, clients: clientsOf(cab).map(c => c.name), followups: n(rep.followups), latest });
   try {
     const d = await gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
-    return R.parseExtract(partsText(d), clientMatcher(cab));
+    return R.parseExtract(LW.fix(partsText(d), learned), clientMatcher(cab));
   } finally { await usage(chatId, 1); }
 }
 // ask once a morning: the unique (user_id, day) makes a second tick (or /hisobot) a no-op
@@ -1766,6 +1770,29 @@ export async function baseOf(userId: string) {
   const v = { owner: cab?.[0]?.updated_by || null, region: String(pr?.[0]?.regions?.name || '') };
   BASE.set(userId, { at: Date.now(), v }); return v;
 }
+// 21.12: what the owner corrected in the reports (learn.ts), per owner of the base; no table yet / an error → nothing is learned, all works
+const LEARNED = new Map<string, { at: number; v: LW.Word[] }>();
+export const _resetLearned = () => LEARNED.clear(); // tests only
+export async function learnedOf(userId: string): Promise<LW.Word[]> {
+  const owner = userId ? (await baseOf(userId).catch(() => null))?.owner : null; if (!owner) return [];
+  const c = LEARNED.get(owner); if (c && Date.now() - c.at < 2 * 60e3) return c.v;
+  const v = await sb(`team_words?owner_id=eq.${owner}&select=kind,wrong,good&order=id.desc&limit=200`).catch(() => null);
+  const list = Array.isArray(v) ? v.filter(LW.usable) : c?.v || [];
+  LEARNED.set(owner, { at: Date.now(), v: list }); return list;
+}
+async function learnWords(owner: string, words: LW.Word[], from: { id: number; client: string }) {
+  const done: LW.Word[] = [];
+  for (const w of words) try {
+    const key = (t: string) => q(t.toLowerCase());
+    // the newest correction wins: the old rule for this word and the opposite one go, rules that led to the wrong word lead to the right one
+    await sb(`team_words?owner_id=eq.${owner}&key=eq.${key(w.wrong)}`, { method: 'DELETE' });
+    await sb(`team_words?owner_id=eq.${owner}&key=eq.${key(w.good)}`, { method: 'DELETE' });
+    await sb(`team_words?owner_id=eq.${owner}&good=eq.${q(w.wrong)}`, { method: 'PATCH', body: { good: w.good } });
+    await sb('team_words', { method: 'POST', body: { owner_id: owner, ...w, report_id: from.id, client: String(from.client || '').slice(0, 120) } });
+    done.push(w);
+  } catch (e) { console.warn('learn', redact((e as Error).message)); }
+  LEARNED.delete(owner); return done;
+}
 // an identical fact is skipped; a new price / new terms of the same brand + product + kind + side + region replace the old one
 export async function saveRivals(list: any[], ctx: { user_id: string; agent: string; day: string; client?: string; photo?: string | null; report_id?: number }, how?: string) {
   if (!Array.isArray(list) || !list.length || !ctx.user_id) return 0;
@@ -1890,16 +1917,18 @@ export async function reportTarget(chatId: number, uid: string, m: any): Promise
   return rep ? { kind: 'rep', row: rep } : null;
 }
 async function extractVisit(chatId: number, row: any, transcript: string, latest?: string) {
+  const learned = await learnedOf(row.user_id);
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
-    return V.parseVisit(partsText(d));
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: LW.hints(learned) + V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 45000 });
+    return V.parseVisit(LW.fix(partsText(d), learned));
   } finally { await usage(chatId, 1); }
 }
 // 19.12: the same reading with every price of the shop (buys / sells), the Uzbek words and the whole of 5–10 voices
 async function extractFlow(chatId: number, row: any, transcript: string, latest?: string) {
+  const learned = await learnedOf(row.user_id);
   try {
-    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest, flow: SH.PROMPT }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 60000 });
-    return SH.parseFlow(partsText(d));
+    const d = await gemini({ contents: [{ role: 'user', parts: [{ text: LW.hints(learned) + V.visitPrompt({ agent: row.agent, client: row.crm_client || row.client, today: row.day, minutes: n(row.minutes), facts: row.facts, transcript, followups: n(row.followups), latest, flow: SH.PROMPT }) }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, { models: CFG.smart(), think: 'low', ms: 60000 });
+    return SH.parseFlow(LW.fix(partsText(d), learned));
   } finally { await usage(chatId, 1); }
 }
 // one answer about a visit; null → not about the visit, the usual assistant answers it

@@ -199,7 +199,8 @@ button{cursor:pointer}
 (() => {
   const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s);
   const API0 = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
-  const REG = '?forceFunctionRegion=ap-southeast-1';
+  const REG = '?forceFunctionRegion=' + ((new URLSearchParams(location.search).get('reg') || '').match(/^[a-z]{2}-[a-z]+-\d$/) || ['ap-southeast-1'])[0]; // ?reg= — a bot whose database is elsewhere
+  { const b = new URLSearchParams(location.search).get('bot'); if (b) document.title = document.title.replace('JUMAVOY', b.slice(0, 40)); }
   const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/mini' + REG : '';
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private */ } } };
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* full */ } } };
@@ -237,12 +238,13 @@ button{cursor:pointer}
   }
 
   // ── tabs ──
+  const BOT = (new URLSearchParams(location.search).get('bot') || 'JUMAVOY').slice(0, 40); // the same pages serve other bots too
   let tab = location.hash.includes('memory') ? 'memory' : 'stats';
   function show(t) {
     tab = t;
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === t));
     $('#ttl').textContent = t === 'stats' ? 'Итоги' : 'Память'; scrollTo(0, 0);
-    $('#ttlSub').textContent = t === 'stats' ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()) : 'Что JUMAVOY о вас помнит';
+    $('#ttlSub').textContent = t === 'stats' ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()) : 'Что ' + BOT + ' о вас помнит';
     $('#stats').hidden = t !== 'stats'; $('#memory').hidden = t !== 'memory';
     if (t === 'stats') loadStats(); else loadMemory();
   }
@@ -326,7 +328,7 @@ button{cursor:pointer}
     const P = d.plan;
     if (now && P && P.plan) out.push(`<div class="card"><h2>План продаж<small>осталось ${P.days_left ?? '—'} раб. дн.</small></h2><div class="hrow"><span class="nm"><b>Команда</b> $${num(P.fact)} из $${num(P.plan)}</span><span class="tr"><i style="width:${Math.min(100, P.pct || 0)}%;background:var(--green)"></i></span><span class="vv">${P.pct ?? 0}% → ${P.forecast_pct ?? '—'}%</span></div>${(P.agents || []).map(a => `<div class="hrow"><span class="nm">${esc(a.name)}</span><span class="tr"><i style="width:${Math.min(100, a.pct || 0)}%"></i></span><span class="vv">${a.pct ?? 0}%</span></div>`).join('')}<div class="sub">процент выполнения → прогноз на конец периода</div></div>`);
     const Q = d.questions;
-    if (per === 'month' && Q && Q.days) out.push(`<div class="card"><h2>Вопросы JUMAVOY<small>${Q.total} за 14 дней</small></h2>${spark(Q.days)}</div>`);
+    if (per === 'month' && Q && Q.days) out.push(`<div class="card"><h2>Вопросы ${esc(BOT)}<small>${Q.total} за 14 дней</small></h2>${spark(Q.days)}</div>`);
     el.innerHTML = (d.period || busy ? seg : '') + `<div class="${busy ? 'busy' : ''}">${out.join('')}</div>`;
   }
   $('#stats').addEventListener('click', e => {
@@ -348,7 +350,7 @@ button{cursor:pointer}
   document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'stats') loadStats(); });
 
   // ── 🧠 Память ──
-  let MEMS = [], filter = 'all', query = '';
+  let SIMPLE = false, MEMS = [], filter = 'all', query = '';
   const clean = t => String(t || '').replace(/^(🧠\s*)+/u, '').trim();
   function groups() {
     const q = query.toLowerCase(), list = MEMS.filter(m => !q || clean(m.text).toLowerCase().includes(q));
@@ -373,7 +375,7 @@ button{cursor:pointer}
       <div class="chips">${chips.map(([k, n]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${esc(n)}<b>${cnt(k)}</b></button>`).join('')}</div>
       ${note ? `<div class="card sub">${esc(note)}</div>` : ''}
       ${G.length ? G.map(([k, name, col, l]) => `<section class="grp"><h3><span class="dot" style="--sc:${col}"></span>${esc(name)} · ${l.length}</h3>${l.map(m => `<article class="mem" style="--sc:${col}"><p>${esc(clean(m.text))}</p><div class="meta"><span>#${m.id}</span>${m.at ? `<span>${dm(m.at.slice(0, 10))}.${m.at.slice(2, 4)}</span>` : ''}${m.until ? `<span class="pill${m.old ? ' red' : ''}">до ${dm(m.until)}</span>` : ''}<span class="act"><button data-e="${m.id}">✏️</button><button data-d="${m.id}">🗑</button></span></div></article>`).join('')}</section>`).join('')
-        : `<div class="card empty">${MEMS.length ? 'Ничего не нашлось.' : 'Память пока пуста. Скажите JUMAVOY «запомни …» или нажмите «＋ Запомнить».'}</div>`}`;
+        : `<div class="card empty">${MEMS.length ? 'Ничего не нашлось.' : 'Память пока пуста. Скажите ${esc(BOT)} «запомни …» или нажмите «＋ Запомнить».'}</div>`}`;
     const mq = $('#mq'); mq.oninput = () => { query = mq.value; const pos = mq.selectionStart; renderMemory(); const m2 = $('#mq'); m2.focus(); try { m2.setSelectionRange(pos, pos); } catch { /* type=search */ } };
     $('#madd').onclick = () => edit(null);
     for (const b of el.querySelectorAll('[data-f]')) b.onclick = () => { haptic(); filter = b.dataset.f; renderMemory(); };
@@ -384,13 +386,13 @@ button{cursor:pointer}
     const key = 'hub_mem:' + API0 + ':' + ME;
     try { MEMS = JSON.parse(ls.get(key) || '[]'); } catch { MEMS = []; }
     renderMemory(MEMS.length ? '' : 'Загружаю…');
-    try { const j = await call({ op: 'memory' }); MEMS = j.items || []; ls.set(key, JSON.stringify(MEMS)); renderMemory(); }
+    try { const j = await call({ op: 'memory' }); MEMS = j.items || []; SIMPLE = !!j.simple; ls.set(key, JSON.stringify(MEMS)); renderMemory(); }
     catch (e) { renderMemory((MEMS.length ? 'Нет связи — показываю сохранённое. ' : '') + e.message); }
   }
   function edit(m) {
     const s = document.createElement('div'); s.className = 'sheet';
     s.innerHTML = `<div class="box"><h3>${m ? 'Изменить запись #' + m.id : 'Запомнить'}</h3><textarea id="et" placeholder="Что запомнить…">${esc(m ? clean(m.text) : '')}</textarea>
-      <div class="row"><select id="ek"><option value="fact">Факт</option><option value="rule"${m && m.kind === 'rule' ? ' selected' : ''}>Правило (как работать)</option></select>
+      <div class="row"${SIMPLE ? ' hidden' : ''}><select id="ek"><option value="fact">Факт</option><option value="rule"${m && m.kind === 'rule' ? ' selected' : ''}>Правило (как работать)</option></select>
       <select id="es">${Object.entries(SPH).map(([k, v]) => `<option value="${k}"${(m ? m.sphere : 'work') === k ? ' selected' : ''}>${v[0]}</option>`).join('')}</select>
       <label class="sub" style="display:flex;align-items:center;gap:6px">до <input type="date" id="eu" value="${m && m.until ? m.until : ''}"></label></div>
       <div class="row"><button class="btn" id="eok">Сохранить</button><button class="btn ghost" id="eno">Отмена</button></div></div>`;

@@ -590,7 +590,8 @@ body.drag .fab{display:none}
   // the Telegram signature (initData) goes only to a Supabase function: a changed ?api= link cannot collect it elsewhere
   const API0 = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
   // the function runs next to the database (Singapore); ?forceFunctionRegion keeps the request «simple» (no OPTIONS trip)
-  const REG = '?forceFunctionRegion=ap-southeast-1';
+  const REG = '?forceFunctionRegion=' + ((new URLSearchParams(location.search).get('reg') || '').match(/^[a-z]{2}-[a-z]+-\d$/) || ['ap-southeast-1'])[0]; // ?reg= — a bot whose database is elsewhere
+  { const b = new URLSearchParams(location.search).get('bot'); if (b) document.title = document.title.replace('JUMAVOY', b.slice(0, 40)); }
   const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/tasks' + REG : '';
   // the signature survives going board ⇄ wallet inside the same Mini App (telegram-web-app.js keeps it too)
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -609,7 +610,7 @@ body.drag .fab{display:none}
   }
   $('#toWallet').href = 'wallet.html' + location.search;
   // the agents' bot has no «Итоги» and «Память» of its own
-  const HUB = !/team-bot$/.test(API0); if (!HUB) $('#toStats').hidden = $('#toMem').hidden = true;
+  const HUB = () => !/team-bot$/.test(API0) || FT.has('hub'), hubNav = () => { $('#toStats').hidden = $('#toMem').hidden = !HUB(); };
   $('#toStats').href = 'hub.html' + location.search; $('#toMem').href = 'hub.html' + location.search + '#memory';
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -712,7 +713,7 @@ body.drag .fab{display:none}
     try {
       const j = await call(body);
       if (Array.isArray(j.tasks)) {
-        snap = JSON.stringify(j.tasks); FT = new Set(j.features || []);
+        snap = JSON.stringify(j.tasks); FT = new Set(j.features || []); hubNav();
         if (me === seq) { tasks = j.tasks; syncHist(); saveHist(); }
         const now = JSON.stringify({ tasks: j.tasks, today, features: j.features || [] });
         same = body.op === 'list' && now === drawn; // nothing new: the screen stays as it is
@@ -732,12 +733,12 @@ body.drag .fab{display:none}
       if (!Array.isArray(j.history)) return;
       hist = new Map(j.history.filter(t => t.done_at).map(t => [t.id, slim(t)])); const first = !histReady; histReady = true;
       syncHist(); if (saveHist() || first || !ME) render();
-    } catch (e) { histReady = true; if (view === 'archive') { if (HUB) toast('⚠️ ' + e.message); render(); } }
+    } catch (e) { histReady = true; if (view === 'archive') { if (HUB()) toast('⚠️ ' + e.message); render(); } }
   }
   let cached = false;
   try { const c = ME && JSON.parse(ls.get(CK) || 'null'); if (c && Array.isArray(c.tasks)) { tasks = c.tasks; snap = JSON.stringify(tasks); FT = new Set(c.features || []); drawn = JSON.stringify(c); cached = true; } } catch { /* no cache */ }
   try { const h = ME && JSON.parse(ls.get(HK) || 'null'); if (Array.isArray(h)) { histS = JSON.stringify(h); hist = new Map(h.map(t => [t.id, t])); histReady = true; } } catch { /* no cache */ }
-  syncHist();
+  syncHist(); hubNav();
   const run = (body, ok, undo) => api(body).then(j => { toast(j.notice || ok, typeof undo === 'function' ? undo : undefined); return j; }).catch(e => { toast('⚠️ ' + e.message); });
   // the parts of a task: [{ t, d }]; the share of ticked ones is the task's progress (the server counts the same)
   const pctOf = S => S.length ? Math.round(S.filter(s => s.d).length / S.length * 100) : 0;

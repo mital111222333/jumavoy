@@ -276,7 +276,8 @@ input{caret-color:var(--acc)}
   const TG = window.Telegram && Telegram.WebApp, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const API0 = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
   // the function runs next to the database (Singapore), not in Frankfurt — see tasks.html
-  const REG = '?forceFunctionRegion=ap-southeast-1';
+  const REG = '?forceFunctionRegion=' + ((new URLSearchParams(location.search).get('reg') || '').match(/^[a-z]{2}-[a-z]+-\d$/) || ['ap-southeast-1'])[0]; // ?reg= — a bot whose database is elsewhere
+  { const b = new URLSearchParams(location.search).get('bot'); if (b) document.title = document.title.replace('JUMAVOY', b.slice(0, 40)); }
   const API = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+$/i.test(API0) ? API0 + '/wallet' + REG : '';
   // the signature survives going board ⇄ wallet inside the same Mini App (telegram-web-app.js keeps it too)
   const ss = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -318,7 +319,7 @@ input{caret-color:var(--acc)}
   $('#toBoard').href = 'tasks.html' + location.search + '#calendar'; $('#toKan').href = 'tasks.html' + location.search + '#board';
   $('#toStats').href = 'hub.html' + location.search; $('#toMem').href = 'hub.html' + location.search + '#memory';
   // the agents' bot has no «Итоги» and «Память» of its own
-  if (/team-bot$/.test(API0)) $('#toStats').hidden = $('#toMem').hidden = true;
+  const hubNav = () => { $('#toStats').hidden = $('#toMem').hidden = /team-bot$/.test(API0) && !FT.has('hub'); }; hubNav();
 
   // speed: a «simple» request (text/plain, the signature in the body) — no «may I?» (OPTIONS) trip before it; the
   // current month is kept on the phone and drawn at once on the next opening, then refreshed from the server
@@ -335,7 +336,7 @@ input{caret-color:var(--acc)}
     const me = ++seq, j = await call(body);
     if (body.op !== 'list') { ALL = null; if (findOn) loadAll(); }
     if (me !== seq) return j;
-    D = j; FT = new Set(j.features || []); if (!month) month = j.from.slice(0, 7);
+    D = j; FT = new Set(j.features || []); hubNav(); if (!month) month = j.from.slice(0, 7);
     if (ME && j.from && j.today && j.from.slice(0, 7) === j.today.slice(0, 7)) ls.set(CK, JSON.stringify(j));
     draw(); return j;
   }
@@ -527,7 +528,7 @@ input{caret-color:var(--acc)}
   // the current month from the phone at once (it is the same month as now), the fresh one from the server right after
   try {
     const c = ME && JSON.parse(ls.get(CK) || 'null'), now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
-    if (c && Array.isArray(c.rows) && c.from && c.from.slice(0, 7) === now) { D = c; FT = new Set(c.features || []); month = now; draw(); }
+    if (c && Array.isArray(c.rows) && c.from && c.from.slice(0, 7) === now) { D = c; FT = new Set(c.features || []); hubNav(); month = now; draw(); }
   } catch { /* no cache */ }
   run({ op: 'list' });
   // the board's data in the background, so the board opens at once too

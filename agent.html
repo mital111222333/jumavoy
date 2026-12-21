@@ -14,8 +14,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#f5f5f2;--col:#ebebe6;--card:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.2);
-  --acc:#3346d3;--acc-tx:#fff;--acc-soft:rgba(51,70,211,.1);
+  --bg:#f7f6f4;--col:#ecebe7;--card:#fff;--tx:#1b1b19;--tx2:#45453f;--mut:#64645e;--line:rgba(27,27,25,.08);--line2:rgba(27,27,25,.2);
+  --acc:#c9431a;--acc-tx:#fff;--acc-soft:rgba(201,67,26,.11);
   --red:#c2352a;--red-soft:rgba(201,55,44,.1);--amber:#8a5000;--amber-soft:rgba(214,140,20,.16);--green:#22804f;--green-soft:rgba(34,128,79,.12);
   --sh:0 1px 2px rgba(20,20,15,.05),0 2px 6px -2px rgba(20,20,15,.07);
   --top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));
@@ -23,8 +23,8 @@
   color-scheme:light;
 }
 .dark{
-  --bg:#121211;--col:#1b1b19;--card:#252523;--tx:#ededea;--tx2:#c9c9c3;--mut:#9d9d96;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.2);
-  --acc:#8d9bff;--acc-tx:#10132e;--acc-soft:rgba(141,155,255,.15);
+  --bg:#000;--col:#1b1b1d;--card:#262628;--tx:#f0f0f0;--tx2:#cbcbcd;--mut:#98989d;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.2);
+  --acc:#ff6a42;--acc-tx:#230800;--acc-soft:rgba(255,106,66,.17);
   --red:#ff8a7e;--red-soft:rgba(255,123,110,.14);--amber:#f2b955;--amber-soft:rgba(240,180,76,.14);--green:#62cf93;--green-soft:rgba(92,201,141,.14);
   --sh:0 1px 2px rgba(0,0,0,.35);color-scheme:dark;
 }
@@ -84,6 +84,10 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
 .toast{position:fixed;left:16px;right:16px;margin:auto;width:fit-content;max-width:calc(100% - 32px);bottom:calc(78px + var(--safe));transform:translateY(16px);opacity:0;background:var(--tx);color:var(--bg);padding:10px 14px;border-radius:12px;font-weight:600;transition:.2s;pointer-events:none;z-index:30}
 .toast.on{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+/* 21.12: one look with the board, the calendar and the wallet */
+.top h1{font-size:25px;line-height:1.2}.card{border:0;border-radius:24px;padding:16px 17px}.dark .card{background:var(--col);box-shadow:none}
+.tile{border:0;border-radius:16px;box-shadow:var(--sh)}.dark .tile{background:var(--col)}.card .tile,.dark .card .tile{background:var(--bg);box-shadow:none}
+.btn{border-radius:99px}.seg,.seg button{border-radius:99px}.back{border-radius:99px}
 </style>
 </head>
 <body>

@@ -29,7 +29,7 @@ import * as SH from './shift.ts';
 import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
-import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace } from '../_shared/life.ts';
+import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
 import { honestCal } from './debt.ts';
@@ -189,6 +189,7 @@ const daysSince = (d: any) => d ? Math.round((Date.parse(todayStr()) - Date.pars
 // with the team bot's initData. Nobody but the agent himself reaches them; the owner's tasks and money are in other tables.
 export const tasksUrl = () => `${env('TEAM_TASKS_URL', 'https://mital111222333.github.io/jumavoy/tasks.html')}?api=${q(`${CFG.sbUrl()}/functions/v1/team-bot`)}`;
 export const walletUrl = () => `${env('TEAM_WALLET_URL', 'https://mital111222333.github.io/jumavoy/wallet.html')}?api=${q(`${CFG.sbUrl()}/functions/v1/team-bot`)}`;
+export const hubUrl = () => walletUrl().replace('wallet.html', 'hub.html');
 export const boardButton = () => ({ text: '📋 Doska', web_app: { url: tasksUrl() } });
 export const walletButton = () => ({ text: '👛 Hamyon', web_app: { url: walletUrl() } });
 const SPHERES = ['work', 'personal', 'family', 'friends', 'ideas'];
@@ -198,8 +199,63 @@ async function uidOf(chatId: number) { const w = await whoIs(chatId); if (!w || 
 export async function taskRows(uid: string) {
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
   const rows = (await sb(`team_tasks?user_id=eq.${uid}&or=(status.eq.todo,status.eq.doing,done_at.gte.${q(since)})&order=id&limit=300`)) || [];
-  return rows.sort((a: any, b: any) => a.status === 'done' || b.status === 'done' ? String(b.done_at || '').localeCompare(String(a.done_at || '')) : (b.priority || 0) - (a.priority || 0) || String(a.due || '9').localeCompare(String(b.due || '9')) || a.id - b.id);
+  return withRemind(rows, await cardReminders(rows)).sort((a: any, b: any) => a.status === 'done' || b.status === 'done' ? String(b.done_at || '').localeCompare(String(a.done_at || '')) : (b.priority || 0) - (a.priority || 0) || String(a.due || '9').localeCompare(String(b.due || '9')) || a.id - b.id);
 }
+// ── 21.12: the agents' board, wallet, «Итоги» and «Память» can do what the owner's can. A reminder of a card = a team_reminders row
+// with task_id (migration 20261221000001_team_card_reminders.sql); without that column the board works as before, with no reminders
+async function chatOf(uid: string): Promise<number> { return n(((await sb(`team_users?user_id=eq.${uid}&select=chat_id`)) || [])[0]?.chat_id); }
+const cardReminders = async (rows: any[]) => rows.length ? (await sb(`team_reminders?task_id=in.(${rows.map(r => n(r.id)).join(',')})&select=id,task_id,due_at,repeat,sent_at&order=due_at&limit=500`).catch(() => [])) || [] : [];
+const rpt = (r: any) => ['daily', 'weekly'].includes(r?.repeat) ? r.repeat : undefined;
+function withRemind(rows: any[], rs: any[]) {
+  const by = new Map<number, any>();
+  for (const r of rs) { const cur = by.get(r.task_id); if (!cur || (cur.sent_at && !r.sent_at)) by.set(r.task_id, r); }
+  return rows.map(t => { const r = by.get(t.id); return r ? { ...t, remind: { id: r.id, at: r.due_at, repeat: rpt(r), sent: !!r.sent_at } } : t; });
+}
+async function taskRemind(uid: string, t: any, at: any, repeat: any): Promise<any> {
+  const old = `team_reminders?task_id=eq.${n(t.id)}&sent_at=is.null`;
+  if (!at) { await sb(old, { method: 'DELETE' }); return { at: null }; }
+  const d = localToUtc(String(at)); if (!d) return { error: 'Не понял время напоминания' };
+  if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${localTime(d.toISOString())}) — выберите другое` };
+  const chat = await chatOf(uid); if (!chat) return { error: 'Kabinet ulanmagan' };
+  const row = (await sb('team_reminders', { method: 'POST', prefer: 'return=representation', body: { chat_id: chat, task_id: t.id, due_at: d.toISOString(), text: String(t.title).slice(0, 500), repeat: rpt({ repeat }) || 'none' } }))?.[0];
+  if (!row) return { error: 'Напоминание не сохранилось' };
+  await sb(`${old}&id=lt.${row.id}`, { method: 'DELETE' });
+  await taskPatch(uid, t.id, { due: localParts(d).date });
+  return { at: d.toISOString() };
+}
+// the card went to another day → its one-time reminders go with it, at the same hour
+async function taskRemindMove(t: any): Promise<string> {
+  let note = '';
+  for (const r of (await sb(`team_reminders?task_id=eq.${n(t.id)}&sent_at=is.null`).catch(() => [])) || []) {
+    const p = localParts(new Date(r.due_at)); if (rpt(r) || p.date === t.due) continue;
+    const d = localToUtc(`${t.due}T${p.time}`);
+    if (!d || d.getTime() < Date.now()) { note = `Напоминание осталось на ${localTime(r.due_at)}: ${p.time} в новый день уже прошло`; continue; }
+    await sb(`team_reminders?id=eq.${r.id}`, { method: 'PATCH', body: { due_at: d.toISOString() } });
+  }
+  return note;
+}
+// «Отменить» after a deletion and the monthly limits are settings of the agent («⚙️ undo:…», «⚙️ wbudget:…» in team_memory: hidden
+// from the prompt and from «what do you remember»). Read straight from the table — another copy of the function may have written them
+async function kvOf(chat: number, key: string): Promise<any> {
+  const pre = `${SET_MARK}${key}:`, rows = chat ? (await sb(`team_memory?chat_id=eq.${chat}&text=like.${q(pre + '*')}&order=id.desc&limit=5&select=id,text`)) || [] : [];
+  const r = rows.filter((x: any) => String(x.text).startsWith(pre)).at(0); if (!r) return null;
+  try { return JSON.parse(String(r.text).slice(pre.length)); } catch { return null; }
+}
+async function undoKeep(uid: string, table: string, row: any, reminders: any[] = []): Promise<number> {
+  try { const chat = await chatOf(uid), id = Date.now(); if (!chat) return 0; await setSetting(chat, 'undo', JSON.stringify({ id, table, row, reminders })); return id; }
+  catch (e) { console.warn('undo keep', redact((e as Error).message)); return 0; }
+}
+async function undoRow(uid: string, id: number, table: string): Promise<any> {
+  const chat = await chatOf(uid), u = await kvOf(chat, 'undo'); if (!u || u.id !== id || u.table !== table || u.row?.user_id !== uid) return null;
+  await setSetting(chat, 'undo', ''); // first: two quick taps never bring it back twice
+  const { id: _i, remind: _r, ...rest } = u.row, row = (await sb(table, { method: 'POST', prefer: 'return=representation', body: rest }))?.[0]; if (!row) return null;
+  if (table === 'team_tasks') for (const x of u.reminders || []) {
+    if (!rpt(x) && Date.parse(x.due_at) < Date.now()) continue; // its time has passed meanwhile
+    await sb('team_reminders', { method: 'POST', body: { chat_id: chat, task_id: row.id, due_at: x.due_at, text: x.text, repeat: x.repeat || 'none' } }).catch(e => console.warn('undo reminder', redact((e as Error).message)));
+  }
+  return row;
+}
+const UNDO_GONE = 'Уже возвращено или удалено слишком давно';
 async function taskAdd(uid: string, a: any) {
   const title = String(a.title || '').trim().slice(0, 300); if (!title) return { error: 'Vazifa matni yoʻq' };
   const st = a.status === 'doing' ? 'doing' : 'todo', now = new Date().toISOString();
@@ -217,27 +273,57 @@ async function taskPatch(uid: string, id: number, a: any) {
   if (SPHERES.includes(a.sphere)) p.sphere = a.sphere;
   let st = ['todo', 'doing', 'done'].includes(a.status) ? a.status : undefined;
   // the parts of a task (the board's card sheet or the chat): the progress is the share of ticked parts
-  const steps = Array.isArray(a.steps) ? taskSteps(a.steps) : null;
-  if (steps) { p.steps = steps; if (steps.length && a.progress == null) a = { ...a, progress: stepsPct(steps) }; }
+  let steps = Array.isArray(a.steps) ? taskSteps(a.steps) : null;
+  // the parts follow the status: a finished card has no unticked parts, a returned one is not left with all of them ticked
+  if (!steps && a.progress == null && (st === 'done' || st === 'todo')) {
+    const cur = taskSteps(((await sb(`team_tasks?id=eq.${n(id)}&user_id=eq.${uid}&select=id,steps`).catch(() => [])) || [])[0]?.steps);
+    if (cur.length && (st === 'done' || cur.every(x => x.d))) { steps = cur.map(x => ({ ...x, d: st === 'done' })); p.steps = steps; }
+  } else if (steps) { p.steps = steps; if (steps.length && a.progress == null) a = { ...a, progress: stepsPct(steps) }; }
   if (a.progress != null) { p.progress = Math.max(0, Math.min(100, Math.round(n(a.progress)))); if (!st) st = p.progress >= 100 ? 'done' : p.progress > 0 ? 'doing' : undefined; }
   if (st) { p.status = st; if (st === 'doing') { p.started_at = now; p.done_at = null; } if (st === 'done') { p.done_at = now; p.progress = 100; } if (st === 'todo') { p.done_at = null; p.started_at = null; if (a.progress == null) p.progress = 0; } if (st === 'done' && steps?.length) p.steps = steps.map(x => ({ ...x, d: true })); }
   const rows = await sb(`team_tasks?id=eq.${n(id)}&user_id=eq.${uid}`, { method: 'PATCH', body: p, prefer: 'return=representation' });
   return rows?.[0] || null;
 }
 export async function tasksOp(uid: string, b: any): Promise<{ status: number; body: any }> {
-  if (b.op === 'add') { const r: any = await taskAdd(uid, b); if (r.error) return { status: 400, body: r }; }
-  else if (b.op === 'move' || b.op === 'edit') { if (!await taskPatch(uid, n(b.id), b.op === 'move' ? { status: b.status } : b)) return { status: 404, body: { error: 'Vazifa topilmadi' } }; }
-  else if (b.op === 'del') await sb(`team_tasks?id=eq.${n(b.id)}&user_id=eq.${uid}`, { method: 'DELETE' });
+  const id = n(b.id), extra: any = {}, one = ['move', 'edit', 'del', 'remind'].includes(b.op);
+  const was: any = one ? ((await sb(`team_tasks?id=eq.${id}&user_id=eq.${uid}`)) || [])[0] || null : null;
+  if (one && b.op !== 'del' && !was) return { status: 404, body: { error: 'Vazifa topilmadi' } };
+  if (b.op === 'add') {
+    const r: any = await taskAdd(uid, b); if (r.error) return { status: 400, body: r };
+    extra.id = r.id;
+    if (b.at) { const m = await taskRemind(uid, r, b.at, b.repeat).catch(() => ({ error: 'Напоминание не сохранилось' })); if (m.error) extra.notice = m.error; else extra.at = m.at; }
+  } else if (b.op === 'move' || b.op === 'edit') {
+    const now: any = await taskPatch(uid, id, b.op === 'move' ? { status: b.status } : b); if (!now) return { status: 404, body: { error: 'Vazifa topilmadi' } };
+    if (b.op === 'edit' && now.due && now.due !== was.due) { const note = await taskRemindMove(now); if (note) extra.notice = note; }
+  } else if (b.op === 'remind') {
+    const r = await taskRemind(uid, was, b.at, b.repeat); if (r.error) return { status: 400, body: r };
+  } else if (b.op === 'reschedule') { // «просроченные → на сегодня» in one tap
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.due || '')) || !Array.isArray(b.ids)) return { status: 400, body: { error: 'Не понял дату' } };
+    extra.moved = 0;
+    for (const k of ([...new Set(b.ids.map(n))] as number[]).filter(Boolean).slice(0, 100)) { const t: any = await taskPatch(uid, k, { due: b.due }); if (t) { extra.moved++; await taskRemindMove(t); } }
+  } else if (b.op === 'del') {
+    if (was) {
+      const waiting = `team_reminders?task_id=eq.${id}&sent_at=is.null`;
+      extra.undo = await undoKeep(uid, 'team_tasks', was, (await sb(waiting).catch(() => [])) || []);
+      await sb(waiting, { method: 'DELETE' }).catch(() => {});
+      await sb(`team_tasks?id=eq.${id}&user_id=eq.${uid}`, { method: 'DELETE' });
+    }
+  } else if (b.op === 'undo') {
+    const row = await undoRow(uid, n(b.undo), 'team_tasks'); if (!row) return { status: 410, body: { error: UNDO_GONE } };
+    extra.id = row.id;
+  } else if (b.op === 'history') return { status: 200, body: { history: (await sb(`team_tasks?user_id=eq.${uid}&status=eq.done&order=done_at.desc&limit=1000`)) || [], today: todayStr() } };
   else if (b.op && b.op !== 'list') return { status: 400, body: { error: 'Nomaʼlum amal' } };
-  return { status: 200, body: { tasks: await taskRows(uid), today: todayStr(), done_days: 7 } };
+  return { status: 200, body: { tasks: await taskRows(uid), today: todayStr(), done_days: 7, features: ['remind', 'undo', 'reschedule', 'hub'], ...extra } };
 }
 // wallet: the same categories as the owner's
 export const W_CAT: Record<string, string[]> = {
-  expense: ['Еда', 'Бензин', 'Транспорт', 'Командировка', 'Дом', 'Семья', 'Связь', 'Здоровье', 'Одежда', 'Подарки', 'Работа', 'Покупки', 'Развлечения', 'Прочее'],
-  income: ['Зарплата', 'Бонус', 'Бизнес', 'Подарок', 'Возврат', 'Прочее'],
+  expense: ['Еда', 'Бензин', 'Транспорт', 'Командировка', 'Дом', 'Семья', 'Связь', 'Здоровье', 'Одежда', 'Подарки', 'Работа', 'Покупки', 'Развлечения', 'Обмен', 'Прочее'],
+  income: ['Зарплата', 'Бонус', 'Бизнес', 'Подарок', 'Возврат', 'Обмен', 'Прочее'],
 };
-export const W_ICON: Record<string, string> = { 'Еда': '🍽', 'Бензин': '⛽', 'Транспорт': '🚕', 'Командировка': '🧳', 'Дом': '🏠', 'Семья': '👨‍👩‍👧', 'Связь': '📱', 'Здоровье': '💊', 'Одежда': '👕', 'Подарки': '🎁', 'Работа': '💼', 'Покупки': '🛒', 'Развлечения': '🎉', 'Прочее': '📦', 'Зарплата': '💵', 'Бонус': '🏆', 'Бизнес': '📈', 'Подарок': '🎁', 'Возврат': '↩️' };
-const W_SYN: [RegExp, string][] = [[/бенз|заправ|benzin|yoqilg|metan|propan/i, 'Бензин'], [/еда|обед|ужин|кафе|ovqat|tushlik|nonushta|choyxona/i, 'Еда'], [/такси|автобус|проезд|taksi|avtobus|yo.?l haqi/i, 'Транспорт'],
+// 💱 an exchange moves the balance of each currency; it is neither income nor spending (as in the owner's wallet)
+const W_FX = 'Обмен';
+export const W_ICON: Record<string, string> = { 'Еда': '🍽', 'Бензин': '⛽', 'Транспорт': '🚕', 'Командировка': '🧳', 'Дом': '🏠', 'Семья': '👨‍👩‍👧', 'Связь': '📱', 'Здоровье': '💊', 'Одежда': '👕', 'Подарки': '🎁', 'Работа': '💼', 'Покупки': '🛒', 'Развлечения': '🎉', 'Прочее': '📦', 'Зарплата': '💵', 'Бонус': '🏆', 'Бизнес': '📈', 'Подарок': '🎁', 'Возврат': '↩️', 'Обмен': '💱' };
+const W_SYN: [RegExp, string][] = [[/обмен|конверт|valyuta|almashtir|ayirboshla|alishtir/i, 'Обмен'], [/бенз|заправ|benzin|yoqilg|metan|propan/i, 'Бензин'], [/еда|обед|ужин|кафе|ovqat|tushlik|nonushta|choyxona/i, 'Еда'], [/такси|автобус|проезд|taksi|avtobus|yo.?l haqi/i, 'Транспорт'],
   [/командир|komandir|safar/i, 'Командировка'], [/связь|телефон|интернет|aloqa|paynet|internet/i, 'Связь'], [/аптек|лекар|dori|apteka/i, 'Здоровье'], [/зарплат|оклад|maosh|oylik/i, 'Зарплата'], [/бонус|премия|bonus|mukofot/i, 'Бонус'], [/подар|sovg/i, 'Подарки']];
 export function wCat(kind: string, c: any) {
   const list = W_CAT[kind] || W_CAT.expense, raw = String(c || '').trim(), hit = list.find(x => x.toLowerCase() === raw.toLowerCase()); if (hit) return hit;
@@ -246,7 +332,7 @@ export function wCat(kind: string, c: any) {
 }
 export function walletTotals(rows: any[]) {
   const t: Record<string, { income: number; expense: number; balance: number }> = {};
-  for (const r of rows) { const c = t[r.currency] ||= { income: 0, expense: 0, balance: 0 }, k = r.kind === 'income' ? 'income' : 'expense'; c[k] = r2(c[k] + n(r.amount)); c.balance = r2(c.balance + (k === 'income' ? 1 : -1) * n(r.amount)); }
+  for (const r of rows) { const c = t[r.currency] ||= { income: 0, expense: 0, balance: 0 }, k = r.kind === 'income' ? 'income' : 'expense'; if (r.category !== W_FX) c[k] = r2(c[k] + n(r.amount)); c.balance = r2(c.balance + (k === 'income' ? 1 : -1) * n(r.amount)); }
   return t;
 }
 const monthOf = (d: string) => ({ from: d.slice(0, 8) + '01', to: addDays(addDays(d.slice(0, 8) + '01', 32).slice(0, 8) + '01', -1) });
@@ -281,15 +367,75 @@ async function walletPatch(uid: string, id: number, a: any) {
   const rows = await sb(`team_wallet?id=eq.${n(id)}&user_id=eq.${uid}`, { method: 'PATCH', body: { ...b, updated_at: new Date().toISOString() }, prefer: 'return=representation' });
   return rows?.[0] || null;
 }
+// 💰 monthly limits per category ('' = all spending)
+const budgetList = async (chat: number): Promise<any[]> => { const v = await kvOf(chat, 'wbudget'); return Array.isArray(v) ? v : []; };
+async function budgetSet(chat: number, a: any) {
+  if (!chat) return { error: 'Kabinet ulanmagan' };
+  const said = String(a.category || '').trim(), cur = String(a.currency || '').toUpperCase(), currency = ['UZS', 'USD', 'RUB', 'EUR'].includes(cur) ? cur : 'UZS', amount = r2(Math.abs(n(a.amount)));
+  const category = !said || /^(все|всё|всего|общ|весь|jami|hammasi|umumiy)/i.test(said) ? '' : wCat('expense', said);
+  if (said && category === 'Прочее' && !/проч|boshqa/i.test(said)) return { error: `Bunday kategoriya yoʻq: «${said.slice(0, 40)}». Bor: ${W_CAT.expense.filter(x => x !== W_FX).join(', ')}` };
+  if (category === W_FX) return { error: 'Valyuta ayirboshlash xarajat emas, unga limit qoʻyilmaydi' };
+  const list = (await budgetList(chat)).filter((x: any) => !(x.category === category && x.currency === currency));
+  if (amount) list.push({ category, currency, amount });
+  await setSetting(chat, 'wbudget', list.length ? JSON.stringify(list) : '');
+  return { category, currency, amount };
+}
 export async function walletOp(uid: string, b: any): Promise<{ status: number; body: any }> {
+  let undo = 0; const chat = await chatOf(uid).catch(() => 0);
   if (b.op === 'add') { const r: any = await walletAdd(uid, b); if (r.error) return { status: 400, body: r }; }
   else if (b.op === 'edit') { const r: any = await walletPatch(uid, n(b.id), b); if (!r) return { status: 404, body: { error: 'Yozuv topilmadi' } }; if (r.error) return { status: 400, body: r }; }
-  else if (b.op === 'del') await sb(`team_wallet?id=eq.${n(b.id)}&user_id=eq.${uid}`, { method: 'DELETE' });
+  else if (b.op === 'del') { const [r] = (await sb(`team_wallet?id=eq.${n(b.id)}&user_id=eq.${uid}`, { method: 'DELETE', prefer: 'return=representation' })) || []; if (r) undo = await undoKeep(uid, 'team_wallet', r); }
+  else if (b.op === 'budget') { const r: any = await budgetSet(chat, b); if (r.error) return { status: 400, body: r }; }
+  else if (b.op === 'undo') { if (!await undoRow(uid, n(b.undo), 'team_wallet')) return { status: 410, body: { error: UNDO_GONE } }; }
   else if (b.op && b.op !== 'list') return { status: 400, body: { error: 'Nomaʼlum amal' } };
   const m = monthOf(/^\d{4}-\d{2}/.test(b.month || '') ? b.month.slice(0, 7) + '-01' : todayStr());
-  const all = (await sb(`team_wallet?user_id=eq.${uid}&select=kind,amount,currency,trip,day&order=day.desc&limit=20000`)) || [], rows = await walletRows(uid, m);
+  const all = (await sb(`team_wallet?user_id=eq.${uid}&select=id,kind,amount,currency,trip,day,category&order=day.desc&limit=20000`)) || [], rows = await walletRows(uid, m);
+  // the month against the same stretch before it, six months side by side, the limits, where the month is going
+  const today = todayStr(), prev = periodBefore(m.from, m.to, today), cur = periodStats([], all, { ...m, today, fx: W_FX }).money, extra: any = { features: ['budget', 'undo', 'hub'] };
+  const between = (f: string, t: string) => walletTotals(all.filter((r: any) => r.day >= f && r.day <= t));
+  if (undo) extra.undo = undo;
+  extra.prev = { ...prev, totals: between(prev.from, prev.to) };
+  extra.months = [...Array(6)].map((_, k) => { const [y, mo] = m.from.split('-').map(Number), f = new Date(Date.UTC(y, mo - 6 + k, 1)).toISOString().slice(0, 10); return { month: f.slice(0, 7), totals: between(f, monthOf(f).to) }; });
+  extra.budgets = budgetState(await budgetList(chat).catch(() => []), cur);
+  extra.per_day = Object.fromEntries(Object.entries(cur).map(([c, w]: [string, any]) => [c, w.per_day]));
+  if (m.from <= today && today <= m.to) { const left = Math.max(0, Math.round((Date.parse(m.to) - Date.parse(today)) / 864e5)); extra.forecast = Object.fromEntries(Object.entries(spendPace(all, today, 30, W_FX)).map(([c, v]) => [c, r2(n(cur[c]?.expense) + v * left)])); }
   return { status: 200, body: { rows, from: m.from, to: m.to, today: todayStr(), totals: walletTotals(rows), all_time: walletTotals(all),
-    trips: [...new Set(all.filter((r: any) => r.trip).map((r: any) => r.trip))].slice(0, 30), categories: W_CAT, icons: W_ICON } };
+    trips: [...new Set(all.filter((r: any) => r.trip).map((r: any) => r.trip))].slice(0, 30), categories: W_CAT, icons: W_ICON, ...extra } };
+}
+// ── «📊 Итоги» and «🧠 Память» of the agent (hub.html): his own board, wallet, reminders and memory, any period
+export async function results(uid: string, from?: string, to?: string) {
+  const today = todayStr(), ok = (d: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')), m = monthOf(today);
+  let f = ok(from) ? from! : ok(to) ? to!.slice(0, 8) + '01' : m.from, t = ok(to) ? to! : ok(from) ? (from! >= m.from ? monthOf(from!).to : today) : m.to;
+  if (f > t) [f, t] = [t, f];
+  const prev = periodBefore(f, t, today), fmt = new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz(), year: 'numeric', month: '2-digit', day: '2-digit' }), day = (iso: any) => iso ? fmt.format(new Date(iso)) : '';
+  const [ts, wal, limits] = await Promise.all([sb(`team_tasks?user_id=eq.${uid}&select=id,title,status,priority,due,sphere,created_at,done_at&order=id.desc&limit=3000`),
+    sb(`team_wallet?user_id=eq.${uid}&day=gte.${prev.from}&day=lte.${t}&select=id,kind,amount,currency,category,note,day&order=day.desc&limit=5000`), chatOf(uid).then(budgetList).catch(() => [])]);
+  const tasks = (ts || []).map((x: any) => ({ ...x, created_day: day(x.created_at), done_day: x.status === 'done' ? day(x.done_at) : '' }));
+  const cur = periodStats(tasks, wal || [], { from: f, to: t, today, fx: W_FX }), old = periodStats(tasks, wal || [], { ...prev, today, fx: W_FX });
+  const done = tasks.filter((x: any) => x.done_day && x.done_day >= f && x.done_day <= t).sort((a: any, b: any) => String(b.done_at).localeCompare(String(a.done_at)));
+  return { tasks, period: { today, ...cur, prev: { ...prev, done: old.tasks.done, money: Object.fromEntries(Object.entries(old.money).map(([c, w]: [string, any]) => [c, { income: w.income, expense: w.expense }])) },
+    done_titles: done.slice(0, 40).map((x: any) => ({ id: x.id, title: x.title, day: x.done_day })), budgets: f.slice(8) === '01' && t === monthOf(f).to ? budgetState(limits, cur.money) : [] } };
+}
+export async function hubOp(uid: string, b: any): Promise<{ status: number; body: any }> {
+  const chat = await chatOf(uid); if (!chat) return { status: 401, body: { error: 'Kabinet ulanmagan' } };
+  const txt = String(b.text ?? '').replace(/^⚙️\s*/, '').trim().slice(0, 500), own = `team_memory?chat_id=eq.${chat}&id=eq.${n(b.id)}&text=not.like.${q(SET_MARK + '*')}`;
+  if (b.op === 'memory') { // simple: his records have no kind / sphere / end date — the page hides those fields
+    const rows = (await sb(`team_memory?chat_id=eq.${chat}&text=not.like.${q(SET_MARK + '*')}&order=id&limit=300&select=id,text,created_at`)) || [];
+    return { status: 200, body: { simple: true, items: rows.filter((r: any) => !isSetting(r)).map((r: any) => ({ id: r.id, kind: 'fact', text: r.text, sphere: 'work', at: r.created_at })) } };
+  }
+  if (b.op === 'memory_add') { if (!txt) return { status: 400, body: { error: 'Пустой текст' } }; await sb('team_memory', { method: 'POST', body: { chat_id: chat, text: txt } }); MEMC.delete(chat); return { status: 200, body: { ok: true } }; }
+  if (b.op === 'memory_edit') { if (!txt) return { status: 400, body: { error: 'Пустой текст' } }; const r = await sb(own, { method: 'PATCH', prefer: 'return=representation', body: { text: txt } }); MEMC.delete(chat); return r?.length ? { status: 200, body: { ok: true } } : { status: 404, body: { error: 'Записи нет' } }; }
+  if (b.op === 'forget') { await sb(own, { method: 'DELETE' }); MEMC.delete(chat); return { status: 200, body: { ok: true } }; }
+  if (b.op !== 'dashboard') return { status: 400, body: { error: 'Nomaʼlum amal' } };
+  const today = todayStr(), [{ tasks, period }, rem] = await Promise.all([results(uid, b.from, b.to),
+    sb(`team_reminders?chat_id=eq.${chat}&sent_at=is.null&due_at=lte.${q(new Date(Date.now() + 7 * 864e5).toISOString())}&text=neq.${q(PLAN_MARK)}&order=due_at&limit=200&select=due_at,text,repeat`).then((r: any) => r || []).catch(() => [])]);
+  const days = new Set(tasks.map((x: any) => x.done_day).filter(Boolean)), open = tasks.filter((x: any) => x.status !== 'done');
+  let streak = 0, d = days.has(today) ? today : addDays(today, -1); while (days.has(d)) { streak++; d = addDays(d, -1); }
+  const weeks = [7, 6, 5, 4, 3, 2, 1, 0].map(k => { const f = addDays(today, -6 - k * 7), t = addDays(today, -k * 7), c = (key: string) => tasks.filter((x: any) => x[key] && x[key] >= f && x[key] <= t).length; return { from: f, done: c('done_day'), added: c('created_day') }; });
+  return { status: 200, body: { today, tasks: { streak, weeks }, period,
+    wallet: Object.fromEntries(Object.entries(period.money).map(([c, w]: [string, any]) => [c, { top: Object.keys(w.by_cat).map(cat => ({ cat, icon: W_ICON[cat] || '' })) }])),
+    reminders: { week: rem.length, next: rem.slice(0, 5).map((r: any) => ({ at: localTime(r.due_at), text: String(r.text).slice(0, 90), repeat: rpt(r) })) },
+    focus: { overdue: open.filter((x: any) => x.due && x.due < today).slice(0, 5).map((x: any) => ({ id: x.id, title: x.title, due: x.due })), today: open.filter((x: any) => x.due === today).slice(0, 6).map((x: any) => ({ id: x.id, title: x.title, status: x.status })) } } };
 }
 // the Mini App's signature (Telegram initData, the team bot's token) → the agent's login; nothing for anyone else
 export async function webAppUid(init: string, now = Date.now()): Promise<string | null> {
@@ -304,7 +450,7 @@ export async function webAppUid(init: string, now = Date.now()): Promise<string 
   const who = id ? await whoIs(id) : null; // a private chat's id is the person's id
   return who && uuidOk(who.user_id) ? who.user_id : null;
 }
-export async function miniApi(req: Request, kind: 'tasks' | 'wallet' | 'agent') {
+export async function miniApi(req: Request, kind: 'tasks' | 'wallet' | 'agent' | 'mini') {
   const out = (v: any, status = 200) => new Response(JSON.stringify(v), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
   if (req.method !== 'POST') return out({ error: 'POST only' }, 405);
   // the signature: the x-tg-init header or _init in a text/plain body (a «simple» request — no OPTIONS round trip first)
@@ -312,7 +458,7 @@ export async function miniApi(req: Request, kind: 'tasks' | 'wallet' | 'agent') 
   const init = req.headers.get('x-tg-init') || (typeof b._init === 'string' ? b._init : ''); delete b._init;
   const uid = await webAppUid(init);
   if (!uid) return out({ error: 'Ruxsat yoʻq: JUMAVOY botidan oching. / Откройте из бота JUMAVOY.' }, 401);
-  try { const r = kind === 'tasks' ? await tasksOp(uid, b) : kind === 'agent' ? await FL.api(uid, b) : await walletOp(uid, b); return out(r.body, r.status); }
+  try { const r = kind === 'tasks' ? await tasksOp(uid, b) : kind === 'agent' ? await FL.api(uid, b) : kind === 'mini' ? await hubOp(uid, b) : await walletOp(uid, b); return out(r.body, r.status); }
   catch (e) { return out({ error: redact((e as Error).message) }, 500); }
 }
 const sumBy = (rows: any[], f: (r: any) => boolean) => r2(rows.filter(f).reduce((s: number, r: any) => s + n(r.amount), 0));
@@ -556,7 +702,7 @@ export const TOOLS: Record<string, Tool> = {
     run: async (_c, a, { chatId }) => {
       const uid = await uidOf(chatId), r: any = await walletAdd(uid, a); if (r.error) return r;
       const m = await walletRows(uid, monthOf(r.day)), cur = r.currency;
-      return { saved: r.id, kind: r.kind, amount: n(r.amount), currency: cur, category: r.category, trip: r.trip || undefined, day: r.day, month_expense: sumBy(m, x => x.kind === 'expense' && x.currency === cur), month_income: sumBy(m, x => x.kind === 'income' && x.currency === cur), month_category: sumBy(m, x => x.category === r.category && x.kind === r.kind && x.currency === cur) };
+      return { saved: r.id, kind: r.kind, amount: n(r.amount), currency: cur, category: r.category, trip: r.trip || undefined, day: r.day, month_expense: sumBy(m, x => x.kind === 'expense' && x.category !== W_FX && x.currency === cur), month_income: sumBy(m, x => x.kind === 'income' && x.category !== W_FX && x.currency === cur), month_category: sumBy(m, x => x.category === r.category && x.kind === r.kind && x.currency === cur) };
     },
   },
   wallet_report: {
@@ -567,9 +713,22 @@ export const TOOLS: Record<string, Tool> = {
       let rows = await walletRows(uid, a.trip ? {} : { from: a.from || m.from, to: a.to || m.to });
       if (a.category) rows = rows.filter((r: any) => r.category === wCat(r.kind, a.category));
       if (a.trip) rows = rows.filter((r: any) => norm(r.trip || '').includes(norm(a.trip)));
-      const cats: Record<string, number> = {}; for (const r of rows) if (r.kind === 'expense') cats[`${r.category} (${r.currency})`] = r2((cats[`${r.category} (${r.currency})`] || 0) + n(r.amount));
+      const cats: Record<string, number> = {}; for (const r of rows) if (r.kind === 'expense' && r.category !== W_FX) cats[`${r.category} (${r.currency})`] = r2((cats[`${r.category} (${r.currency})`] || 0) + n(r.amount));
       return { period: a.trip ? 'butun vaqt' : `${a.from || m.from} — ${a.to || m.to}`, count: rows.length, totals: walletTotals(rows), by_category: cats, last: rows.slice(0, 10).map((r: any) => ({ id: r.id, day: r.day, kind: r.kind, amount: n(r.amount), currency: r.currency, category: r.category, note: r.note, trip: r.trip })) };
     },
+  },
+  wallet_budget: {
+    description: 'HAMYON: oylik LIMIT — «ovqatga oyiga 2 mln limit qoʻy / лимит на бензин 500 тысяч», umumiy limit (category boʻsh), «limitni olib tashla» → amount 0. amount siz — limitlar va qancha sarflangani.',
+    parameters: { type: 'object', properties: { category: S('xarajat kategoriyasi; boʻsh — hamma xarajat'), amount: { type: 'number', description: 'oylik summa; 0 — olib tashlash' }, currency: S('UZS (odatiy) yoki USD', { enum: ['UZS', 'USD', 'RUB', 'EUR'] }) } },
+    run: async (_c, a, { chatId }) => {
+      let set: any; if (a.amount != null) { set = await budgetSet(chatId, a); if (set.error) return set; }
+      return { set, budgets: (await results(await uidOf(chatId))).period.budgets };
+    },
+  },
+  my_results: {
+    description: 'SHAXSIY NATIJALAR (oʻz doskasi va hamyoni) istalgan davr uchun: «bu hafta nima qildim», «natijalarim», «итоги за месяц» — bajarilgan vazifalar, qolgani, muddati oʻtgani, kirim va xarajat, oldingi davr bilan taqqoslash. Savdo va reja bu emas — my_summary.',
+    parameters: { type: 'object', properties: { from: S('YYYY-MM-DD'), to: S('YYYY-MM-DD') } },
+    run: async (_c, a, { chatId }) => { const { period: r } = await results(await uidOf(chatId), a.from, a.to); return { from: r.from, to: r.to, tasks: { ...r.tasks, by_day: undefined }, done_titles: r.done_titles.slice(0, 15), wallet: r.money, before: r.prev, budgets: r.budgets }; },
   },
   wallet_delete: {
     description: 'HAMYON: notoʻgʻri yozuvni oʻchirish — raqami #N; «oxirgisini oʻchir» → last=true.',
@@ -666,7 +825,7 @@ export function systemPrompt(cab: any, mem: any[]) {
 9. «Утренний план / reja bugunga / bugun nima qilay» → morning_plan.
 10. СВОЯ ДОСКА агента: «vazifa qoʻsh / надо сделать» → task_add; «vazifalarim / доска» → task_list; «bajardim / boshladim» → task_set. Задания от руководителя — это my_tasks (их ставит руководитель в CRM), не task_*.
 11. НАСТАВНИК И ВТОРАЯ ПАМЯТЬ. Ты помнишь всё, что агенты рассказывали о клиентах после визитов: client_history (досье клиента + последние визиты + our_offers — наш аналог масла конкурента с ценой). Вопрос о клиенте («X bilan nima gaplashgan edik», «X nima va'da qilgan», «X ga nima taklif qilay», «X ga boraman, tayyorla») → client_history (+ client_card для денег). Отвечай как опытный наставник: 1) что важно помнить, 2) 1–3 конкретных шага на сегодня — из фактов и tips (сорванное обещание оплаты, что он сам обещал, причина прошлого отказа, цена конкурента → наш аналог из прайса). Товары и цены — только из price_list / our_offers; скидки и акции не придумывай — скажи уточнить у руководителя. Хвали за сделанное, мягко напоминай о несделанном.
-12. СВОЙ КОШЕЛЁК агента (hamyon): свои траты и доходы («benzinga 200 ming ketdi», «oylik keldi») → wallet_add по одному вызову на каждую сумму, валюта по умолчанию сум; «qancha sarfladim / мои расходы» → wallet_report; ошибочную запись → wallet_delete. Это не оплаты клиентов. Если неясно — спроси.
+12. СВОЙ КОШЕЛЁК агента (hamyon): свои траты и доходы («benzinga 200 ming ketdi», «oylik keldi») → wallet_add по одному вызову на каждую сумму, валюта по умолчанию сум; «qancha sarfladim / мои расходы» → wallet_report; лимит на месяц → wallet_budget; «bu hafta nima qildim / мои итоги» → my_results; ошибочную запись → wallet_delete. Это не оплаты клиентов. Если неясно — спроси.
 13. МОИ ВИЗИТЫ: «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyotimni ber», «kecha qayerlarda boʻldim» → ТОЛЬКО my_visits (база: отчёты после визитов + GPS), никогда не по истории чата — в ней лишь часть разговора. Перечисли все визиты из ответа функции, число = count. Агент поправляет («yana X ga ham bordim») — снова my_visits; нет в базе — скажи честно и попроси рассказать про визит голосом.${mem.length ? '\nАгент просил запомнить:\n' + mem.map(m => `• [${m.id}] ${m.text}`).join('\n') : ''}`;
 }
 
@@ -741,7 +900,7 @@ export async function gemini(body: any, opts: { models?: string[]; think?: strin
 export function cleanAnswer(t: string) { return VOC.fixScripts(t).replace(/\*\*|__|^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').trim(); }
 
 // functions that DO something: an answer that says «done» needs one of them in this answer
-const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'morning_plan']);
+const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'wallet_budget', 'morning_plan']);
 // «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyot» — the day's visits come only from my_visits (05.12)
 export const VISITS_Q = /(nechta|qancha|qaysi|kimlar)\S*\s+(\S+\s+){0,2}(klient|mijoz|kliyent|tochka|nuqta|magazin|do['ʻ’‘]?kon)\S*\s+(\S+\s+){0,2}(bor|kir)|(kimlarga|qayerlarga|qaerlarga)\s+(\S+\s+){0,2}(bor|kir)|bugungi\s+(otch[yi]?ot|hisobot)|otch[yi]?ot\S*\s+(ber|tashla|yubor)|сколько\s+(клиентов|визитов|точек)|к кому (я )?(сегодня )?(ходил|заходил|был)|мои визиты/i;
 // «endi meni X deb chaqir», «bundan keyin har doim …» — a wish for the future is kept only through remember (05.12, owner's bot)
@@ -977,6 +1136,7 @@ export function followKeyboard(used: string[], text: string) {
   const row: any[] = keys.slice(0, 3).map(k => ({ text: FU[k].label, callback_data: `fu:${k}` }));
   if (used.some(u => u.startsWith('task_'))) row.push(boardButton());
   if (used.some(u => u.startsWith('wallet_'))) row.push(walletButton());
+  if (used.includes('my_results')) row.push({ text: '📊 Natijalar', web_app: { url: hubUrl() } });
   return row.length ? { inline_keyboard: [row] } : null;
 }
 // ── 📌 the plan of the day pinned at the top of the chat: every morning (and /plan) a fresh one, yesterday's unpinned;
@@ -2416,7 +2576,7 @@ async function coachButton(cq: any, chatId: number, who: any) {
 export async function lifeData(uid: string) {
   const today = todayStr();
   const [tasks, rows] = await Promise.all([taskRows(uid), sb(`team_wallet?user_id=eq.${uid}&select=id,kind,amount,currency,category,day,trip,note&order=day.desc,id.desc&limit=20000`).then((r: any) => r || [])]);
-  return { today, tasks: tasks.filter((t: any) => t.status !== 'done'), all: walletTotals(rows), pace: spendPace(rows, today), rows: rows.length, last: rows.slice(0, 8) };
+  return { today, tasks: tasks.filter((t: any) => t.status !== 'done'), all: walletTotals(rows), pace: spendPace(rows, today, 30, W_FX), rows: rows.length, last: rows.slice(0, 8) };
 }
 const sum$ = (v: number, c: string) => c === 'UZS' ? `${Math.round(v).toLocaleString('ru-RU')} so'm` : c === 'USD' ? `$${r2(v)}` : `${r2(v)} ${c}`;
 export function lifeBlock(d: any) {
@@ -2493,6 +2653,11 @@ async function tick() {
     const claimed = await sb(`team_reminders?id=eq.${r.id}&sent_at=is.null&due_at=eq.${q(r.due_at)}`, { method: 'PATCH', prefer: 'return=representation',
       body: step && live ? { due_at: new Date(next).toISOString() } : { sent_at: new Date().toISOString() } }).catch(() => null);
     if (!live || (Array.isArray(claimed) && !claimed.length)) continue;
+    if (r.task_id) { // a reminder of a card: a finished one is not reminded about; a repeating one opens again for its day
+      const t = ((await sb(`team_tasks?id=eq.${n(r.task_id)}&select=id,user_id,status`).catch(() => [])) || [])[0];
+      if (t?.status === 'done' && !step) continue;
+      if (t && step) await taskPatch(t.user_id, t.id, { status: 'todo', due: localParts().date }).catch(e => console.warn('reminder card', redact((e as Error).message)));
+    }
     if (r.text === PLAN_MARK) continue; // 05.12: the plan goes at 8:50 by planTick (old daily rows are removed by ensurePlans)
     await say(r.chat_id, `⏰ Eslatma / Напоминание:\n${r.text}`); sent++;
   }
@@ -2530,6 +2695,7 @@ export async function serve(req: Request) {
     if (url.searchParams.get('act') === 'day' && req.method === 'POST') return await dayApi(req);
     if (url.pathname.endsWith('/tasks')) return await miniApi(req, 'tasks');   // the agent's own board (tasks.html)
     if (url.pathname.endsWith('/wallet')) return await miniApi(req, 'wallet'); // the agent's own wallet (wallet.html)
+    if (url.pathname.endsWith('/mini')) return await miniApi(req, 'mini');     // 21.12: his results and memory (hub.html)
     if (url.pathname.endsWith('/agent')) return await miniApi(req, 'agent');   // 19.12: the agent's panel — day, clients, prices (agent.html)
     if (url.searchParams.get('cron')) {
       const ok = await sb('rpc/team_cron_check', { method: 'POST', body: { p: req.headers.get('x-team-cron') || '' } }).catch(() => false);

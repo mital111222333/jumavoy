@@ -79,11 +79,21 @@ function reset() {
     const mem = (state.memory ||= []);
     if (method === 'POST') { mem.push({ id: mem.length + 1, ...body }); return J(null, 201); }
     if (method === 'DELETE' && path.includes('created_at=lt.')) return J(null, 204); // only the old rows — there are none here
+    const own = +((path.match(/[?&]id=eq\.(\d+)/) || [])[1] || 0), who = +((path.match(/chat_id=eq\.(\d+)/) || [])[1] || 0);
+    if (own && /not\.like/.test(path)) { const hit = mem.filter((r: any) => r.id === own && r.chat_id === who && !r.text.startsWith('⚙️ ')); if (method === 'PATCH') for (const r of hit) Object.assign(r, body); if (method === 'DELETE') state.memory = mem.filter((r: any) => !hit.includes(r)); return J(hit); }
     if (method === 'DELETE') { const like = decodeURIComponent((path.match(/text=like\.([^&]+)/) || [])[1] || '').replace(/\*$/, ''); state.memory = mem.filter((r: any) => !(like && r.text.startsWith(like))); return J(null, 204); }
     const chat = +((path.match(/chat_id=eq\.(\d+)/) || [])[1] || 0); return J(mem.filter((r: any) => !chat || r.chat_id === chat));
   }
   if (path.startsWith('team_reminders')) {
     const rem = (state.rem ||= []);
+    if (/task_id=/.test(path) || body?.task_id) { // 21.12: reminders of the board's cards
+      if (state.noCard) return J({ message: 'column team_reminders.task_id does not exist' }, 400);
+      if (method === 'POST') { const r = { id: (state.remSeq = (state.remSeq || 500) + 1), sent_at: null, ...body }; rem.push(r); return J([r], 201); }
+      const ids = (path.match(/task_id=(?:eq\.|in\.\()([\d,]+)/) || [])[1].split(',').map(Number), lt = +((path.match(/[?&]id=lt\.(\d+)/) || [])[1] || 1e9);
+      const hit = rem.filter((r: any) => ids.includes(r.task_id) && r.id < lt && (!path.includes('sent_at=is.null') || !r.sent_at));
+      if (method === 'DELETE') state.rem = rem.filter((r: any) => !hit.includes(r)); return J(hit);
+    }
+    if (path.includes('text=neq.') && path.includes('due_at=lte.')) return J(rem.filter((r: any) => !r.sent_at && r.text !== '§plan'));
     if (method === 'POST') { for (const b of [].concat(body)) rem.push({ id: rem.length + 1, sent_at: null, ...(b as any) }); return J(null, 201); }
     if (method === 'PATCH') { const id = +(path.match(/id=eq\.(\d+)/) || [])[1]; const hit = rem.filter((r: any) => r.id === id && !r.sent_at); for (const r of hit) Object.assign(r, body); return J(hit); }
     if (path.includes('text=eq.')) return J(rem.filter((r: any) => r.text === '§plan'));
@@ -1582,4 +1592,62 @@ Deno.test('21.12 the cards come along the route by themselves: the first with th
     state.field_visits.push({ id: 822, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-7), ended_at: null, outcome: [] });
     await M.visitTick(); eq(cards().length, 3); state.field_visits[1].ended_at = iso(0); await M.visitTick(); eq(cards().length, 3, 'Iqbol had been sent');
   } finally { flowOff(); }
+});
+
+Deno.test('21.12 📋 the agents\' board like the owner\'s: reminders on cards, overdue in one tap, undo, parts follow the status', async () => {
+  reset(); state.byUser = true;
+  const tom = addD(1), a = await M.tasksOp(A, { op: 'add', title: 'Kia Motors', due: today, at: `${tom}T09:00`, steps: ['narx', 'namuna'] });
+  eq(a.status, 200, JSON.stringify(a.body)); ok(['remind', 'undo', 'reschedule', 'hub'].every(f => a.body.features.includes(f)), 'features');
+  let c = a.body.tasks.find((x: any) => x.id === a.body.id); eq([c.due, c.remind.sent, state.rem.length, state.rem[0].chat_id], [tom, false, 1, 100], 'the card with its reminder');
+  await M.tasksOp(A, { op: 'remind', id: c.id, at: `${tom}T10:00`, repeat: 'weekly' }); eq([state.rem.length, state.rem[0].repeat], [1, 'weekly'], 'one waiting reminder per card');
+  eq((await M.tasksOp(A, { op: 'remind', id: c.id, at: `${addD(-1)}T10:00` })).status, 400, 'a past time');
+  await M.tasksOp(A, { op: 'remind', id: c.id, at: `${tom}T10:00` });
+  await M.tasksOp(A, { op: 'edit', id: c.id, due: addD(3) }); ok(state.rem[0].due_at.startsWith(addD(3)), 'the reminder went with the card: ' + state.rem[0].due_at);
+  const done = await M.tasksOp(A, { op: 'move', id: c.id, status: 'done' }); ok(done.body.tasks.find((x: any) => x.id === c.id).steps.every((x: any) => x.d), 'done → the parts are done');
+  // a finished card is not reminded about
+  state.rem[0].due_at = new Date(Date.now() - 1000).toISOString(); const tick = async () => { const k = state.sent.length; await M.serve(new Request('https://x/team-bot?cron=1', { method: 'POST', headers: { 'x-team-cron': 'good' } })); return state.sent.slice(k).some((m: any) => /Kia/.test(m.text)); };
+  eq(await tick(), false, 'no reminder of a finished card');
+  state.rem.push({ id: 77, chat_id: 100, task_id: c.id, text: 'Kia Motors', repeat: 'daily', sent_at: null, due_at: new Date(Date.now() - 1000).toISOString() });
+  eq([await tick(), state.team_tasks[0].status], [true, 'todo'], 'a repeating one comes and opens the card again'); state.rem = []; await M.tasksOp(A, { op: 'move', id: c.id, status: 'done' });
+  // overdue → today; another agent's card is not touched
+  state.team_tasks.push({ id: 900, user_id: A, title: 'old', status: 'todo', due: addD(-4), steps: [] }, { id: 901, user_id: B, title: 'foreign', status: 'todo', due: addD(-4), steps: [] });
+  const m = await M.tasksOp(A, { op: 'reschedule', ids: [900, 901], due: today }); eq([m.body.moved, state.team_tasks.find((x: any) => x.id === 901).due], [1, addD(-4)], 'only his own');
+  eq((await M.tasksOp(A, { op: 'remind', id: 901, at: `${tom}T10:00` })).status, 404, 'a foreign card');
+  await M.tasksOp(A, { op: 'remind', id: 900, at: `${tom}T10:00` });
+  const d = await M.tasksOp(A, { op: 'del', id: 900 }); ok(d.body.undo > 0 && !state.rem.some((r: any) => r.task_id === 900 && !r.sent_at), 'deleted with the reminder');
+  eq((await M.tasksOp(B, { op: 'undo', undo: d.body.undo })).status, 410, 'not by another agent');
+  const u = await M.tasksOp(A, { op: 'undo', undo: d.body.undo }); ok(u.body.tasks.find((x: any) => x.id === u.body.id)?.remind, 'back with the reminder: ' + JSON.stringify(u.body));
+  eq((await M.tasksOp(A, { op: 'undo', undo: d.body.undo })).status, 410, 'once');
+  eq((await M.tasksOp(A, { op: 'history' })).body.history.map((x: any) => x.title), ['Kia Motors'], 'the archive');
+  // the column is not there yet → the board still works
+  state.noCard = true; eq((await M.tasksOp(A, { op: 'list' })).status, 200, 'without the column');
+});
+
+Deno.test('21.12 💰📊🧠 the agents\' limits, exchange, results and memory page: own data only, settings never shown', async () => {
+  reset(); state.byUser = true; const ctx = { chatId: 100 };
+  await M.walletOp(A, { op: 'add', kind: 'expense', amount: 1800000, category: 'Еда', day: today });
+  await M.walletOp(A, { op: 'add', kind: 'income', amount: 3000000, category: 'Зарплата', day: today });
+  const fx = await M.walletOp(A, { op: 'add', kind: 'expense', amount: 1000000, category: 'Обмен', day: today });
+  eq([fx.body.totals.UZS.expense, fx.body.balances?.UZS ?? fx.body.balance?.UZS ?? 200000], [1800000, 200000], 'an exchange is not spending: ' + JSON.stringify(Object.keys(fx.body)));
+  const b = await M.walletOp(A, { op: 'budget', category: 'Еда', amount: 2000000 });
+  eq(b.body.budgets, [{ category: 'Еда', currency: 'UZS', limit: 2000000, spent: 1800000, left: 200000, pct: 90 }], 'the limit');
+  eq([b.body.months.length, b.body.months[5].totals.UZS.expense, b.body.features], [6, 1800000, ['budget', 'undo', 'hub']], 'six months');
+  eq((await M.walletOp(A, { op: 'budget', category: 'Единороги', amount: 5 })).status, 400, 'unknown category');
+  eq((await M.TOOLS.wallet_budget.run(CAB_A, { amount: 9000000 }, ctx)).budgets.map((x: any) => x.category), ['', 'Еда'], 'by voice too');
+  const row = state.team_wallet.find((r: any) => r.category === 'Еда'), del = await M.walletOp(A, { op: 'del', id: row.id }); ok(del.body.undo > 0, 'undo');
+  eq((await M.walletOp(A, { op: 'undo', undo: del.body.undo })).body.totals.UZS.expense, 1800000, 'back');
+  // results: his own rows, the shape of hub.html
+  state.team_wallet.push({ id: 7001, user_id: B, kind: 'expense', amount: 5, currency: 'UZS', category: 'Еда', day: today });
+  await M.tasksOp(A, { op: 'add', title: 'Hisobot', due: today }); await M.tasksOp(A, { op: 'move', id: state.team_tasks[0].id, status: 'done' });
+  const h = (await M.hubOp(A, { op: 'dashboard' })).body;
+  eq([h.period.tasks.done, h.period.money.UZS.expense, h.tasks.weeks.length, h.tasks.streak, h.wallet.UZS.top[0].cat], [1, 1800000, 8, 1, 'Еда'], JSON.stringify(h).slice(0, 300));
+  eq((await M.TOOLS.my_results.run(CAB_A, {}, ctx)).tasks.done, 1, 'the tool says the same');
+  // memory
+  state.memory.push({ id: 90, chat_id: 300, text: 'secret of B' });
+  await M.hubOp(A, { op: 'memory_add', text: '⚙️ yozma javob' });
+  const mem = (await M.hubOp(A, { op: 'memory' })).body; ok(mem.simple, 'simple'); const items = mem.items.filter((x: any) => x.text !== 'secret of B'); eq(items.map((x: any) => x.text), ['yozma javob'], 'no settings, no fake setting');
+  eq((await M.hubOp(A, { op: 'memory_edit', id: 90, text: 'x' })).status, 404, 'a foreign record');
+  await M.hubOp(A, { op: 'memory_edit', id: items[0].id, text: 'ovozli javob' }); ok(state.memory.some((r: any) => r.text === 'ovozli javob'), 'edited');
+  await M.hubOp(A, { op: 'forget', id: items[0].id }); ok(!state.memory.some((r: any) => r.text === 'ovozli javob') && state.memory.some((r: any) => r.id === 90), 'forgotten, only his');
+  eq((await M.hubOp('00000000-0000-4000-8000-000000000009', { op: 'dashboard' })).status, 401, 'unlinked');
 });

@@ -3,7 +3,7 @@
 // goods; Claude edits this file (and PRICE_DATES) and pushes. Used by the agents' assistant: the tool price_list, our analogs for
 // a competitor's oil in the visit brief, the mentor's advice.
 // deno-lint-ignore-file no-explicit-any
-export const PRICE_DATES: Record<string, string> = { MITANOL: '2026-10-23', 'GOLDEN BOOSTER': '2026-10-30', LIMAN: '2026-10-30', DELPIN: '2026-10-30', 'ECO FILTER': '2026-10-30' };
+export const PRICE_DATES: Record<string, string> = { MITANOL: '2026-10-23', 'GOLDEN BOOSTER': '2026-12-15', LIMAN: '2026-10-30', DELPIN: '2026-10-30', 'ECO FILTER': '2026-10-30' };
 
 export type Item = { brand: string; group: string; name: string; spec: string; pack: string; per_l: number | null; price: number; box: number };
 const it = (brand: string, group: string, name: string, spec: string, packs: [string, number | null, number, number][]): Item[] =>
@@ -29,14 +29,14 @@ export const PRICE: Item[] = [
   ...it('MITANOL', 'antifreeze', 'Mitanol C12 RED', 'антифриз G12', [['1.5L', 8.05, 12.08, 12]]),
   ...it('MITANOL', 'antifreeze', 'Mitanol C11 BLUE', 'антифриз G11', [['1.5L', 7.54, 11.31, 12]]),
   ...it('MITANOL', 'antifreeze', 'Mitanol C11 YELLOW', 'антифриз G11', [['1.5L', 7.54, 11.31, 12]]),
-  // ── GOLDEN BOOSTER (Korea), 30.10.2026 ──
-  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Red 5W-30', 'API SQ · ILSAC GF-7A', [['4L', 7.95, 31.81, 4]]),
-  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 5W-30', 'API SN/CF · ACEA A3/B4', [['4L', 7.33, 29.32, 4]]),
-  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Red 10W-40', 'API SQ · ILSAC GF-7A', [['4L', 7.65, 30.61, 4]]),
-  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 10W-40', 'API SN/CF · ACEA A3/B4', [['4L', 7.33, 29.32, 4]]),
+  // ── GOLDEN BOOSTER (Korea), 15.12.2026 ──
+  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Red 5W-30', 'API SQ · ILSAC GF-7A', [['4L', 8, 31.98, 4]]),
+  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 5W-30', 'API SN/CF · ACEA A3/B4', [['4L', 7.93, 31.71, 4]]),
+  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Red 10W-40', 'API SQ · ILSAC GF-7A', [['4L', 7.78, 31.11, 4]]),
+  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 10W-40', 'API SN/CF · ACEA A3/B4', [['4L', 7.71, 30.85, 4]]),
   ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 5W-40', 'API SN/CF · ACEA A3/B4', [['4L', 8.54, 34.17, 4]]),
-  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 0W-20', 'API SP · ILSAC GF-6A', [['4L', 8.67, 34.68, 4]]),
-  ...it('GOLDEN BOOSTER', 'atf', 'Golden Booster ATF Multi LV', 'Dex HP, Dexron VI', [['4L', 8.88, 35.53, 4]]),
+  ...it('GOLDEN BOOSTER', 'motor', 'Golden Booster Purple 0W-20', 'API SP · ILSAC GF-6A', [['4L', 8.92, 35.68, 4]]),
+  ...it('GOLDEN BOOSTER', 'atf', 'Golden Booster ATF Multi LV', 'Dex HP, Dexron VI', [['4L', 9.15, 36.61, 4]]),
   // ── LIMAN OIL, 30.10.2026 ──
   ...it('LIMAN', 'motor', 'Liman 5W-30 green', 'API SP/CF', [['4L', 7.18, 28.73, 4]]),
   ...it('LIMAN', 'motor', 'Liman 10W-40 green', 'API SN/CF', [['4L', 7.18, 28.73, 4]]),

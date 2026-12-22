@@ -891,7 +891,7 @@ Deno.test('client memory: our analog for the competitor in the tips; the dossier
   const m = V.clientMemory([PAST()], null, null, today);
   ok(m.offers[0].rival.includes('Lukoil') && m.offers[0].ours[0].startsWith('Liman 10W-40'), JSON.stringify(m.offers));
   ok(V.briefTips(m).some(t => t.includes("o'rniga bizning moyni taklif qiling: Liman 10W-40")), JSON.stringify(V.briefTips(m)));
-  ok(V.visitPrompt({ agent: 'A', client: 'C', today, minutes: 6, facts: {}, transcript: 'x', followups: 0 }).includes('Golden Booster Purple 10W-40 4L $29.32'), 'the tip may name our product');
+  ok(V.visitPrompt({ agent: 'A', client: 'C', today, minutes: 6, facts: {}, transcript: 'x', followups: 0 }).includes('Golden Booster Purple 10W-40 4L $30.85'), 'the tip may name our product');
   eq(V.dossierClean('ok', 'eski'), 'eski', 'a broken answer keeps the old dossier'); eq(V.dossierClean('{"a":1}'), '');
   // the dossier after a report
   state.gemini.push(gem("• Egasi — Umidjon aka, narxga qaraydi\n• Lukoil 10W-40 turibdi, 85 000 so'm\n• To'lovni cho'zadi"));
@@ -1163,10 +1163,10 @@ Deno.test('05.12 «На проверке»: agents\' facts wait for the owner �
 Deno.test('client wants: parsed, our price by code, rows, day line, decision text, day totals', async () => {
   const d = V.parseVisit(JSON.stringify({ talk: 'x', wants: [{ product: 'Golden Booster Purple 5W-30 4L', qty: '2 karobka', price: 20, currency: 'USD', note: 'ZIC arzon' }, { product: '' }] }))!;
   eq(d.wants.length, 1);
-  eq(V.ourPrice('Golden Booster Purple 5W-30 4L'), { price: 29.32, item: 'Golden Booster Purple 5W-30 4L' });
+  eq(V.ourPrice('Golden Booster Purple 5W-30 4L'), { price: 31.71, item: 'Golden Booster Purple 5W-30 4L' });
   eq(V.ourPrice('5W-30'), null); // many products — no single price
   const rows = V.wantRows(d, { id: 7, user_id: 'u', agent: 'Ali', chat_id: 5, day: '2026-12-05', client: 'Gps nom', crm_client: 'Fargona Ali' }, { supervisor_id: 's', owner_id: 'o' });
-  eq([rows[0].client, rows[0].want_price, rows[0].our_price, rows[0].report_id, rows[0].owner_id], ['Fargona Ali', 20, 29.32, 7, 'o']);
+  eq([rows[0].client, rows[0].want_price, rows[0].our_price, rows[0].report_id, rows[0].owner_id], ['Fargona Ali', 20, 31.71, 7, 'o']);
   eq(V.wantsDayLine(2).includes('2/3'), true);
   eq(V.wantsDayLine(3).includes('bajarildi'), true);
   eq(V.wantToldText({ status: 'ok', client: 'A', product: 'GB 5W-30', want_price: 20, ok_price: 22, currency: 'USD', answer: '' }).includes('$22'), true);

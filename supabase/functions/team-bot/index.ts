@@ -1286,6 +1286,9 @@ async function linkByCode(chatId: number, code: string) {
 export async function handle(u: any): Promise<unknown> {
   if (u.callback_query) return onButton(u.callback_query);
   const m = u.message; if (!m || m.chat?.type !== 'private') return;
+  // 23.12: a picture sent «as a file» is a photo too (it got «Matn yoki ovozli xabar yuboring»)
+  const picMime = /^image\/(jpeg|png|webp)$/.test(m.document?.mime_type || '') ? m.document.mime_type : '';
+  if (picMime && !m.photo?.length) m.photo = [{ file_id: m.document.file_id, file_size: m.document.file_size }];
   const chatId = m.chat.id, text = String(m.text || m.caption || '').trim();
   const start = text.match(/^\/start(?:\s+(\S+))?/);
   if (start?.[1] && HIRE_START.test(start[1])) return hireStart(chatId, m.from);
@@ -1346,9 +1349,11 @@ export async function handle(u: any): Promise<unknown> {
   } else if (m.photo?.length) {
     // 04.12: a photo of a client or a competitor is kept in the base; anything else (or a question) goes to the assistant as before
     const kept = await photoToBase(chatId, who, cab, m).catch(e => { console.warn('photo: base', redact((e as Error).message)); return null; });
-    if (kept) return say(chatId, kept);
     const ph = m.photo[m.photo.length - 1];
-    parts = [{ inlineData: { mimeType: 'image/jpeg', data: b64(await tgDownload(ph.file_id)) } }, { text: text || 'Что на фото? Если это касается моей работы — помоги.' }];
+    await setSetting(chatId, 'photo', JSON.stringify({ id: ph.file_id, mime: picMime || 'image/jpeg', at: Date.now() })).catch(e => console.warn('photo: keep', redact((e as Error).message)));
+    // the talk remembers the photo: «rasm tashladim, tahlil qil» right after it was answered «rasmni ko'rmayapman» (22.12)
+    if (kept) { await say(chatId, kept); return void await saveTurn(chatId, '[фото] ' + text, kept, 'photo'); }
+    parts = [{ inlineData: { mimeType: picMime || 'image/jpeg', data: b64(await tgDownload(ph.file_id)) } }, { text: text || 'Что на фото? Если это касается моей работы — помоги.' }];
     qText = '[фото] ' + text;
   } else if (text) {
     parts = [{ text }];
@@ -1395,6 +1400,14 @@ export async function handle(u: any): Promise<unknown> {
       return;
     }
   }
+  // he talks about the photo he has just sent (30 minutes): the assistant looks at it again
+  if (!m.photo?.length && PHOTO_SAID.test(qText)) {
+    let p: any = null; try { p = JSON.parse(await setting(chatId, 'photo') || 'null'); } catch { /* an old value */ }
+    if (p?.id && Date.now() - n(p.at) < 30 * 60e3) {
+      const data = await tgDownload(p.id).then(b64).catch(e => { console.warn('photo: again', redact((e as Error).message)); return ''; });
+      if (data) parts = [{ inlineData: { mimeType: p.mime || 'image/jpeg', data } }, ...parts];
+    }
+  }
   try { r = await ask(chatId, cab, parts, qText); }
   catch (e) { await gone(); throw e; }
   const body = r.text.replace(/^🎤\s*«[^»]*»\s*/, '');
@@ -1409,7 +1422,8 @@ export async function handle(u: any): Promise<unknown> {
   if (vm === 'on' || (vm !== 'off' && v) || VOICE_ASK.test(text)) await sayVoice(chatId, body);
 }
 
-const VOICE_ON = /(faqat|doim|har doim|hamma vaqt|bundan buyon|bundan keyin)\s+(\S+\s+){0,2}(ovoz|овоз|golos|galos|голос)|(ovozli|овозли)\s+(xabar|хабар)\S*\s+(holatida|holda|bilan|blan|orqali|ҳолатида|холатида|билан|орқали)|yozma\S*\s+(\S+\s+){0,3}(o'?qiy olmayman|o'?qolmayman|o'?qiyolmayman|o'?qishga vaqtim)|(golosovoy|galasovoy|golosavoy|голосовой)\s+(bo'lsa|bilan|javob)|только голосом|всегда голосом|голосом отвечай|отвечай голосом/i;
+export const PHOTO_SAID = /(?<!\p{L})(rasm|rasim|surat|foto|skrin|расм|сурат|фото|скрин|картин)|(tashla|yubor|жўнат|jo'?nat|ташла|юбор)(dim|gandim|дим|гандим)/iu;
+const VOICE_ON = /(ovoz|овоз|golos|galas|galos|голос)\S*\s+(\S+\s+){0,4}(rulda|rolda|рулда|ролда|mashinada|машинада|за рул|haydab|ҳайдаб|хайдаб)|(ruldaman|roldaman|рулдаман|ролдаман|за рулем|за рулём)[\s,.]+(\S+\s+){0,4}(ovoz|овоз|golos|galas|galos|голос)|(ovoz|овоз|golos|galas|galos|голос)\S*\s+(\S+\s+){0,1}(gaplash|гаплаш)|(faqat|doim|har doim|hamma vaqt|bundan buyon|bundan keyin)\s+(\S+\s+){0,2}(ovoz|овоз|golos|galos|голос)|(ovozli|овозли)\s+(xabar|хабар)\S*\s+(holatida|holda|bilan|blan|orqali|ҳолатида|холатида|билан|орқали)|yozma\S*\s+(\S+\s+){0,3}(o'?qiy olmayman|o'?qolmayman|o'?qiyolmayman|o'?qishga vaqtim)|(golosovoy|galasovoy|golosavoy|голосовой)\s+(bo'lsa|bilan|javob)|только голосом|всегда голосом|голосом отвечай|отвечай голосом/i;
 const VOICE_OFF = /(yozma|matn|tekst)\S*\s+(\S+\s+){0,2}(javob ber|yoz|qaytar)|ovozli (javob|xabar)\S* (kerak emas|shart emas|o'chir)|только текстом|текстом отвечай|без голос/i;
 export function voiceModeAsk(text: string): '' | 'on' | 'auto' {
   const t = String(text || '').replace(/[ʻʼ‘’`]/g, "'");

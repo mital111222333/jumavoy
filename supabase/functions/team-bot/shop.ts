@@ -166,7 +166,9 @@ export const perLitre = (v: number | null, p: { per: string; pack: string }) => 
 export function markup(p: Pick<Price, 'buy' | 'sell' | 'currency' | 'sell_currency'>, rate: number | null = null): number | null {
   if (!p.buy || !p.sell) return null;
   const same = p.currency === p.sell_currency, a = same ? p.buy : inUzs(p.buy, p.currency, rate), b = same ? p.sell : inUzs(p.sell, p.sell_currency, rate);
-  return a && b ? Math.round((b / a - 1) * 100) : null;
+  const m = a && b ? Math.round((b / a - 1) * 100) : null;
+  // 23.12: «$12 (a canister) → 55 000 so'm (a litre)» gave «ustama −63%»: nobody sells at such a loss — the prices are for different packs
+  return m != null && m < -30 ? null : m;
 }
 export function priceRowText(p: Price, lang: 'uz' | 'ru' = 'uz', rate: number | null = null) {
   const L = lang === 'uz' ? { buy: 'oladi', sell: 'sotadi', mark: 'ustama', from: 'kimdan', left: 'qoldiq', l: '/l' } : { buy: 'закупка', sell: 'продаёт', mark: 'наценка', from: 'берёт у', left: 'остаток', l: '/л' };

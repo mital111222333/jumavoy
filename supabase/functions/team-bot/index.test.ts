@@ -960,6 +960,8 @@ Deno.test('03.12 off-report messages, other client, voice mode, a reminder asked
   eq(M.voiceModeAsk("menga yozma ravishda emas shu ovozli xabar holatida yuboraversang bo'ladimi"), 'on');
   eq(M.voiceModeAsk("Faqat ovozli xabarda, yozma ravishda o'qolmayman."), 'on');
   eq(M.voiceModeAsk('Lekin galasovoy bo\'lsa, menga ancha qulay bo\'ladi.'), 'on');
+  for (const t of ['Ovozda gaplashaylik', 'Golosovoy, roldaman', 'Ruldaman, ovozli javob ber', 'овозли жавоб бер, машинадаман']) eq(M.voiceModeAsk(t), 'on', t); // 23.12: asked three times, never switched
+  for (const t of ['ovozli xabar yubordim', 'ovozli hisobot yubordim', 'ruldaman, keyin yozaman']) eq(M.voiceModeAsk(t), '', t);
   eq(M.voiceModeAsk('yozma javob ber'), 'auto');
   eq(M.voiceModeAsk('Fozilxonning qarzi qancha?'), '');
   // a reminder / a daily job asked, nothing scheduled → the AI is sent back; a question back is fine
@@ -1386,9 +1388,10 @@ Deno.test('19.12 the day: start → card of the client → GPS → questions →
     ok(card.includes('1/2 · Fozilxon Fargona') && card.includes('$12 444.52') && card.includes('qanchadan OLADI va SOTADI'), card);
     // at the client
     state.field_visits = [{ id: 801, day: today, agent_user: A, supervisor_id: 'sup1', place_name: 'Fozilxon Fargona', planned: true, started_at: iso(-6), ended_at: null, outcome: [] }];
+    const cards = () => state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text) && s.text.includes('Fozilxon')).length, seen = cards(); // on a weekday with a route «sh:start» sends one card too
     eq(await M.visitTick(), 1);
     const qm = state.sent.at(-1).text; ok(qm.includes('RAQOBATCHI NARXLARI') && qm.includes('qanchadan SOTYAPTI') && qm.includes('100 mingdan oladi, 160 mingdan sotadi'), qm);
-    eq(state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text) && s.text.includes('Fozilxon')).length, 1, 'the card is not sent twice');
+    eq(cards(), seen, 'the card is not sent twice');
     const r = state.team_visit_reports[0];
     state.gemini.push(FJ({ prices: [{ brand: 'Valvoline', product: '5W-30', per: 'l', buy: 100000, currency: 'UZS' }] }));
     await msg("Valvoline 5W-30 ni litrini 100 mingdan oladi");
@@ -1812,4 +1815,20 @@ Deno.test('21.12 learn (bot): corrected once → the next report of any agent of
     ok(calls.some(c => c.url.includes('generativelanguage') && JSON.stringify(c.body).includes('«Kartex» = Kortex')), 'the AI is told too');
     table = false; M._resetLearned(); eq(await M.learnedOf(A), []); const b = await edit(701, { brand: 'Kortex' }); eq([b.ok, b.learned], [true, []], 'no table: the edit itself is saved');
   } finally { (globalThis as any).fetch = f0; E.delete('SUPABASE_ANON_KEY'); state.owner = null; M._resetDay(); M._resetLearned(); }
+});
+
+Deno.test('23.12 a photo sent as a file is read; «rasm tashladim, tahlil qil» right after it takes the same photo; prices of different packs give no mark-up', async () => {
+  reset(); E.set('TEAM_PHOTO_BASE', 'off');
+  try {
+    const answer = (text: string) => ({ candidates: [{ content: { role: 'model', parts: [{ text }] } }] });
+    const f0 = (globalThis as any).fetch; (globalThis as any).fetch = (u: any, i: any = {}) => String(u).includes('/getFile') ? Promise.resolve(new Response(JSON.stringify({ ok: true, result: { file_path: 'p.jpg', file_size: 3 } }))) : String(u).includes('/file/bot') ? Promise.resolve(new Response(new Uint8Array([1, 2, 3]))) : f0(u, i);
+    try {
+      state.gemini.push(answer('Aksiya plakati.')); await msg('', { document: { file_id: 'pic1', mime_type: 'image/png', file_size: 3 } });
+      ok(state.sent.concat(state.edits || []).some((s: any) => /Aksiya plakati/.test(s.text || '')), 'answered');
+      calls = []; state.gemini.push(answer('Tahlil: foydali.')); await msg('Rasm tashladim, tahlil qilib ber');
+      ok(calls.some(c => c.url.includes('generativelanguage') && JSON.stringify(c.body).includes('"mimeType":"image/png"')), 'the photo goes with the question');
+    } finally { (globalThis as any).fetch = f0; }
+    eq(SHOP.markup({ buy: 12, sell: 55000, currency: 'USD', sell_currency: 'UZS' }, 12500), null, 'a canister against a litre');
+    eq(SHOP.markup({ buy: 100, sell: 90, currency: 'USD', sell_currency: 'USD' }), -10, 'a small loss is real');
+  } finally { E.delete('TEAM_PHOTO_BASE'); }
 });

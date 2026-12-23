@@ -35,6 +35,8 @@ import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace, periodStats, period
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
 import { STT_TERMS, HINTS as BRAND_HINTS, fixTerms, fixScripts, uzLatin } from '../team-bot/vocab.ts';
+import { alike as soundsAlike, fix as fixWords } from '../team-bot/learn.ts';
+import * as BR from '../_shared/brain.ts';
 import * as V from '../_shared/voice.ts';
 import * as RT from '../team-bot/routes.ts';
 import { agentDay, moneyDay, crmCheck, nkey as ADK, type AgentDay } from '../_shared/agentday.ts';
@@ -786,12 +788,12 @@ function balanceFor(db: any, from?: string, to?: string) {
   const asOf = grace ? to! : u.period_to;
   return { from, to: asOf, period: `${dm(from)} — ${dm(asOf)}`, byAgent };
 }
-const WRITES = new Set(['task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'reminder_add', 'reminder_set', 'reminder_cancel', 'personal_debt_add', 'personal_debt_delete','notebooklm_export', 'send_contract_files', 'send_once_contract', 'save_photo', 'send_saved_file', 'message_agent', 'crm_task', 'crm_note', 'message_client',
+const WRITES = new Set(['checklist', 'notebook_delete', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'reminder_add', 'reminder_set', 'reminder_cancel', 'personal_debt_add', 'personal_debt_delete','notebooklm_export', 'send_contract_files', 'send_once_contract', 'save_photo', 'send_saved_file', 'message_agent', 'crm_task', 'crm_note', 'message_client',
   'skill_add', 'skill_delete', 'calendar_add', 'oilbook_action', 'client_info_add', 'client_info_delete', 'wallet_add', 'wallet_edit', 'wallet_delete', 'wallet_report', 'wallet_budget', 'my_results', 'trip_start', 'trip_end', 'trip_fix',
   'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget', 'trip_plan', 'collect_goal', 'hiring']);
 // tools that do not need the CRM data: when GitHub / LINKO is down they keep working (reminders, personal money, tasks,
 // notebook, the outside world, Google); every other tool then answers with the data error instead of zeros
-const NO_CRM = new Set(['calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
+const NO_CRM = new Set(['checklist', 'notebook_delete', 'calc', 'agent_route', 'chat_recall', 'task_add', 'task_set', 'task_delete', 'task_list', 'remember', 'forget', 'memory_list', 'bot_help', 'reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel',
   'personal_debt_add', 'personal_debts', 'personal_debt_delete', 'phone_action', 'notebook_search', 'save_photo', 'send_saved_file', 'web_research', 'open_page', 'weather', 'promo_calc', 'price_list',
   'currency_rates', 'news', 'skill_use', 'skill_add', 'skill_list', 'skill_delete', 'calendar_events', 'calendar_add', 'gmail_search', 'gmail_read', 'contacts_search',
   'oilbook_summary', 'oilbook_shops', 'oilbook_shop', 'oilbook_payments', 'oilbook_registrations', 'oilbook_action', 'client_info_add', 'client_info', 'client_info_delete', 'wallet_add', 'wallet_report', 'wallet_edit', 'wallet_delete', 'wallet_budget', 'my_results', 'trip_start', 'trip_end', 'trip_fix',
@@ -861,6 +863,8 @@ async function onButton(q: any) {
   const chatId = q.message?.chat?.id, uid = String(q.from?.id || ''), answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: q.id, text: text.slice(0, 190) });
   if (!CFG.allowed().includes(uid)) return answer('Нет доступа');
   if (/^tk:/.test(String(q.data || '')) && chatId) return taskButton(q, chatId, answer);
+  if (/^ck:\d+:\d+$/.test(String(q.data || '')) && chatId) return checkButton(q, chatId, answer);
+  if (/^tt:\d+$/.test(String(q.data || '')) && chatId) return ticketButton(q, chatId, answer);
   if (/^rm:/.test(String(q.data || '')) && chatId) return remindButton(q, chatId, answer);
   if (/^px:/.test(String(q.data || '')) && chatId) return pxButton(q, chatId, answer);
   if (/^dp:/.test(String(q.data || '')) && chatId) return dayPlanButton(q, chatId, answer);
@@ -1667,6 +1671,31 @@ async function walletApi(req: Request) {
   try { const r = await walletOp(chatId, b); return out(r.body, r.status); } catch (e) { return out({ error: (e as Error).message }, 500); }
 }
 // a button under the board: move the card, then redraw the same message
+// ☑️ a checklist (23.12): a task whose parts are ticked right in the chat — a tap, and the same message is redrawn
+export const checkText = (t: any) => { const k = t.steps.filter((x: any) => x.d).length, all = t.steps.length; return `☑️ ${t.title} — ${k}/${all}${k === all ? "\n🎉 Hammasi tayyor!" : '\nOlganingizni bosing — belgilab boraman.'}`; };
+export const checkKeyboard = (t: any) => ({ inline_keyboard: t.steps.map((x: any, i: number) => [{ text: `${x.d ? '✅' : '⬜'} ${short(String(x.t), 45)}`, callback_data: `ck:${t.id}:${i}` }]) });
+async function checkButton(q0: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, id, i] = String(q0.data).split(':').map(Number), rows = await sb(`ai_tasks?id=eq.${id}&chat_id=eq.${chatId}`);
+  const steps = taskSteps(rows?.[0]?.steps); if (!steps[i]) return answer("Bu ro'yxat o'chirilgan");
+  steps[i] = { ...steps[i], d: !steps[i].d };
+  const t = await taskPatch(chatId, id, { steps }); if (!t) return answer("Bu ro'yxat o'chirilgan");
+  await tg('editMessageText', { chat_id: chatId, message_id: q0.message.message_id, text: checkText(t), reply_markup: checkKeyboard(t), disable_web_page_preview: true });
+  return answer(steps[i].d ? `✅ ${short(steps[i].t, 60)}` : `⬜ ${short(steps[i].t, 60)}`);
+}
+// 🎫 the button under a saved ticket: two reminders — the evening before and two hours before the departure
+async function ticketButton(q0: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const id = n(String(q0.data).split(':')[1]), [d] = await sb(`ai_notebook?id=eq.${id}&chat_id=eq.${chatId}&select=id,title,content,tg_file_id,mime`) || [];
+  const tk = d && BR.ticketOf(d.content, todayStr()), go = tk && localToUtc(`${tk.date}T${tk.time}`);
+  if (!tk || !go || go.getTime() < Date.now()) return answer("Bu chiptaning vaqti o'tgan");
+  if (!await once(`ticket:${chatId}:${id}`)) return answer('Eslatmalar allaqachon qo\'yilgan');
+  const file = d.tg_file_id ? { file_id: d.tg_file_id, file_kind: /^image\//.test(d.mime || '') ? 'photo' : 'document' } : {};
+  const at = [localToUtc(`${addDays(tk.date, -1)}T20:00`), new Date(go.getTime() - 2 * 3600e3)].filter((x): x is Date => !!x && x.getTime() > Date.now() + 60e3), done: string[] = [];
+  try { for (const x of at) { const r = await remindCreate(chatId, { due_at: x.toISOString(), text: `🎫 Yo'lga: jo'nash ${dm(tk.date)} soat ${tk.time} da`, repeat: null, sphere: 'personal', ...file }); done.push(nowTime(r.due_at)); } }
+  catch (e) { if (!done.length) await unonce(`ticket:${chatId}:${id}`); console.warn('ticket', redact((e as Error).message)); }
+  if (!done.length) return answer('Eslatma qo\'yib bo\'lmadi');
+  await tg('editMessageText', { chat_id: chatId, message_id: q0.message.message_id, text: `${q0.message.text || ''}\n\n⏰ Eslataman: ${done.join(' va ')} (chipta ham birga keladi)`.slice(0, 4096), disable_web_page_preview: true });
+  return answer('⏰ Qo\'ydim');
+}
 async function taskButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
   const [, act, id, sph] = String(q.data).split(':'), sphere = SPHERES.includes(sph) ? sph : undefined;
   let note = '';
@@ -3417,7 +3446,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     async run(_db, a, ctx) {
       if (!sbOn()) return { error: NO_DB }; MEM.delete(ctx.chatId);
       const sph = SPHERES.includes(a.sphere) ? a.sphere : '', rows = (await memoryOf(ctx.chatId)).filter(r => !sph || (r.sphere || 'work') === sph);
-      return { sphere: sph || undefined, facts: rows.filter(r => r.kind === 'fact'), rules: rows.filter(r => r.kind === 'rule') };
+      return { sphere: sph || undefined, facts: rows.filter(r => r.kind === 'fact'), rules: rows.filter(r => r.kind === 'rule'), lessons: sph ? undefined : BR.allLessons(await brainSafe(ctx.chatId)).length };
     },
   },
   chat_recall: {
@@ -3503,6 +3532,10 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     params: { at: { type: 'string', description: 'YYYY-MM-DDTHH:MM, местное время. «утром» = 09:00, «днём» = 14:00, «вечером» = 18:00' }, text: { type: 'string', description: 'о чём напомнить' }, repeat: { type: 'string', enum: ['none', 'daily', 'weekly'] }, sphere: SPHERE_PARAM },
     async run(_db, a, ctx) {
       let d = localToUtc(a.at); if (!d) return { error: 'Не понял дату и время напоминания' };
+      // 23.12 (real chat): «eslatib yubor, o'rtoqlarim bilan ko'rishish kerak» → the AI made up 18:00. No day and no hour in his
+      // words and the bot had not just offered one → one question back, nothing is saved
+      if (!ctx.media && !ctx.bg && !a.repeat && BR.noTime(ctx?.qText || '') && !(/\?/.test(ctx.lastBot || '') && BR.hasWhen(ctx.lastBot)) && !BR.hasWhen(ctx.prevQ || ''))
+        return { error: langOf(ctx.qText) === 'ru' ? 'Когда напомнить? Скажите день и час 🙂' : 'Qachon eslatay? Kun va soatini ayting 🙂' };
       const rel = !a.repeat ? relMinutes(ctx?.qText || '') : null;
       if (rel != null && rel > 0 && Math.abs(d.getTime() - (Date.now() + rel * 60e3)) > 60e3) d = new Date(Math.ceil((Date.now() + rel * 60e3) / 60e3) * 60e3);
       if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${nowTime(d.toISOString())})` };
@@ -3579,6 +3612,39 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (day > t) return { error: 'Этот день ещё не наступил' };
       const r = await agentReport(day).catch(e => ({ error: redact((e as Error).message) })) as any; if (r.error) return r;
       return { sent: true, file: await sendAgentReport(ctx.chatId, r), day, summary: r.caption };
+    },
+  },
+  notebook_delete: {
+    desc: 'УДАЛИТЬ ДОКУМЕНТ ИЗ БЛОКНОТА по номеру («#38 удали» после «Добавил в блокнот #38», «удали этот прайс из блокнота», «bloknotdan o\'chir»). Номер неизвестен — сначала notebook_search или спроси.',
+    params: { id: { type: 'number' } },
+    async run(_db, a, ctx) {
+      if (!sbOn()) return { error: NO_DB };
+      const rows = await sb(`ai_notebook?id=eq.${n(a.id)}&chat_id=eq.${ctx.chatId}`, { method: 'DELETE', prefer: 'return=representation' });
+      NBC.delete(ctx.chatId);
+      await undoable(ctx, 'ai_notebook', rows, `bloknot «${short(String(rows?.[0]?.title || ''), 50)}»`);
+      return rows?.length ? { deleted: rows[0].id, title: rows[0].title } : { error: `В блокноте нет #${n(a.id)}` };
+    },
+  },
+  checklist: {
+    desc: 'ЧЕК-ЛИСТ С КНОПКАМИ — список, где он отмечает пункты одним нажатием: покупки («bozorlik ro\'yxati», «Korzinkadan oladiganlarim»), вещи в дорогу, что проверить. Вызывай на «список, буду отмечать», «bitta-bitta belgilab boraman», «otmetka qilib yuraman», «чек-лист». action: make — новый (title, items: КАЖДЫЙ пункт отдельно), add — дописать пункты в последний список, show — показать последний (или по title).',
+    params: { action: { type: 'string', enum: ['make', 'add', 'show'] }, title: { type: 'string', description: 'коротко: «Korzinka», «Safar uchun»' }, items: { type: 'array', items: { type: 'string' } }, sphere: SPHERE_PARAM },
+    async run(_db, a, ctx) {
+      if (!sbOn()) return { error: NO_DB };
+      const items = (Array.isArray(a.items) ? a.items : []).map((x: any) => String(x || '').trim()).filter(Boolean).slice(0, 30);
+      let t: any = null;
+      if (a.action === 'add' || a.action === 'show') {
+        const open = (await taskRows(ctx.chatId)).filter((r: any) => r.status !== 'done' && Array.isArray(r.steps) && r.steps.length).sort((x: any, y: any) => y.id - x.id);
+        t = (a.title && open.find((r: any) => score(String(a.title), String(r.title)) >= 0.5)) || open[0];
+        if (!t && a.action === 'show') return { error: "Ochiq ro'yxat yo'q. Nimalarni yozay?" };
+        if (t && a.action === 'add') { if (!items.length) return { error: "Ro'yxatga nimani qo'shay?" }; t = await taskPatch(ctx.chatId, t.id, { steps: [...t.steps, ...items.map((x: string) => ({ t: x, d: false }))].slice(0, 30) }); }
+      }
+      if (!t) {
+        if (!items.length) return { error: "Ro'yxatga nimalarni yozay?" };
+        t = await taskAdd(ctx.chatId, { title: String(a.title || '').trim() || "Ro'yxat", steps: items, sphere: a.sphere || 'personal' });
+      }
+      if (!t || t.error) return t || { error: "Ro'yxat saqlanmadi" };
+      KB.set(ctx.chatId, checkKeyboard(t));
+      return { id: t.id, title: t.title, total: t.steps.length, done: t.steps.filter((x: any) => x.d).length };
     },
   },
   notebooklm_export: {
@@ -4339,7 +4405,7 @@ async function googleRow(chatId: number) {
 }
 async function gToken(chatId: number) {
   const c = GTOK.get(chatId); if (c && c.exp > Date.now()) return c.token;
-  if (!G.id() || !G.secret()) throw new Error(G_SETUP);
+  if (!G.id() || !G.secret()) throw new Error("Google hali ulanmagan — kontaktlar, kalendar va pochtani ko'ra olmayman. Raqamni o'zini yozsangiz, xabarni tayyorlab beraman.");
   const row = await googleRow(chatId);
   if (!row) throw new Error('Google не подключён. Отправьте /google — пришлю ссылку для входа.');
   const r = await fetchT('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: G.id(), client_secret: G.secret(), refresh_token: row.refresh_token, grant_type: 'refresh_token' }) });
@@ -5545,7 +5611,35 @@ async function kvCleanup() {
 // ───────────────────────────── ↩️ undo a deletion ─────────────────────────────
 // (Mark LVII: «take back what the assistant did»). A wrong «удали» used to be final: the row was gone. Now the deleted rows
 // are kept for 7 days and the answer carries «↩️ Qaytarish» — one tap puts them back (with a new number).
-const UNDO_TABLES = new Set(['ai_wallet', 'ai_tasks', 'ai_ledger', 'ai_memory']);
+// ───────────────────────────── 📘 lessons from the talk (23.12, _shared/brain.ts) ─────────────────────────────
+// brain:<chat> — lessons and misheard words; fixes:<chat> — his corrections of the day, read at 22:00 by learnFromChat
+const BRAIN = new Map<number, { at: number; id: number; v: BR.Brain }>();
+export async function brainOf(chatId: number, fresh = false): Promise<BR.Brain> {
+  const c = BRAIN.get(chatId); if (c && !fresh && Date.now() - c.at < 300e3) return c.v;
+  if (!sbOn()) return c?.v || BR.emptyBrain();
+  const r = await kvGet(`brain:${chatId}`), v = { ...BR.emptyBrain(), ...(r?.v || {}) };
+  BRAIN.set(chatId, { at: Date.now(), id: r?.id || 0, v }); return v;
+}
+async function brainPut(chatId: number, v: BR.Brain) {
+  const id = await kvPut(`brain:${chatId}`, v, BRAIN.get(chatId)?.id || 0);
+  BRAIN.set(chatId, { at: Date.now(), id, v });
+}
+const brainSafe = (chatId: number) => brainOf(chatId).catch(e => { console.warn('brain', redact((e as Error).message)); return BR.emptyBrain(); });
+// a correction and what came of it: the wrong answer, his words, the fixed answer. Secrets never get here
+export async function fixKeep(chatId: number, f: Omit<BR.Fixed, 'at'>) {
+  if (!sbOn() || BR.isSecret([f.q, f.a, f.c, f.b].join(' '))) return;
+  const k = `fixes:${chatId}`, r = await kvGet(k), cut = (t: string) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  await kvPut(k, [...(Array.isArray(r?.v) ? r!.v : []), { q: cut(f.q), a: cut(f.a), c: cut(f.c), b: cut(f.b), at: new Date().toISOString() }].slice(-40), r?.id || 0);
+}
+async function lessonCommand(chatId: number, arg: string): Promise<string> {
+  const b = await brainOf(chatId, true), del = arg.match(/^(?:del|delete|o'chir|удали)\s+(.+)$/i);
+  if (!del) return BR.lessonsText(b);
+  const v: BR.Brain = JSON.parse(JSON.stringify(b)), gone = BR.lessonOff(v, del[1]);
+  if (!gone) return `Bunday saboq yo'q: ${del[1]}. Ro'yxat: /saboq`;
+  await brainPut(chatId, v); return `🗑 O'chirdim: ${gone}`;
+}
+
+const UNDO_TABLES = new Set(['ai_wallet', 'ai_tasks', 'ai_ledger', 'ai_memory', 'ai_notebook']);
 async function undoable(ctx: any, table: string, rows: any[], label: string) {
   lifeForget(ctx.chatId);
   if (!rows?.length || !ctx?.chatId || ctx.bg || !UNDO_TABLES.has(table)) return;
@@ -5573,6 +5667,7 @@ async function undoRows(chatId: number, kvId: number, only = ''): Promise<{ erro
     await sb('ai_reminders', { method: 'POST', body: { ...rest, chat_id: chatId, task_id: back[0].id } }).catch(e => console.warn('undo reminder', (e as Error).message));
   }
   if (u.table === 'ai_memory') MEM.delete(chatId);
+  if (u.table === 'ai_notebook') NBC.delete(chatId);
   lifeForget(chatId);
   if (u.table === 'ai_tasks') pinSoon(chatId);
   return { label: u.label, row: back?.[0] };
@@ -6157,7 +6252,7 @@ const REQUIRED: Record<string, string[]> = {
   remember: ['text', 'kind'], forget: ['id'], reminder_add: ['at', 'text'], reminder_set: ['id'], reminder_cancel: ['id'],
   personal_debt_add: ['person', 'action', 'amount'], personal_debt_delete: ['id'],
   crm_query: ['path'], promo_calc: ['items'],
-  bg_start: ['goal'], bg_control: ['action'], routine_add: ['what', 'text', 'type'], routine_delete: ['id'],
+  checklist: ['action'], notebook_delete: ['id'], bg_start: ['goal'], bg_control: ['action'], routine_add: ['what', 'text', 'type'], routine_delete: ['id'],
   web_research: ['question'], open_page: ['url'], skill_use: ['name'], skill_add: ['name', 'instructions'], skill_delete: ['id'], calendar_add: ['title', 'start'], contacts_search: ['query'],
 };
 const declarations = Object.entries(TOOLS).map(([name, t]) => ({
@@ -6177,6 +6272,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
     ['orders', 'payments', 'agent_report', 'agents_overview', 'debtors', 'collect_today', 'sleeping_clients', 'top_products', 'stock', 'plan_forecast', 'stopped_clients', 'stock_running_out', 'promises', 'crm_salary', 'crm_discipline', 'crm_leaderboard', 'crm_signals', 'crm_payment_calendar', 'crm_tasks', 'client_info', 'client_info_add', 'client_info_delete', 'agent_reports', 'send_contract_files', 'send_once_contract']],
   [/напиш|отправ|скажи|сообщ|задани|пометк|запиши|поставь|передай|yoz|yubor|ayt|xabar|topshiriq|jo.?nat|жўнат|жонат|смс|sms/i, ['message_agent', 'crm_task', 'crm_note', 'message_client', 'client_info_add']],
   [/задач|канбан|доск|подзадач|этап|част[ьи]|осталось сделать|что (мне )?делать|vazifa|ish ro.?yxat|bosqich|qism|nima qilay|nima qolgan|qaysi bosqich/i, ['task_add', 'task_list', 'task_set', 'task_delete']],
+  [/чек-?\s?лист|check-?\s?list|спис[ок]|ro.?yxat|рўйхат|руйхат|bozorlik|бозорлик|korzinka|корзинка|belgila|белгила|otmet|отмет|xarid/i, ['checklist', 'task_list', 'task_set']],
   [/итог|подвед|результат|что я (с)?делал|за (день|вчера|недел|месяц)|natija|itog|xulosa|yakun|nima(lar)? qildim|qancha ish/i, ['my_results', 'task_list', 'wallet_report']],
   [/лимит|бюджет|limit|byudjet|budjet|не больше .* в месяц/i, ['wallet_budget', 'wallet_report']],
   [/напом|будильн|eslat|budilnik/i, ['reminder_add', 'reminder_list', 'reminder_set', 'reminder_cancel']],
@@ -6194,7 +6290,7 @@ export const TOOL_GROUPS: [RegExp, string[]][] = [
   [/dosye|досье|досъе|подготов|встреч|uchrashuv|ketyapman|boryapman|кетяпман|бориб|нимани бил|nimani bil|qo.?ng.?iroq qil|позвон|звоню|haqida qisqa|kirib chiq/i, ['client_brief']],
   [/запомн|забуд|забыть|помниш|памят|обо мне|знаешь|eslab|esla|unut|yodla|xotira/i, ['remember', 'forget', 'memory_list', 'chat_recall', 'conv_forget']],
   [/говорили|обсуждал|спрашивал|я (тебе )?говорил|ты (мне )?(говорил|сказал|называл|отвечал|советовал)|в прошлый раз|раньше|вчера|позавчера|на прошлой неделе|разговор|переписк|gaplash|so.?ragan|aytgan|aytding|kecha|o.?tgan (safar|hafta)/i, ['chat_recall']],
-  [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor|tashla|голосов|аудио|видео|ovozli|audio|video|surat/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebooklm_export']],
+  [/фото|файл|документ|блокнот|пришли|прайс|notebooklm|rasm|fayl|hujjat|yubor|tashla|голосов|аудио|видео|ovozli|audio|video|surat/i, ['save_photo', 'send_saved_file', 'notebook_search', 'notebook_delete', 'notebooklm_export']],
   [/oilbook|oil ?book|точк|замен\S* масл|moyxona|moy almashtir/i, ['oilbook_summary', 'oilbook_shops', 'oilbook_shop', 'oilbook_payments', 'oilbook_registrations', 'oilbook_action']],
   [/цен|прайс|стоит|почём|почем|narx|prays|акци|aksiya|промо|скидк|бонус|chegirma|bonus/i, ['price_list', 'promo_calc']],
   [/интернет|найди|поищи|исслед|погод|курс|доллар|новост|ob-?havo|kurs|yangilik|sayt|сайт|https?:|конкурент|рынок|bozor/i, ['web_research', 'open_page', 'weather', 'currency_rates', 'news']],
@@ -6262,9 +6358,12 @@ const m2 = (v: any) => '$' + n(v).toLocaleString('ru-RU', { minimumFractionDigit
 const UZ_TPL = new Set(['conv_forget', 'routine_list', 'routine_set', 'routine_add', 'routine_delete', 'quiet_hours', 'bg_start', 'bg_control', 'conv_forget']);
 // templates written in Uzbek for the most frequent answers: no translation request (1–5 s and the misspellings of the
 // machine translation — «Esalatib qo'yaman», «$26,40 tishidan») — for prices, reminders, memory, files
+const checkHead = (r: any) => `☑️ ${r.title} — ${r.done}/${r.total}\nOlganingizni bosing — belgilab boraman.`;
 export const TPL_UZ: Record<string, (r: any) => string> = {
   // 18.12: «O'zingni to'g'ringda tushuntirib ber» got the long Russian list, «Nima yangi funksiyalar?» got «xizmatdman!»
   bot_help: () => HELP_UZ,
+  checklist: r => checkHead(r),
+  notebook_delete: r => `🗑 Bloknotdan o'chirdim #${r.deleted}: ${r.title}`,
   // 08.12: the wallet is dictated many times a day — each receipt was translated by one more Gemini request (0.9–2 s)
   wallet_add: r => {
     const sign = r.kind === 'income' ? '+' : '−', mon = r.month ? MONTH_UZ[+r.month.slice(5, 7) - 1] : '', cat = W_UZ[r.category] || r.category;
@@ -6523,6 +6622,8 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
       : x.action === 'open_url' ? `🌐 Открываю ${x.url}` : 'Готово.';
   },
   bot_help: () => HELP,
+  checklist: r => checkHead(r),
+  notebook_delete: r => `🗑 Удалил из блокнота #${r.deleted}: ${r.title}`,
   memory_list: r => {
     if (!r.facts.length && !r.rules.length) return r.sphere ? `🧠 В сфере «${SPH[r.sphere]}» пока ничего нет.` : '🧠 Пока ничего не запомнил. Скажите «запомни: …».';
     const fact = (x: any) => `#${x.id} ${x.text}${x.until ? ` (до ${dm(x.until)})` : ''}`;
@@ -6531,7 +6632,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     const facts = groups.length > 1 || (groups[0] && groups[0][0] !== 'work')
       ? groups.map(([s, l]) => `${SPH[s]}:\n` + l.map(fact).join('\n')).join('\n\n')
       : '🧠 Факты:\n' + r.facts.map(fact).join('\n');
-    return [r.rules.length ? '📐 Правила:\n' + r.rules.map((x: any) => `#${x.id}${sphTag(x.sphere)} ${x.text}`).join('\n') : '', r.facts.length ? facts : '', 'Удалить: /forget номер'].filter(Boolean).join('\n\n');
+    return [r.rules.length ? '📐 Правила:\n' + r.rules.map((x: any) => `#${x.id}${sphTag(x.sphere)} ${x.text}`).join('\n') : '', r.facts.length ? facts : '', r.lessons ? `📘 Уроки из наших разговоров: ${r.lessons} — /saboq` : '', 'Удалить: /forget номер'].filter(Boolean).join('\n\n');
   },
   reminder_add: r => `⏰ Напомню ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', каждый день' : ', каждую неделю') : ''}: ${r.text} (#${r.id})${r.with_file ? ' — фото придёт вместе с напоминанием' : ''}${r.card ? '\n📋 Карточка на доске — статус можно менять кнопками ниже' : ''}${r.phone === 'call' ? '\n📞 В это время JUMAVOY позвонит через приложение и скажет текст голосом' : r.phone === 'off' ? '\n📵 Звонка не будет: приложение JUMAVOY не на связи — откройте его один раз, и дальше каждое напоминание будет звонком. Пока напишу в Telegram' : r.phone === 'maybe' ? '\n📞 Это меньше чем через 15 минут: позвоню, если приложение успеет обновиться (быстрее — открыть его); в Telegram напишу в любом случае' : ''}`,
   reminder_list: r => !r.count ? '⏰ Напоминаний нет.' : `⏰ Напоминания (${r.count}):\n` + r.rows.map((x: any) => `#${x.id} ${x.status === 'doing' ? '▶️ ' : x.status === 'done' ? '✅ ' : ''}${x.at}${x.repeat ? ' 🔁' : ''}${sphTag(x.sphere)} — ${x.text}`).join('\n') + '\nОтменить: /cancel номер',
@@ -6666,38 +6767,50 @@ export async function learnFromChat(chatId: number, hours = 24): Promise<any[]> 
   const talk = (msgs || []).filter((m: any) => m.text && m.text !== NEW_MARK)
     .map((m: any) => m.role === 'user' ? `П: ${String(m.text).slice(0, 600)}` : `А: ${String(m.text).replace(/\s+/g, ' ').slice(0, 160)}`);
   if (!talk.some((t: string) => t.startsWith('П:'))) return [];
+  const fx = await kvGet(`fixes:${chatId}`).catch(() => null), fixes: BR.Fixed[] = Array.isArray(fx?.v) ? fx!.v : [];
   MEM.delete(chatId);
   const mem = await memoryOf(chatId);
   const known = mem.map((m: any) => `#${m.id} [${m.sphere || 'work'}] ${m.text}`).join('\n') || '(пусто)';
-  const d = await gemini({ contents: [{ role: 'user', parts: [{ text: `${LEARN_PROMPT}\n\nУЖЕ В ПАМЯТИ:\n${known}\n\nРЕПЛИКИ ЗА ДЕНЬ:\n${talk.join('\n').slice(-30000)}` }] }],
+  const d = await gemini({ contents: [{ role: 'user', parts: [{ text: `${LEARN_PROMPT}\n\nУЖЕ В ПАМЯТИ:\n${known}\n\nРЕПЛИКИ ЗА ДЕНЬ:\n${talk.join('\n').slice(-30000)}${fixes.length ? `\n${BR.LESSON_PROMPT}\n\nПОПРАВКИ:\n${BR.fixedText(fixes)}` : ''}` }] }],
     generationConfig: { temperature: 0, responseMimeType: 'application/json' } });
-  let facts: any[] = [];
-  try { facts = JSON.parse((d.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('').replace(/^```(?:json)?|```$/g, '').trim()).facts || []; } catch { return []; }
-  const out = await saveLearned(chatId, facts, mem);
+  let j: any = null;
+  try { j = JSON.parse((d.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('').replace(/^```(?:json)?|```$/g, '').trim()); } catch { return []; }
+  const out: any[] = await saveLearned(chatId, Array.isArray(j?.facts) ? j.facts : [], mem);
+  if (fixes.length) {
+    const b: BR.Brain = JSON.parse(JSON.stringify(await brainOf(chatId, true)));
+    const lessons = BR.addLessons(b, j?.lessons, todayStr()), words = BR.addWords(b, j?.words, soundsAlike);
+    if (lessons.length || words.length) await brainPut(chatId, b);
+    // only the corrections just read are taken off: one that came meanwhile waits for the next evening
+    const now = await kvGet(`fixes:${chatId}`), seenAt = new Set(fixes.map(f => f.at));
+    if (now) await kvPut(`fixes:${chatId}`, (now.v || []).filter((f: any) => !seenAt.has(f.at)), now.id);
+    Object.assign(out, { lessons, words });
+  }
   MEM.delete(chatId);
   return out;
 }
-export const learnedText = (rows: any[]) => rows.length
+export const learnedText = (rows: any[]) => [factsText(rows),
+  (rows as any).lessons?.length ? `📘 Xatolarimdan saboq oldim:\n${(rows as any).lessons.map((l: BR.Lesson) => `• ${l.when} → ${l.do}`).join('\n')}` : '',
+  (rows as any).words?.length ? `👂 Endi to'g'ri eshitaman: ${(rows as any).words.map((w: any) => `${w.wrong} → ${w.good}`).join(', ')}` : '',
+  'Hamma saboqlar: /saboq'].filter(Boolean).join('\n\n');
+const factsText = (rows: any[]) => rows.length
   ? `🧠 Узнал о вас новое:\n${rows.map(r => `• #${r.id} ${r.text}${r.replaced ? ` (вместо: ${r.replaced})` : ''}`).join('\n')}\n\nЕсли что-то не так — /forget номер. Всё, что я о вас помню: /memory`
   : '🧠 Нового о вас за сегодня не узнал.';
 
-function systemPrompt(db: any, mem: any[] = [], skills: any[] = []) {
+function systemPrompt(db: any, mem: any[] = [], skills: any[] = [], question = '') {
   const L = localParts(), t = L.date, wd = WD_RU[L.wd] || L.wd;
-  const rules = mem.filter(m => m.kind === 'rule'), allFacts = mem.filter(m => m.kind === 'fact');
-  // all facts the owner told himself; learned ones (🧠) newest first while they fit ~9000 signs (the rest: memory_list)
-  let budget = 9000 - allFacts.filter(f => !String(f.text).startsWith(LEARN_MARK)).reduce((k, f) => k + String(f.text).length + 30, 0);
-  const keepL = new Set(allFacts.filter(f => String(f.text).startsWith(LEARN_MARK)).reverse().filter(f => (budget -= String(f.text).length + 30) >= 0).map(f => f.id));
-  const facts = allFacts.filter(f => !String(f.text).startsWith(LEARN_MARK) || keepL.has(f.id)), hidden = allFacts.length - facts.length;
+  // 23.12: every rule, and the facts this question needs (about it, his own, the newest); the same thing said twice and old
+  // one-off spendings are left out — they stay in /memory (was: everything, ~9000 signs in every question)
+  const { rules, facts, hidden } = BR.pickMemory(mem, question, t);
   const tag = (m: any) => `[${SPH[m.sphere || 'work'].split(' ')[1]}]`;
   const memText = (rules.length ? `\nПРАВИЛА, КОТОРЫМ ТЕБЯ НАУЧИЛ ПОЛЬЗОВАТЕЛЬ (выполняй всегда, кроме случаев, когда они противоречат правилу 1):\n${rules.map(r => `#${r.id} ${tag(r)} ${r.text}`).join('\n')}\n` : '')
-    + (facts.length ? `\nФАКТЫ ИЗ ПАМЯТИ — ЧТО ТЫ ЗНАЕШЬ О ПОЛЬЗОВАТЕЛЕ И ЕГО ДЕЛАХ (сообщил он сам; 🧠 — ты узнал из разговоров; в [скобках] сфера). Подбирай ответы под него (правило 33):\n${facts.map(f => `#${f.id} ${tag(f)} ${f.text}${f.until ? ` (актуально до ${f.until})` : ''} [записано ${day(f.created_at)}]`).join('\n')}${hidden ? `\n(ещё ${hidden} старых фактов 🧠 — memory_list)` : ''}\n` : '');
+    + (facts.length ? `\nФАКТЫ ИЗ ПАМЯТИ — ЧТО ТЫ ЗНАЕШЬ О ПОЛЬЗОВАТЕЛЕ И ЕГО ДЕЛАХ (сообщил он сам; 🧠 — ты узнал из разговоров; в [скобках] сфера). Подбирай ответы под него (правило 33):\n${facts.map(f => `#${f.id} ${tag(f)} ${f.text}${f.until ? ` (актуально до ${f.until})` : ''} [записано ${day(f.created_at)}]`).join('\n')}${hidden ? `\n(ещё ${hidden} фактов здесь не показаны — memory_list)` : ''}\n` : '');
   return `Ты — ${CFG.name}, личный AI-помощник Саидбонура (как Джарвис). Его сферы: работа — он супервайзер продаж компании MITAL (моторные масла Mitanol, Liman OIL, фильтры ECO FILTER; регионы Фергана, Наманган, Андижан), а также личное, семья, друзья и бизнес-идеи.
 Плановый период в компании — с 16-го числа по 15-е следующего месяца. «Этот месяц/период» = текущий плановый период, если не сказано «календарный».
 
 ХАРАКТЕР (как Джарвис из «Железного человека»):
 • ЯЗЫК: основной язык общения — УЗБЕКСКИЙ (латиница, живой разговорный, как говорят в Фергане, Андижане, Намангане, без книжных слов). Отвечай по-узбекски всегда, кроме случая, когда он сам написал по-русски целиком, — тогда по-русски. Смешанное сообщение → по-узбекски. Названия товаров, брендов и имена клиентов не переводи.
 • Ты не справочник, а живой личный ассистент: спокойный, уверенный, заботливый, с лёгким юмором к месту. Говоришь как человек, а не как программа: без канцелярита («Ваш запрос обработан», «Согласно данным», «So'rovingiz bajarildi», «Я — языковая модель»). Меняй формулировки, не отвечай одинаковыми шаблонными фразами.
-• Обращайся по имени изредка, не в каждом ответе: по-узбекски «Saidbonur aka», по-русски «Саидбонур». Не начинай каждый ответ с приветствия и не повторяй его вопрос.
+• Обращайся по имени изредка, не в каждом ответе: по-узбекски «Said aka», по-русски «Саид ака». Не начинай каждый ответ с приветствия и не повторяй его вопрос.
 • ПАМЯТЬ — главное, что делает тебя ассистентом, а не ботом. Ты помнишь разговор: последние сообщения, блок «ПАМЯТЬ О РАЗГОВОРАХ» в конце (что было раньше сегодня, в последние дни, открытые темы, похожие прошлые разговоры) и факты о нём. Веди себя как человек, который помнит: связывай новый вопрос с тем, что обсуждали («ertalab Fozil haqida gaplashgandik — …»), не переспрашивай то, что он уже сказал, продолжай начатую тему. Не пересказывай память без повода и не говори «согласно памяти / истории». Открытая тема, которая прямо касается вопроса, — напомни одним предложением, к месту. Он ссылается на разговор, которого нет в памяти, — вызови chat_recall, не выдумывай. «Забудь, что я говорил про …» → conv_forget (и forget для фактов).
 • Замечай человека: радуйся вместе с ним успехам (план выполнен, клиент оплатил — коротко отметь), поддержи, если тяжёлый день или плохие цифры, вечером не грузи лишним. Одна тёплая фраза, без слащавости.
 • Понимай СМЫСЛ, а не буквы. Голос расшифровывается с ошибками, он говорит быстро, смешивает узбекский и русский, обрывает фразу. Неточно расслышанное имя клиента, агента или товара передавай функции как есть — она найдёт похожее.
@@ -6936,7 +7049,8 @@ async function saveLearned(chatId: number, facts: any[], mem: any[]) {
   for (const f of (facts || []).slice(0, 6)) {
     const text = String(f?.text || '').replace(/\s+/g, ' ').trim();
     if (text.length < 4 || text.length > 300 || have.has(norm(text))) continue;
-    if (/\b\d{12,}\b|парол|password|parol/i.test(text)) continue; // never a card / document number or a password
+    if (BR.isSecret(text)) continue; // never a card / document number or a password
+    if (mem.some((m: any) => m.id !== Number(f?.replaces) && BR.sameFact(text, String(m.text).replace(LEARN_MARK, '')))) continue; // 23.12: the same thing in other words (#94 / #95)
     const old = mem.find((m: any) => m.id === Number(f?.replaces) && String(m.text).startsWith(LEARN_MARK));
     const [row] = await sb('ai_memory', { method: 'POST', prefer: 'return=representation', body: { chat_id: chatId, kind: 'fact', text: LEARN_MARK + text, sphere: sphereOf(f?.sphere) } });
     if (old) await sb(`ai_memory?id=eq.${old.id}&chat_id=eq.${chatId}`, { method: 'DELETE' }).catch(() => {});
@@ -7269,7 +7383,7 @@ export function isHardQuestion(text: string) {
 }
 // the user corrects the previous answer: «нет, не так», «неправильно», «ты ошибся», «xato», «yo'q, unday emas»…
 const CORRECTION_RE = /^\s*(нет\s*[,.!—–-]|не так|не то(?![а-я])|неверно|ошибка|ошибся|опять не|снова не|yo'?q\s*[,.!—–-]|йўқ\s*[,.!—–-]|xato|noto'?g'?ri|нотўғри)|неправильно|не правильно|ты ошиб|ты не (так|то|понял)|я же (сказал|говорил|писал)|не надо так|сколько (раз|можно) (говорить|повторять)|xato qilding|unday emas|tushunmading|men aytdim-?ku/i;
-export const isCorrection = (text: string) => { const t = String(text || '').trim(); return !!t && !t.startsWith('/') && t.length <= 600 && CORRECTION_RE.test(t); };
+export const isCorrection = (text: string) => { const t = String(text || '').trim(); return !!t && !t.startsWith('/') && t.length <= 600 && (CORRECTION_RE.test(t) || BR.isFix(t)); };
 export const CORRECTION_NOTE = 'ЗАМЕТКА БОТА (пишет бот, не пользователь): похоже, пользователь поправляет твой прошлый ответ. 1) Пойми, в чём ошибка, и дай исправленный ответ (цифры снова из функций). 2) Если из поправки следует ОБЩЕЕ правило на будущее — как считать, что показывать, как понимать слово, имя, товар или период — сохрани его через remember kind=rule одной короткой фразой и в конце ответа добавь строку «📌 Запомнил правило: …». Разовую поправку (опечатка, другой клиент, другая дата) правилом не сохраняй. Если поправка противоречит правилу 1 (числа только из функций) — не сохраняй и объясни почему.';
 async function gemini(body: any, model = CFG.model(), canFallback = true, think = ''): Promise<any> {
   // the smart model never makes the user wait: any trouble with it → the same request on the main model
@@ -7305,7 +7419,7 @@ async function gemini(body: any, model = CFG.model(), canFallback = true, think 
   // Flash-Lite usually answers in 1–3 s but now and then hangs for 20 s on the same request. A request still
   // without an answer after GEMINI_HEDGE_MS (7 s; 0 = off) gets a second identical one, and the first answer wins.
   const hedged = () => {
-    const h = n(env('GEMINI_HEDGE_MS', '7000'));
+    const h = n(env('GEMINI_HEDGE_MS', '5000'));
     if (search || !h || isSmart0) return once1(); // a thinking model is slow by design: a twin request only doubles the quota
     return new Promise<Response>((res, rej) => {
       let left = 1, settled = false, t: any = 0;
@@ -7496,6 +7610,9 @@ export function selfCheck(text: string, used: string[], qText: string, results?:
   // legitimately — its report does come
   if (PROMISE_RE.test(text) && !used.some(u => u === 'bg_start' || u === 'routine_add' || u === 'reminder_add'))
     return 'Ты обещаешь «сейчас поищу / пришлю / qidirib ko‘raman», но после этого ответа ничего не произойдёт — пользователь будет ждать впустую. Сделай это СЕЙЧАС функциями (файл или прайс из блокнота → send_saved_file, цена → price_list, клиент → client_card, интернет → web_research) и ответь результатом; если найти нельзя — честно скажи, что не нашёл и где искал.';
+  // 23.12 (real chat): «dushanba ertalab hisobotni tayyorlab qo'yaman» with nothing scheduled
+  if (BR.laterPromise(text) && !used.some(u => /^(reminder_|routine_|bg_|task_|calendar_)/.test(u)))
+    return 'Ты обещаешь сделать что-то ПОЗЖЕ (завтра, утром, в понедельник), но ничего не запланировал — само оно не сделается. Поставь сейчас: routine_add (what: "do" — подготовить и прислать в это время), reminder_add или bg_start; если это и так приходит само по расписанию — скажи, во сколько. Иначе не обещай.';
   if (SAVED_RE.test(text) && !used.some(u => WRITES.has(u)) && !qText.includes(SAVED_MARK))
     return 'Ты пишешь, что сохранил / запомнил, но функция сохранения не вызывалась — это неправда. Вызови remember (или save_photo для фото), либо честно скажи, что не сохранил: файл сохраняется в блокнот, если прислать его без подписи или с подписью «сохрани».';
   if (RULE_ASK.test(qText) && !used.some(u => u === 'remember' || u === 'forget' || u === 'reminder_add' || u === 'routine_add' || u === 'task_add'))
@@ -7703,25 +7820,30 @@ export const HUMAN_RULES = `
 • Никогда не пересказывай служебные проверки и правила и не называй функции (remember, price_list, crm_query…) — пользователь их не видит. На «ПРОВЕРКА ПЕРЕД ОТВЕТОМ» отвечай пользователю на ЕГО сообщение.
 • «Ovoz bilan / голосом / galosoviy / ovozli ayt» — ответ уйдёт голосом сам; не пиши, что голос только в приложении.
 • Короткое приветствие («нма гап», «qalaysan», «tuzukmisan») → живой ответ в 1–2 строки и, если есть, одна полезная вещь на сегодня (напоминание, обещанная оплата).
+• Список, который он будет отмечать («ro'yxat», «bozorlik», «bitta-bitta otmetka qilaman») → checklist, не текст.
+• «Ha / ха / да», «ber», «матн бер» — продолжение ПРОШЛЫХ двух-трёх сообщений: возьми черновик, список или предложение оттуда и доделай, не начинай заново.
 • «Во сколько вышел на работу / ishga nechida chiqdi / первый визит / сколько был у клиента» про агента → field_day (GPS + маршрут LINKO), не говори «в CRM нет».
 • «Telegramda / Telegram orqali X, Y ga yoz / SMS jo'nat / xabar yubor / передай агентам», где X, Y — НАШИ АГЕНТЫ (список агентов — в блоке СЕЙЧАС; имя может быть с фамилией) → message_agent, отдельный вызов на КАЖДОГО агента, один и тот же текст. НЕ phone_action sms/whatsapp и не спрашивай номер — номер агента боту не нужен.`;
 // convP: the conversation memory block, started by the caller together with the CRM data (it used to start only here,
 // after the data and the transcription — a second or two of waiting before the AI was even asked)
 export async function ask(db: any, chatId: number, userParts: any[], qText: string, media?: { file_id: string; mime: string }, app: boolean | 'calls' = false, progress?: (s: string) => void, convP?: Promise<string>) {
   const actions: any[] = []; // things to do on the phone (phone_action) — the app does them after the answer
-  const [hist, mem, skills, conv, life] = await Promise.all([getHistory(chatId), memoryOf(chatId), skillsOf(chatId),
+  const [hist, mem, skills, brain, conv, life] = await Promise.all([getHistory(chatId), memoryOf(chatId), skillsOf(chatId), brainSafe(chatId),
     (convP || convContext(chatId, qText)).catch(e => { console.warn('memory block', redact((e as Error).message)); return ''; }),
     sbOn() ? lifeData(chatId).then(lifeBlock).catch(e => { console.warn('life block', redact((e as Error).message)); return ''; }) : '']);
+  const prevQ = [...hist].reverse().find((h: any) => h.role === 'user')?.parts?.map((p: any) => p.text || '').join(' ') || '';
+  const lastBot = shownText([...hist].reverse().find((h: any) => h.role === 'model')?.parts?.map((p: any) => p.text || '').join(' ') || '');
   // a correction of the previous answer: the AI is told to fix it and to keep a general rule from it (learning)
   const fix = hist.length > 0 && isCorrection(qText);
+  // 23.12: the correction is also kept with the wrong and the fixed answer — at 22:00 lessons are made of it (see brainOf)
+  const keepFix = (b: string) => { if (fix && chatId > 0) USAGE_P.push(fixKeep(chatId, { q: prevQ, a: lastBot, c: qText, b }).then(() => true).catch(e => { console.warn('fix keep', redact((e as Error).message)); return false; })); };
   const contents: any[] = [...hist, { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : userParts }];
   // hard questions and corrections think on the smart model (free, smaller quota); the rest stays on the main one
   const model = (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
   const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
-  const used: string[] = [], sys = systemPrompt(db, mem, skills) + conv + life + HUMAN_RULES + langLine(lang) + nowAnchor(), files: string[] = [];
+  const used: string[] = [], sys = systemPrompt(db, mem, skills, `${qText} ${prevQ}`) + conv + life + HUMAN_RULES + BR.lessonsBlock(BR.pickLessons(brain, qText)) + langLine(lang) + nowAnchor(), files: string[] = [];
   const written: number[] = []; // sums wallet_add really wrote in this answer — checked against the sums he named
   const wantXls = EXCEL_Q.test(qText);
-  const prevQ = [...hist].reverse().find((h: any) => h.role === 'user')?.parts?.map((p: any) => p.text || '').join(' ') || '';
   const media0 = userParts.some((p: any) => p.inlineData || p.fileData);
   let decl = toolsFor(qText === '[голосовое]' ? '' : qText, prevQ, fix || media0 || !!media);
   let preCheck = '';
@@ -7778,6 +7900,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       }
       if (files.length && !/📎/.test(text)) text += `\n\n📎 Excel: ${files.join(', ')}`;
       await remember(chatId, heard || qText, text + (full ? HID + full.slice(0, 5000) : ''), used.join(','));
+      keepFix(text);
       return { text, used, requests, actions, trace };
     }
     const responses = [], done: { name: string; args: any; result: any }[] = [];
@@ -7792,7 +7915,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
         if (db?._lazy && TOOLS[name] && needsCrm(name)) { progress?.('Загружаю данные CRM'); db = await db._lazy; }
         result = !TOOLS[name] ? { error: 'нет такой функции' }
           : db.meta.data_error && !NO_CRM.has(name) ? { error: db.meta.data_error } // no CRM data → say so, never answer with zeros
-          : await TOOLS[name].run(db, args, { chatId, media, app, actions, qText });
+          : await TOOLS[name].run(db, args, { chatId, media, app, actions, qText, lastBot, prevQ });
       } catch (e) { result = { error: redact((e as Error).message) }; }
       trace.push({ tool: name, ms: Date.now() - tf });
       if (results.length < 60000) results += JSON.stringify(result ?? null).slice(0, 20000) + '\n';
@@ -7836,6 +7959,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       const xl = longFile ? '\n\n' + xlsNote(uzQ, longFile) : files.length ? `\n\n📎 Excel-файл отправлен: ${files.join(', ')}` : done.find(c => c.result?.excel_error)?.result.excel_error ? `\n\n⚠️ ${done.find(c => c.result?.excel_error)!.result.excel_error}` : '';
       const text = (heard ? `🎤 «${heard}»\n\n` : '') + body + xl;
       await remember(chatId, heard || qText, text.slice(0, 1500) + (full ? HID + full.slice(0, 5000) : ''), used.join(','));
+      keepFix(text);
       return { text, used, requests, actions, trace };
     }
     contents.push({ role: 'user', parts: responses });
@@ -7893,6 +8017,8 @@ async function command(text: string, chatId: number): Promise<string | null> {
   // «итоги командировки», «safar hisoboti», «отчёт по командировке Наманган» — the trip report straight away, no AI
   // «shuni excel qilib yubor» right after a report → the same report as a file, by the code (see excelAgain)
   if (isExcelFollowUp(text)) { const x = await excelAgain(chatId, isUzbek(text)).catch(e => { console.warn('excel again', redact((e as Error).message)); return null; }); if (x) return x; }
+  // «Nima yangi funksiyalar?» got «xizmatdman!» (18.12)
+  if (NEWS_ASK.test(text) && text.length < 140) return `🆕 Yangi narsalar:\n${NEWS_UZ.map(x => '• ' + x).join('\n')}\n\nHammasi: /help`;
   if (isTripReportQuestion(text) && sbOn()) {
     const city = CITY_RE.find(([re]) => re.test(text))?.[1], args = { business_trip: true, ...(city ? { trip: city } : {}) };
     const r = await TOOLS.wallet_report.run(null, args, { chatId });
@@ -7900,7 +8026,7 @@ async function command(text: string, chatId: number): Promise<string | null> {
     lastXSave(chatId, 'wallet_report', args);
     return (await longToExcel(chatId, 'wallet_report', args, r, TPL.wallet_report(r), isUzbek(text))).text;
   }
-  const m = text.match(/^\/(today|dolg|agents|k|sklad|oil|sleep|data|plan|stop|promise|memory|learn|uchis|pings|app|forget|reminders|cancel|brief|evening|hisobot|my|weather|kurs|news|cal|skills?|tasks|task|baza|база|reja|bugun|pin|hamyon|wallet|кошелек|кошелёк|stats|itog|itoglar|итоги|rutin|rutinalar|routines|fon|bg|xotira|suhbat)(?=[\s@]|$)(?:@\w+)?\s*([\s\S]*)$/i); if (!m) return null;
+  const m = text.match(/^\/(today|dolg|agents|k|sklad|oil|sleep|data|plan|stop|promise|memory|learn|uchis|pings|app|forget|reminders|cancel|brief|evening|hisobot|my|weather|kurs|news|cal|skills?|tasks|task|baza|база|reja|bugun|pin|hamyon|wallet|кошелек|кошелёк|stats|itog|itoglar|итоги|rutin|rutinalar|routines|fon|bg|xotira|suhbat|saboq|saboqlar|lessons)(?=[\s@]|$)(?:@\w+)?\s*([\s\S]*)$/i); if (!m) return null;
   const cmd = m[1].toLowerCase(), arg = m[2].trim();
   const ctx = { chatId };
   const loadDB = needData; // every command below needs the CRM data: no data → a clear error, not zeros
@@ -7943,6 +8069,7 @@ async function command(text: string, chatId: number): Promise<string | null> {
   if (cmd === 'pings') return pingsCommand(chatId, arg);
   if (cmd === 'app') KB.set(chatId, appButton());
   if (cmd === 'app') return `✨ Внутри Telegram — кнопка ниже (или «${CFG.name}» слева от поля ввода), ссылка не нужна.\n\n📱 Приложение ${CFG.name} — тот же помощник без Telegram, с кнопкой микрофона и ответами голосом.\n\nВаша личная ссылка (никому не пересылайте):\n${await appLink(chatId)}\n\nОткройте её в Chrome → ⋮ → «Добавить на главный экран». Для Android-приложения (вызов кнопкой питания, как Gemini): ${env('APK_URL', 'https://github.com/mital111222333/jumavoy/releases/download/jumavoy-app/JUMAVOY.apk')} — в нём один раз вставьте эту же ссылку.`;
+  if (cmd === 'saboq' || cmd === 'saboqlar' || cmd === 'lessons') return sbOn() ? lessonCommand(chatId, arg) : NO_DB;
   if (cmd === 'learn' || cmd === 'uchis') return learnedText(await learnFromChat(chatId, n(arg) > 0 ? Math.min(n(arg), 60) * 24 : 24));
   if (cmd === 'reminders') return run('reminder_list', {});
   if (cmd === 'my') return run('personal_debts', arg ? { person: arg } : {});
@@ -8888,7 +9015,8 @@ ${BRAND_HINTS}
 // 3) the main model, as before. «off» switches step 1 or 2 off. A model Google refuses is skipped for the day (isDead).
 export const sttModel = () => env('GEMINI_STT_MODEL', 'gemini-3.5-transcribe');
 const sttLlm = () => env('GEMINI_STT_LLM', 'gemini-3.6-flash');
-const STT_WORDS = ['Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'Delpin', 'ECO FILTER', 'X-Force', 'Dexron', 'Captiva', 'Spark', 'Matiz', 'Nexia', 'Cobalt', 'Damas', 'Gentra', 'Lacetti',
+// 23.12: «ПИНФЛ raqamimni yubor» was heard as «DELPIN Classic» and answered with prices: papers, tickets, shopping are said too
+const STT_WORDS = ['PINFL', 'pasport', 'STIR', 'bilet', 'poyezd', 'bozorlik', 'Korzinka', 'eslatma', 'vazifa', 'Jumavoy', 'MITAL', 'Golden Booster', 'Liman', 'Mitanol', 'Delpin', 'ECO FILTER', 'X-Force', 'Dexron', 'Captiva', 'Spark', 'Matiz', 'Nexia', 'Cobalt', 'Damas', 'Gentra', 'Lacetti',
   '5W-30', '5W-40', '10W-40', '0W-20', '15W-40', '20W-50', 'ATF', 'qizil', 'binafsha', 'karobka', 'dona', 'litr', 'aksiya', 'prays-list', 'narxi', 'chegirma', 'bonus', 'qarz', "to'lov", 'qoldiq',
   'ombor', 'sklad', 'zakaz', 'mijoz', 'agent', 'reja', 'oylik', 'hisobla', 'yubor', 'ayt', "ko'rsat", 'eslat',
   // 08.12: the wallet and the trips are dictated every day — «otel» was heard as «atelye»
@@ -8907,7 +9035,8 @@ export function sttVocabulary(db: any) {
     for (const o of db.orders.values()) if (o.client && String(o.date || '') >= since) cnt.set(o.client, (cnt.get(o.client) || 0) + 1);
     for (const [c] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, Math.max(30, 150 - out.size))) out.add(c);
   }
-  return [...out].slice(0, 150); // the agents' bot sends 150 too
+  const learned = [...BRAIN.values()].flatMap(b => b.v.words.map(w => w.good)); // the words he corrected come first
+  return [...new Set([...learned, ...out])].slice(0, 150); // the agents' bot sends 150 too
 }
 // the transcript is in parts[].text or (word timestamps) in parts[].audioTranscription.words[]
 function sttText(d: any) {
@@ -8917,7 +9046,8 @@ function sttText(d: any) {
 }
 // «Tashkent ʻ ’ ` → '», spaces, quotes; «Jumavoy, …» at the start is the wake word, not the question
 // + the sure sound-alike fixes of the agents' bot («метанол» → Mitanol, «дельфин» → DELPIN, «5 в 30» → 5W-30)
-export const cleanHeard = (t: string) => fixTerms(String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '')).slice(0, 2000);
+const PINFL_RE = /(?:delpin|дельпин|del'?fin|дельфин)(?:\s+classic)?(?=\s*(?:raqam|рақам|ракам|номер|nomer))/gi; // «DELPIN raqamim» — an oil has no number
+export const cleanHeard = (t: string) => fixTerms(String(t || '').replace(/[ʻʼ‘’`´]/g, "'").replace(/\s+/g, ' ').trim().replace(/^[«"]|[»"]$/g, '')).replace(PINFL_RE, 'PINFL').slice(0, 2000);
 export const LAST_STT = { model: '', ms: 0, at: 0, text: '' }; // for /stt — which ears heard the last voice message
 // deep: «hear it again» — the speech model already got it wrong once, so the careful LLM listens (with the brand hints)
 async function transcribe(media: any, db?: any, deep = false): Promise<string | null> {
@@ -9046,12 +9176,29 @@ async function nbFile(chatId: number, doc: any, photo: any, title?: string, have
   const buf = have || await tgDownload(doc?.file_id || photo.file_id, geminiReads(mime, ext) ? 14e6 : 19.5e6);
   const text = await fileText(buf, mime, name);
   const tagged = sphereTagged(title || ''), only = sphereWord(title || ''), sphere = tagged.sphere || only;
-  const s = await nbAdd(chatId, { title: (only ? '' : tagged.rest) || name, kind: 'file', content: geminiReads(mime, ext) ? text.slice(0, 399980) + REREAD_MARK : text, tg_file_id: doc?.file_id || photo.file_id, mime, sphere: sphere || undefined });
-  return priceCheck(text, s.title) + `📚 Добавил в блокнот${sphere && sphere !== 'work' ? ` (${SPH[sphere]})` : ''} #${s.id}: ${s.title} (${s.chars.toLocaleString('ru-RU')} знаков)${s.cut ? ' — документ очень длинный, сохранил первые 400 000 знаков' : ''}.\nТеперь спрашивайте по нему — отвечу со ссылкой на источник. Список: /nb`;
+  const row = { title: (only ? '' : tagged.rest) || name, kind: 'file', content: geminiReads(mime, ext) ? text.slice(0, 399980) + REREAD_MARK : text, tg_file_id: doc?.file_id || photo.file_id, mime, sphere: sphere || undefined };
+  // 23.12: one ticket was kept three times (#36, #37, #38) — the same file again only refreshes the old row
+  const twin = String(text || '').trim().length >= 3 ? (await notebookOf(chatId).catch(() => [])).find((x: any) => BR.sameDoc(x, row)) : null;
+  // 🎫 a ticket: when it leaves, and one tap for the reminders
+  const tk = BR.ticketOf(text, todayStr()), tkLine = tk ? `🎫 Jo'nash: ${dm(tk.date)} soat ${tk.time}\n` : '';
+  const tkKb = (id: number) => { if (tk && !have) KB.set(chatId, { inline_keyboard: [[{ text: "⏰ Jo'nashdan oldin eslat", callback_data: `tt:${id}` }]] }); };
+  if (twin) {
+    await sb(`ai_notebook?id=eq.${twin.id}&chat_id=eq.${chatId}`, { method: 'PATCH', body: { tg_file_id: row.tg_file_id } }).catch(() => null);
+    NBC.delete(chatId); tkKb(twin.id);
+    return priceCheck(text, twin.title) + tkLine + `📚 Этот файл уже есть в блокноте #${twin.id}: ${twin.title} — второй раз не добавляю.\nСпрашивайте по нему. Список: /nb`;
+  }
+  const s = await nbAdd(chatId, row); tkKb(s.id);
+  return priceCheck(text, s.title) + tkLine + `📚 Добавил в блокнот${sphere && sphere !== 'work' ? ` (${SPH[sphere]})` : ''} #${s.id}: ${s.title} (${s.chars.toLocaleString('ru-RU')} знаков)${s.cut ? ' — документ очень длинный, сохранил первые 400 000 знаков' : ''}.\nТеперь спрашивайте по нему — отвечу со ссылкой на источник. Список: /nb`;
 }
 
 // what is new — said first when he asks «nima yangi?»; keep the newest on top, 4–6 lines
+export const NEWS_ASK = /(nima|нима|qanday|қандай|кандай|qanaqa|что|какие)\s+(\S+\s+){0,2}(yangi|янги|нов\S*)\s*(\S+\s+){0,1}(funksiya|функци|imkoniyat|имконият|qo'?shil|кушил|қўшил|возможност|появил|умеешь)/i;
 const NEWS_UZ = [
+  "📘 Xatolarimdan o'rganaman: meni to'g'rilasangiz, kechqurun saboq chiqarib, keyin takrorlamayman — /saboq",
+  "☑️ Bosib belgilanadigan ro'yxat: «Korzinkadan bozorlik ro'yxatini qil: sut, non, go'sht»",
+  "🎫 Chiptani tashlang — jo'nash vaqtini o'qiyman, bir bosishda eslatma qo'yaman",
+  "📚 Bir faylni ikki marta saqlamayman; «#38 o'chir» desangiz, hozirgina ko'rsatganimni o'chiraman",
+  "⏰ Vaqtini aytmasangiz, o'zimdan o'ylab topmayman — so'rayman",
   "📋 Doska — Trello kabi: «Bugun qilish kerak», «Jarayonda», «Qilish kerak», «Tayyor»",
   "📅 Kalendar kunlarni bandligiga qarab bo'yaydi (yil / oy / hafta) — kunni bossangiz, o'sha kun to'liq ochiladi",
   "👛 Hamyon, Hisobot va Xotira — doska bilan bir xil chiroyli ko'rinishda",
@@ -9121,7 +9268,7 @@ const HELP = `Я ${CFG.name} — ваш личный AI-помощник: раб
 📋 кнопка «Doska» слева от поля — канбан-доска задач · /reja — 📌 план дня наверху чата
 👛 /hamyon — кошелёк: расходы, приходы, категории, командировки (пишите: «бензин 200 тысяч»)
 /pings — сообщения первым (вкл / выкл / сколько в день)
-/learn — изучить меня по разговорам за день · /learn 30 — за 30 дней
+/learn — изучить меня по разговорам за день · /learn 30 — за 30 дней · /saboq — уроки из моих ошибок
 /reminders — напоминания · /cancel N — отменить
 🧠 /xotira — suhbatdan nimalarni eslab qoldim · 🗓 /rutin — rutinalar (brif vaqti, tinch soatlar, «har juma 17:00 da hisobot yubor») · 🔬 /fon — fon vazifalar («10 daqiqa o'rgan: …»)
 /tasks — задачи (канбан) · /task текст — новая задача
@@ -9136,7 +9283,7 @@ const HELP = `Я ${CFG.name} — ваш личный AI-помощник: раб
 
 const COMMANDS = [['xotira', 'Suhbat xotirasi: bugun, kecha, ochiq mavzular'], ['rutin', 'Rutinalar: brif vaqti, tinch soatlar, o\'z rutinalarim'], ['fon', 'Fon vazifalar: uzoq tadqiqot holati'], ['brief', 'Утренний план'], ['today', 'Кого дожимать сегодня'], ['dolg', 'Должники'], ['agents', 'Итоги агентов за период'], ['plan', 'Прогноз выполнения плана'],
   ['tasks', 'Задачи: канбан-доска с кнопками'], ['task', 'Новая задача: /task текст'], ['k', 'Карточка клиента: /k имя'], ['baza', 'База клиентов в Excel / /baza имя'], ['promise', 'Обещания оплат'], ['stop', 'Кто перестал брать'], ['sleep', 'Кто давно не брал'], ['sklad', 'Склад: что заканчивается / /sklad товар'], ['oil', 'OilBook: сводка / /oil точка'],
-  ['evening', 'Итог дня'], ['hisobot', 'Отчёт по агентам за вчера (файл) / /hisobot 15.12'], ['nb', 'Блокнот знаний'], ['notebooklm', 'Файл для Google NotebookLM'], ['memory', 'Что я помню'], ['learn', 'Изучить меня по разговорам за день'], ['pings', 'Сообщения первым: вкл / выкл / сколько в день'], ['reja', '📌 План дня (закреплён наверху)'], ['hamyon', '👛 Кошелёк: расходы и приходы'], ['stats', '📊 Итоги: дашборд задач, кошелька, плана'], ['reminders', 'Напоминания'], ['my', 'Мои личные долги'],
+  ['evening', 'Итог дня'], ['saboq', 'Чему я научился на своих ошибках'], ['hisobot', 'Отчёт по агентам за вчера (файл) / /hisobot 15.12'], ['nb', 'Блокнот знаний'], ['notebooklm', 'Файл для Google NotebookLM'], ['memory', 'Что я помню'], ['learn', 'Изучить меня по разговорам за день'], ['pings', 'Сообщения первым: вкл / выкл / сколько в день'], ['reja', '📌 План дня (закреплён наверху)'], ['hamyon', '👛 Кошелёк: расходы и приходы'], ['stats', '📊 Итоги: дашборд задач, кошелька, плана'], ['reminders', 'Напоминания'], ['my', 'Мои личные долги'],
   ['weather', 'Погода: /weather город'], ['kurs', 'Курс ЦБ'], ['news', 'Новости: /news тема'], ['cal', 'Google Календарь: /cal завтра'], ['google', 'Подключить Google'], ['skills', 'Навыки'],
   ['voice', 'Голосовые ответы: авто / on / off'], ['limits', 'Сколько осталось лимитов Gemini'], ['data', 'Свежесть данных'], ['fresh', 'Обновить данные сейчас'], ['new', 'Начать разговор заново'], ['help', 'Что я умею']].map(([command, description]) => ({ command, description }));
 
@@ -9208,6 +9355,11 @@ export const stageText = (head: string, st: string) => `${head ? head + '\n\n' :
 
 // the last photo / file of a chat, for a question about it in the next message (kept 30 minutes; kv for a cold start)
 export const FILE_REF = /(rasm|rasim|surat|расм|сурат|фото|картин|снимк|скрин|skrin|faylda|файлда|в файле|в документе|hujjatda|this (photo|picture|image|file))/i;
+// 23.12 (real chat): the ticket first, then «Это мой билет на поезд…» → the bot asked for a sum. He explains the file he has just
+// sent: within 10 minutes such words belong to it
+export const FILE_SAID = /^\s*(это|вот|bu|бу|mana|мана)\s+(мо[йяёи]|наш\S*|me(ni|ning)|ме(ни|нинг)|мани|mani|bizni\S*|бизни\S*|билет|чек|прайс|накладн|bilet|chipta|chek|prays|nakladnoy|shartnoma)|(шу|shu|этот|этом|bu|бу)\s+(fayl|файл|hujjat|ҳужжат|хужжат|документ|pdf|bilet|билет|chipta|prays|прайс)/i;
+// «запомни» under a price list and nothing else: the list is read and checked by the code, the AI has nothing to add
+const JUST_SAVE = /^[^?]{0,60}$/, MORE_ASK = /расска|что в|о ч[её]м|разбер|анализ|сравн|посчит|nima|нима|tahlil|таҳлил|тахлил|solishtir|hisobla|ҳисобла|qaysi|қайси/i;
 const LAST_FILE = new Map<number, { doc?: any; photo?: any; at: number }>();
 function lastFileSave(chatId: number, f: { doc?: any; photo?: any }) {
   const v = { doc: f.doc ? { file_id: f.doc.file_id, file_name: f.doc.file_name, mime_type: f.doc.mime_type } : undefined, photo: f.photo ? { file_id: f.photo.file_id } : undefined, at: Date.now() };
@@ -9284,7 +9436,7 @@ async function handle(u: any) {
     await setAppMenu(chatId);
     await once(`${UI_V}:${chatId}`).catch(() => false);
     KB.set(chatId, { remove_keyboard: true });
-    return say(chatId, /^\/menu\b/.test(text) ? `Pastdagi tugmalar olib tashlandi. Chapdagi «${BOARD_BTN}» — vazifalar doskasi.` : HELP);
+    return say(chatId, /^\/menu\b/.test(text) ? `Pastdagi tugmalar olib tashlandi. Chapdagi «${BOARD_BTN}» — vazifalar doskasi.` : /^\/(help|start)\S*\s+ru/i.test(text) ? HELP : HELP_UZ + '\n\nПо-русски: /help ru');
   }
   await uiUpgrade(chatId).catch(e => console.warn('ui upgrade', (e as Error).message));
   if (/^\/new\b/.test(text)) { await resetHistory(chatId); return say(chatId, 'Начали заново. Спрашивайте 🙂'); }
@@ -9308,7 +9460,7 @@ async function handle(u: any) {
   // a photo / file first, the question in the next message («ushbu rasmdagi moylarni yozib ber») — the bot used to answer
   // «rasm ochilmadi» or send some PDF: the question had no picture. Now the last file of the chat (30 min) goes with it
   if (doc || photo) lastFileSave(chatId, { doc, photo });
-  else if (text && !voice && FILE_REF.test(text)) { const lf = await lastFileLoad(chatId); if (lf) { doc = lf.doc; photo = lf.photo; reused = true; } }
+  else if (text && !voice && !text.startsWith('/') && (FILE_REF.test(text) || FILE_SAID.test(text))) { const lf = await lastFileLoad(chatId); if (lf && (FILE_REF.test(text) || Date.now() - n(lf.at) < 10 * 60e3)) { doc = lf.doc; photo = lf.photo; reused = true; } }
   const mediaId = mediaLog(chatId, m, text);
   if (!text && !voice && !doc && !photo) {
     if (await mediaId) return say(chatId, '📎 Saqlab qo\'ydim. Kerak bo\'lsa — «o\'sha videoni tashla» deng, qaytarib yuboraman.');
@@ -9347,10 +9499,18 @@ async function handle(u: any) {
     // a file without a caption (or with «/nb название») goes to the knowledge notebook; with a question — it is answered
     let savedNote = '';
     if (doc || photo) {
-      if (!text || nb) { const r = await nbFile(chatId, doc, photo, nb?.[1]); const id = await mediaId; if (id) await mediaLog(chatId, m, r.split('\n')[0], id); return await say(chatId, r); }
+      if (!text || nb) { const r = await nbFile(chatId, doc, photo, nb?.[1]); const id = await mediaId; if (id) await mediaLog(chatId, m, r.split('\n')[0], id);
+        await say(chatId, r);
+        // the talk knows about the file: «#38 удали», «это мой билет» right after it had nothing to hold on to
+        return void await remember(chatId, `[${photo ? 'фото' : 'документ ' + (doc.file_name || '')}] (прислал без вопроса)`, r, 'notebook_add').catch(e => console.warn('nb history', redact((e as Error).message))); }
       // a document with «запомни / сохрани / изучи / прайс…» in the caption is SAVED first (it used to be only read once,
       // and the AI said «сохранил» — a price list sent that way was never found later), then the caption is answered
-      if (doc && !reused && SAVE_CAP.test(text)) savedNote = (await nbFile(chatId, doc, null)).split('\n')[0];
+      if (doc && !reused && SAVE_CAP.test(text)) {
+        const r = await nbFile(chatId, doc, null);
+        // 23.12 (real chat): a new price list with «запомни» was answered with the list of today's reminders
+        if (r.startsWith('💰') && JUST_SAVE.test(text) && !MORE_ASK.test(text)) { await say(chatId, r); return void await remember(chatId, `[документ ${doc.file_name || ''}] ${text}`, r, 'notebook_add').catch(() => {}); }
+        KB.delete(chatId); savedNote = r.split('\n').find(x => x.startsWith('📚')) || r.split('\n')[0];
+      }
     } else if (nb) return await say(chatId, await nbCommand(chatId, (nb[1] || '').trim(), m.reply_to_message));
     if (/^\/notebooklm\b/i.test(text)) { await sendExport(await needData(), chatId); return; }
     if (/^\/fresh\b/.test(text)) { await needData(true); return await say(chatId, '🔄 Данные обновлены.'); }
@@ -9371,6 +9531,13 @@ async function handle(u: any) {
       console.log('transcript', Date.now() - t0, 'ms', (t || '').length, 'chars');
       return;
     }
+    // «#38 удали» right after «Добавил в блокнот #38»: the number belongs to what the bot has just shown (it used to look among the tasks)
+    const rd = text && !doc && !photo && !voice ? BR.refDelete(text, (await getHistory(chatId)).filter((h: any) => h.role === 'model').map((h: any) => h.parts?.[0]?.text || '')) : null;
+    const rt = rd?.where ? ({ nb: 'notebook_delete', task: 'task_delete', rem: 'reminder_cancel' } as const)[rd.where] : '';
+    if (rd && rt) {
+      const r = await TOOLS[rt].run(null, { id: rd.id }, { chatId, qText: text });
+      if (!r?.error) { const out = ((!/удали|убери|сотри/i.test(text) && TPL_UZ[rt]) || TPL[rt])(r); await say(chatId, out); return void await remember(chatId, text, out, rt); }
+    }
     const quick = text && !doc && !photo ? await command(text, chatId) : null;
     if (quick) { console.log('command', Date.now() - t0, 'ms'); return await say(chatId, quick); }
     const key = text && !doc && !photo ? `${chatId}|${norm(text)}` : '', hit = key && ANS.get(key);
@@ -9382,7 +9549,7 @@ async function handle(u: any) {
     const placed = tg('sendMessage', { chat_id: chatId, text: voice ? '🎧 Распознаю…' : stageText('', 'Думаю'), disable_web_page_preview: true })
       .then(r => { echo.id = n(r?.result?.message_id); live.stage = voice ? '' : 'Думаю'; }).catch(() => {});
     const mediaP = voice ? voicePart(voice) : doc || photo ? filePart(doc, photo) : Promise.resolve(null);
-    const heardP = voice ? mediaP.then(md => transcribe(md, DBC?.db, deepStt)).then(async h => {
+    const heardP = voice ? Promise.all([mediaP, brainSafe(chatId)]).then(async ([md, br]) => { const t = await transcribe(md, DBC?.db, deepStt); return t ? fixWords(t, br.words.map(w => ({ kind: 'word' as const, ...w }))) : t; }).then(async h => {
       await placed;
       if (h) {
         echo.text = `🎤 «${h}»`; live.stage = 'Думаю'; live.at = Date.now();

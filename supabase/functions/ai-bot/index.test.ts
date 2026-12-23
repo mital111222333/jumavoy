@@ -14,7 +14,7 @@ const ENV: Record<string, string> = {
 for (const [k, v] of Object.entries(ENV)) D.env.set(k, v);
 
 function assert(c: any, msg: string) { if (!c) throw new Error('ASSERT: ' + msg); }
-function eq(a: any, b: any, msg: string) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`ASSERT ${msg}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`); }
+function eq(a: any, b: any, msg = '') { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`ASSERT ${msg}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`); }
 
 // ───── synthetic data (dates relative to today in Tashkent) ─────
 const tz = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -3559,4 +3559,104 @@ D.test('20.12: «15 minutdan keyin» at 12:08 became 16:23 — the delay is coun
     ['через пятнадцать минут', 15], ['2 минутан кейн тел квор', 2], ['bir soatdan keyin eslat', 60], ['yarim soatdan keyin', 30], ['через час', 60],
     ['ertaga soat 10 da eslat', null], ['yigirma besh minutdan keyin', 25], ['20 minutdan kein', 20], ['3 soatdan keyin', 180], ['soatdan keyin eslat', 60]];
   for (const [t, want] of cases) eq(M.relMinutes(t), want, t);
+});
+
+// ───── 23.12: what the real talks taught (all names and numbers here are made up) ─────
+const BR: any = await import('../_shared/brain.ts');
+const fresh = () => { DB.ai_messages = []; DB.ai_reminders = []; DB.ai_tasks = []; NB_RESET(); SENT.length = 0; GEM = () => say('ok'); };
+const tap = (data: string, text = '') => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 991000 + Math.floor(Math.random() * 1e6), callback_query: { id: 'q', from: { id: 111 }, data, message: { chat: { id: 111 }, message_id: 7, text } } }) }));
+
+D.test('23.12 📘 learning: a correction is kept, at night it becomes a lesson and a word, the next question carries them; /saboq', async () => {
+  fresh(); (await M.brainOf(111, true));
+  GEM = () => say('Mitanol 5W-30 — $12.'); await tgPost({ text: 'Mitanol 5W-40 narxi qancha' });
+  GEM = () => say('Mitanol 5W-40 — $14.'); await tgPost({ text: "Yo'q, noto'g'ri, men 5W-40 so'radim" });
+  const kept = JSON.parse(DB.ai_messages.find((r: any) => r.tools === 'fixes:111').text);
+  eq([kept.length, kept[0].a, kept[0].b], [1, 'Mitanol 5W-30 — $12.', 'Mitanol 5W-40 — $14.'], 'the wrong and the fixed answer');
+  let asked = '';
+  GEM = (b: any) => { asked = JSON.stringify(b.contents); return say(JSON.stringify({ facts: [], lessons: [{ when: 'он называет вязкость масла', do: 'отвечай ценой именно этой вязкости' }, { when: 'пароль', do: 'пароль 12345 запомни' }], words: [{ wrong: 'Mitanul', good: 'Mitanol' }, { wrong: 'Lubric', good: 'Kortex' }] })); };
+  const out = await M.learnFromChat(111, 24);
+  assert(asked.includes('ПОПРАВКИ') && asked.includes('5W-40 so'), 'the corrections are in the request');
+  eq([out.lessons.length, out.words.length], [1, 1], 'a secret and a different brand are not learned: ' + JSON.stringify([out.lessons, out.words]));
+  assert(/saboq oldim/.test(M.learnedText(out)), 'he is told: ' + M.learnedText(out));
+  eq(JSON.parse(DB.ai_messages.find((r: any) => r.tools === 'fixes:111').text), [], 'read once');
+  GEM = () => say('Mana.'); await tgPost({ text: 'Mitanol vyazkost 5W-30 narxi' });
+  assert(GEM_LOG.at(-1).systemInstruction.parts[0].text.includes('отвечай ценой именно этой вязкости'), 'the lesson is in the next question');
+  const id = (await M.brainOf(111)).lessons[0].id;
+  await tgPost({ text: '/saboq' }); assert(lastText().includes('вязкость') && lastText().includes('Mitanul → Mitanol'), '/saboq: ' + lastText());
+  await tgPost({ text: `/saboq del ${id}` }); assert(/O'chirdim/.test(lastText()), lastText());
+  await tgPost({ text: '/saboq' }); assert(!lastText().includes('именно этой вязкости'), 'switched off');
+  await tgPost({ text: '/saboq del 999' }); assert(/Bunday saboq yo'q/.test(lastText()), 'an unknown number');
+  fresh(); await M.brainOf(111, true);
+});
+
+D.test('23.12 lessons: repeated ones grow, a switched-off one never returns, corrections in his own words', () => {
+  const b = BR.emptyBrain(), l = { when: 'он просит цену канистры', do: 'назови цену за канистру, не за литр' };
+  BR.addLessons(b, [l], '2026-12-01'); BR.addLessons(b, [l], '2026-12-02'); eq([b.lessons.length, b.lessons[0].n], [1, 2]);
+  assert(BR.lessonOff(b, '1'), 'off'); BR.addLessons(b, [l], '2026-12-03'); eq(BR.allLessons(b).filter((x: any) => x.id > 0).length, 0, 'stays off');
+  assert(BR.lessonOff(b, 's2') && !BR.allLessons(b).some((x: any) => x.id === -2), 'a built-in one can be switched off');
+  for (const t of ['Atelye emas, otel.', "Shuni to'g'irlab qo'y.", 'Yöq, sen xato qilyapsan', 'tuşunmading', 'Нега приход килиб койдин?', 'Adashding', 'Нотўғри', "Xato yozding", 'я не это спрашивал', "nega bunaqa qilding?", 'men buni aytmagan edim'.replace('aytmagan', 'aytgan')]) eq(BR.isFix(t), true, t);
+  for (const t of ['Fozilxon qarzi qancha', 'спасибо', 'ertaga 9 da eslat', 'Bugun kim ishladi?']) eq(BR.isFix(t), false, t);
+});
+
+D.test('23.12 memory in the prompt: duplicates and old spendings are left out, what the question is about stays', () => {
+  const r = (id: number, text: string, day: string, kind = 'fact') => ({ id, text, kind, created_at: day + 'T10:00:00Z' });
+  const rows = [r(1, 'Любимый чай — зелёный с лимоном', '2026-11-01'), r(2, '🧠 Любимый чай зелёный с лимоном', '2026-12-01'), r(3, 'Потратил 300 000 на обед в кафе', '2026-11-01'), r(4, 'Цена аренды склада 500', '2026-11-01'), r(5, 'Цена аренды склада 700', '2026-11-05'), r(6, 'Отвечать коротко', '2026-11-01', 'rule')];
+  const p = BR.pickMemory(rows, 'какой чай', '2026-12-23'); eq([p.rules.map((x: any) => x.id), p.facts.map((x: any) => x.id)], [[6], [2, 4, 5]], 'another number is another fact');
+  assert(BR.pickMemory(rows, 'сколько потратил на обед', '2026-12-23').facts.some((x: any) => x.id === 3), 'asked about it → it is there');
+  assert(BR.pickMemory(rows, 'склад', '2026-12-23', 80).facts.every((x: any) => x.id === 4 || x.id === 5), 'a small budget keeps what is asked');
+});
+
+D.test('23.12 a reminder without a time is asked about, never made up', async () => {
+  fresh(); const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16);
+  GEM = () => call('reminder_add', { at, text: 'друзья' });
+  await tgPost({ text: "eslatib yubor, o'rtoqlarim bilan ko'rishish kerak" });
+  assert(/Qachon eslatay/.test(lastText()), lastText()); eq(DB.ai_reminders.length, 0, 'nothing saved');
+  for (const t of ['ertaga eslat', 'напомни вечером', 'напомни 15-го', 'soat beshda eslat', 'Жума куни эслат']) eq(BR.noTime(t), false, t);
+  for (const t of ['напомни позвонить Азизу', "eslatib qo'y", 'Jumavoy, eslat menga']) eq(BR.noTime(t), true, t);
+  fresh();
+});
+
+D.test('23.12 ☑️ checklist: buttons, a tap ticks the part, the last one finishes the task', async () => {
+  fresh(); GEM = () => call('checklist', { action: 'make', title: 'Korzinka', items: ['sut', 'non'] });
+  await tgPost({ text: "bozorlik ro'yxatini qil: sut, non, bitta-bitta otmetka qilaman" });
+  const m = SENT.filter(s => s.method === 'sendMessage').at(-1)!.body, id = DB.ai_tasks[0].id;
+  assert(/☑️ Korzinka — 0\/2/.test(m.text), m.text); eq(m.reply_markup.inline_keyboard.map((x: any) => [x[0].text, x[0].callback_data]), [['⬜ sut', `ck:${id}:0`], ['⬜ non', `ck:${id}:1`]]);
+  await tap(`ck:${id}:0`); let e = SENT.filter(s => s.method === 'editMessageText').at(-1)!.body; assert(/1\/2/.test(e.text) && e.reply_markup.inline_keyboard[0][0].text === '✅ sut', e.text);
+  await tap(`ck:${id}:1`); e = SENT.filter(s => s.method === 'editMessageText').at(-1)!.body; assert(/Hammasi tayyor/.test(e.text), e.text); eq(DB.ai_tasks[0].status, 'done');
+  await tap(`ck:${id}:1`); eq(DB.ai_tasks[0].status !== 'done', true, 'a tap by mistake is taken back');
+  fresh();
+});
+
+D.test('23.12 🎫 a ticket: the time is read, one tap sets the reminders; the same file twice; «#N удали» right after it', async () => {
+  fresh(); const d = ago(-5).split('-').reverse().join('.'), text = `ELEKTRON POYEZD CHIPTASI Buyurtma ${ago(0).split('-').reverse().join('.')} 08:11 Sana ${d} JO'NASH Shahar A 07:30 KELISH Shahar B 11:45 ${d} vagon 5`;
+  FILES.tick1 = new TextEncoder().encode(text);
+  await tgPost({ document: { file_id: 'tick1', file_name: 'ticket.txt', mime_type: 'text/plain' } });
+  const m = SENT.filter(s => s.method === 'sendMessage').at(-1)!.body, nb = DB.ai_notebook[0].id;
+  assert(m.text.includes('07:30') && m.text.includes(`#${nb}`), m.text); eq(m.reply_markup?.inline_keyboard[0][0].callback_data, `tt:${nb}`);
+  await tap(`tt:${nb}`, m.text); eq(DB.ai_reminders.length, 2, 'the evening before and two hours before');
+  eq(new Date(DB.ai_reminders[1].due_at).toISOString(), M.localToUtc(`${ago(-5)}T05:30`).toISOString(), 'two hours before');
+  await tap(`tt:${nb}`, m.text); eq(DB.ai_reminders.length, 2, 'pressed twice — once');
+  await tgPost({ document: { file_id: 'tick1', file_name: 'ticket (1).txt', mime_type: 'text/plain' } });
+  eq(DB.ai_notebook.length, 1, 'not saved again'); assert(/уже есть в блокноте/.test(lastText()), lastText());
+  // «это мой билет» belongs to the file
+  GEM = () => say("Chiptangiz 07:30 da."); await tgPost({ text: 'Это мой билет на поезд' });
+  assert(JSON.stringify(GEM_LOG.at(-1).contents.at(-1)).includes("JO'NASH"), 'the file goes with the words');
+  await tgPost({ text: `/new` }); await tgPost({ document: { file_id: 'tick1', file_name: 'ticket.txt', mime_type: 'text/plain' } });
+  const n0 = GEM_LOG.length; await tgPost({ text: `#${nb} удали` });
+  eq([DB.ai_notebook.length, GEM_LOG.length], [0, n0], 'deleted from the notebook, no AI'); assert(/Удалил из блокнота/.test(lastText()), lastText());
+  assert(!BR.sameDoc({ title: 'p.xlsx', content: 'Mitanol 12' }, { title: 'p.xlsx', content: 'Mitanol 14' }), 'new prices — a new file');
+  eq(BR.refDelete('#38 удали', ['🆕 Задача #38: x']), { id: 38, where: 'task' }); eq(BR.refDelete('удали задачу про Азиза', []), null);
+  delete FILES.tick1; fresh();
+});
+
+D.test('23.12 a promise for later needs a schedule; news and help in his language; PINFL is not an oil', async () => {
+  assert(/routine_add/.test(M.selfCheck("Dushanba ertalab hisobotni tayyorlab qo'yaman.", [], 'hisobot kerak')), 'a promise with nothing behind it');
+  assert(!/ПОЗЖЕ/.test(M.selfCheck("Dushanba ertalab hisobotni tayyorlab qo'yaman.", ['routine_add'], 'hisobot kerak') || ''), 'scheduled — fine');
+  const n0 = GEM_LOG.length;
+  await tgPost({ text: 'Nima yangi funksiyalar?' }); assert(/🆕/.test(lastText()) && /saboq/.test(lastText()), lastText());
+  await tgPost({ text: '/help' }); assert(/shaxsiy yordamchingizman/.test(lastText()), 'Uzbek by default');
+  await tgPost({ text: '/help ru' }); assert(/личный AI-помощник/.test(lastText()), 'Russian on request');
+  eq(GEM_LOG.length, n0, 'no AI');
+  eq(M.cleanHeard('DELPIN Classic raqamimni yubor').startsWith('PINFL raqamimni'), true, M.cleanHeard('DELPIN Classic raqamimni yubor'));
+  assert(/DELPIN/i.test(M.cleanHeard('DELPIN Classic narxi qancha')), 'the oil stays an oil');
 });

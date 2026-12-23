@@ -19,6 +19,7 @@
 
 // deno-lint-ignore-file no-explicit-any
 import * as R from './report.ts';
+import { makeChatLog, PERSONAL } from './chatlog.ts';
 import * as V from './visit.ts';
 import * as VOC from './vocab.ts';
 import * as LW from './learn.ts';
@@ -946,6 +947,7 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
       const responses = [];
       for (const p of calls) {
         const { name } = p.functionCall, args = { ...(p.functionCall.args || {}) }; used.push(name);
+        if (PERSONAL.test(name)) await LOG.hide(chatId);
         let result: any;
         try { result = TOOLS[name] ? await TOOLS[name].run(cab, args, { chatId }) : { error: 'нет такой функции' }; }
         catch (e) { result = { error: redact((e as Error).message) }; }
@@ -963,6 +965,12 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
 
 // ───────────────────────────── Telegram ─────────────────────────────
 async function tg(method: string, params: any) {
+  const { _private, ...send } = params || {}; // not a Telegram field: «his own, do not show the leader»
+  const res = await tgCall(method, send);
+  if (/^(sendMessage|editMessageText|deleteMessage)$/.test(method)) await LOG.out(method, send, res, !!_private);
+  return res;
+}
+async function tgCall(method: string, params: any) {
   try {
     const r = await fetchT(`https://api.telegram.org/bot${CFG.tg()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) }, 30000);
     const j = await r.json().catch(() => ({}));
@@ -970,12 +978,12 @@ async function tg(method: string, params: any) {
     return j;
   } catch (e) { console.warn('telegram', method, redact((e as Error).message)); return { ok: false }; }
 }
-async function say(chatId: number, text: string, kb?: any) {
+async function say(chatId: number, text: string, kb?: any, priv = false) {
   text = text || '…';
   for (let i = 0; i < text.length;) {
     let j = Math.min(text.length, i + 4000);
     if (j < text.length) { const nl = text.lastIndexOf('\n', j); if (nl > i + 2000) j = nl + 1; }
-    await tg('sendMessage', { chat_id: chatId, text: text.slice(i, j), disable_web_page_preview: true, ...(kb && j >= text.length ? { reply_markup: kb } : {}) });
+    await tg('sendMessage', { chat_id: chatId, text: text.slice(i, j), disable_web_page_preview: true, ...(kb && j >= text.length ? { reply_markup: kb } : {}), ...(priv ? { _private: true } : {}) });
     i = j;
   }
 }
@@ -1084,7 +1092,7 @@ async function sayVoice(chatId: number, text: string) {
       const fv = new FormData(); fv.append('chat_id', String(chatId)); fv.append('duration', String(Math.max(1, Math.round(v.seconds))));
       fv.append('voice', new File([v.ogg as BlobPart], 'jumavoy.ogg', { type: 'audio/ogg' }));
       const rv = await fetchT(`https://api.telegram.org/bot${CFG.tg()}/sendVoice`, { method: 'POST', body: fv }, 30000);
-      if (rv.ok) return;
+      if (rv.ok) return void await LOG.add(chatId, { dir: 'out', text: '🔊 Этот ответ отправлен ещё и голосом' });
       console.warn('voice: Telegram refused the voice message', (await rv.text()).slice(0, 160));
     } catch (e) { console.warn('voice: opus', redact((e as Error).message)); } // the error has the bot's URL in it
     const fd = new FormData(); fd.append('chat_id', String(chatId));
@@ -1284,6 +1292,25 @@ async function linkByCode(chatId: number, code: string) {
 }
 
 export async function handle(u: any): Promise<unknown> {
+  const chat = u.callback_query?.message?.chat?.id || (u.message?.chat?.type === 'private' ? u.message.chat.id : 0);
+  // a button that asks a question comes back as a made-up message (negative id) — that is the same turn
+  if (!chat || u.update_id < 0) return dispatch(u);
+  LOG.begin(chat);
+  try { await logIncoming(chat, u); return await dispatch(u); } finally { LOG.end(chat); }
+}
+async function logIncoming(chatId: number, u: any) {
+  const cq = u.callback_query, m = u.message;
+  if (cq) {
+    const b = (cq.message?.reply_markup?.inline_keyboard || []).flat().find((x: any) => x.callback_data === cq.data);
+    return LOG.add(chatId, { dir: 'in', text: `👆 Нажал «${b?.text || cq.data}»` });
+  }
+  const text = String(m.text || m.caption || '').trim(), v = m.voice || m.audio;
+  if (/^\/start/.test(text)) return;
+  if (v) { const e = voiceEntry(v); return LOG.add(chatId, { dir: 'in', message_id: m.message_id, text: `🎤 Голосовое, ${Math.round(n(v.duration))} сек`, voices: e ? [e] : [] }); }
+  const what = m.photo?.length || /^image\//.test(m.document?.mime_type || '') ? '📷 Фото' : m.location ? '📍 Геолокация' : m.document ? '📎 Файл' : '';
+  return LOG.add(chatId, { dir: 'in', message_id: m.message_id, text: [what, text].filter(Boolean).join(' — ') || 'Сообщение без текста' });
+}
+async function dispatch(u: any): Promise<unknown> {
   if (u.callback_query) return onButton(u.callback_query);
   const m = u.message; if (!m || m.chat?.type !== 'private') return;
   // 23.12: a picture sent «as a file» is a photo too (it got «Matn yoki ovozli xabar yuboring»)
@@ -1341,6 +1368,7 @@ export async function handle(u: any): Promise<unknown> {
     if (tgt) { tg('sendChatAction', { chat_id: chatId, action: 'typing' }); h = await polishReport(chatId, h, [...names, ...clientsOf(cab).map(c => c.name)], media, VOC.productLines(cab), learned); }
     h = LW.fix(h, learned);
     heard = h;
+    await LOG.heard(chatId, m.message_id, h);
     // what was heard is shown at once; this message then becomes the answer (one message, like a conversation)
     const r0 = await tg('sendMessage', { chat_id: chatId, text: `🎤 «${cut(h, 1500)}»\n\n⏳`, disable_web_page_preview: true });
     echo = n(r0?.result?.message_id);
@@ -1448,7 +1476,7 @@ export async function voiceApi(req: Request, url: URL) {
   const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!tok) return json({ error: 'Войдите в CRM' }, 401);
   const k = url.searchParams.get('k'), id = Number(url.searchParams.get('id')), i = Number(url.searchParams.get('i') || 0);
-  const table = k === 'rep' ? 'team_reports' : k === 'vr' ? 'team_visit_reports' : '';
+  const table = k === 'rep' ? 'team_reports' : k === 'vr' ? 'team_visit_reports' : k === 'log' ? 'team_chat_log' : '';
   if (!table || !Number.isInteger(id) || id <= 0 || !Number.isInteger(i) || i < 0 || i > 200) return json({ error: 'bad request' }, 400);
   const anon = env('SUPABASE_ANON_KEY');
   if (!anon) return json({ error: 'no anon key' }, 503);
@@ -2330,6 +2358,7 @@ export async function cleanup(force = false) {
   const t = todayStr(); if (CLEANED === t && !force) return; CLEANED = t;
   const day = R.addDays(t, -R.KEEP_DAYS), at = q(new Date(Date.parse(day + 'T00:00:00Z')).toISOString());
   await sb(`team_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reports', redact(e.message)));
+  await sb(`team_chat_log?created_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup chat log', redact(e.message)));
   await sb(`team_messages?created_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup messages', redact(e.message)));
   await sb(`team_reminders?sent_at=lt.${at}`, { method: 'DELETE' }).catch(e => console.warn('cleanup reminders', redact(e.message)));
   await sb(`team_visit_reports?day=lt.${day}`, { method: 'DELETE' }).catch(e => console.warn('cleanup visits', redact(e.message)));
@@ -2821,7 +2850,7 @@ async function tick() {
       if (t && step) await taskPatch(t.user_id, t.id, { status: 'todo', due: localParts().date }).catch(e => console.warn('reminder card', redact((e as Error).message)));
     }
     if (r.text === PLAN_MARK) continue; // 05.12: the plan goes at 8:50 by planTick (old daily rows are removed by ensurePlans)
-    await say(r.chat_id, `⏰ Eslatma / Напоминание:\n${r.text}`); sent++;
+    await say(r.chat_id, `⏰ Eslatma / Напоминание:\n${r.text}`, undefined, true); sent++;
   }
   await sb(`team_links?expires_at=lt.${q(new Date().toISOString())}`, { method: 'DELETE' }).catch(() => {});
   await refreshPins().catch(e => console.warn('pins', redact((e as Error).message)));
@@ -2883,6 +2912,7 @@ export async function serve(req: Request) {
     return json({ error: 'Ошибка сервера — попробуйте позже' }, 500);
   }
 }
+const LOG = makeChatLog({ sb, whoIs, warn: m => console.warn('chatlog', redact(m)) });
 // ───────────── 19.12: the working day (flow.ts) gets what it needs from here ─────────────
 export const FL = makeFlow({ env, sb, tg, say, fetchT, localParts, redact, fnUrl: () => `${CFG.sbUrl()}/functions/v1/team-bot`, crmBase: () => env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, ''),
   whoIs, cabinetOf, clientsOf, findClient, setting, setSetting, extract: extractFlow, finishVisit, baseOf, ownerSay, planExtra, clientReports, clientAliases, dossierRows, linkoVisits, orEq, VSEL,

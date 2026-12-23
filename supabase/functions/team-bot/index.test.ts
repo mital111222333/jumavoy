@@ -101,6 +101,10 @@ function reset() {
     if (/[?&]id=eq\./.test(path)) { const id = +(path.match(/[?&]id=eq\.(\d+)/) || [])[1]; return J(rem.filter((r: any) => r.id === id && !r.sent_at)); }
     return J(rem.filter((r: any) => !r.sent_at && Date.parse(r.due_at) <= Date.now()));
   }
+  if (path.split('?')[0] === 'team_chat_log' && method === 'POST') {
+    if (state.noLog) return J({ code: 'PGRST205', message: "Could not find the table 'public.team_chat_log' in the schema cache" }, 404);
+    const st = (state.team_chat_log ||= []); st.push({ id: st.length + 1, ...body }); return J(null, 201);
+  }
   // a tiny PostgREST for the agent's own board and wallet (eq / gte / lte / or, limit)
   const tbl = path.split('?')[0];
   if (path === 'rpc/team_report_append') { const r = (state.team_reports || []).find((x: any) => x.id === body.p_id); if (!r) return J(null); r.transcript = r.transcript ? r.transcript + '\n' + body.p_text : body.p_text; if (['asked', 'missed'].includes(r.status)) r.status = 'open'; return J(r.transcript); }
@@ -111,7 +115,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates', 'team_shifts', 'client_prices'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates', 'team_shifts', 'client_prices', 'team_chat_log'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -622,7 +626,7 @@ Deno.test("six months of storage: old reports, the agents' chat and sent reminde
   await M.cleanup(true); await M.cleanup();
   eq(state.team_reports.map((r: any) => r.id), [3, 2]);
   const del = calls.filter(c => c.method === 'DELETE').map(c => c.url.split('/rest/v1/')[1].split('?')[0]);
-  eq(del, ['team_reports', 'team_messages', 'team_reminders', 'team_visit_reports', 'team_day_reports', 'team_day_plans', 'team_shifts', 'kb_pending'], 'once a day; what still waits for a check is kept');
+  eq(del, ['team_reports', 'team_chat_log', 'team_messages', 'team_reminders', 'team_visit_reports', 'team_day_reports', 'team_day_plans', 'team_shifts', 'kb_pending'], 'once a day; what still waits for a check is kept');
   ok(calls.some(c => c.method === 'DELETE' && c.url.includes('kb_pending?') && c.url.includes('status=neq.new')), 'only checked ones');
 });
 
@@ -1831,4 +1835,43 @@ Deno.test('23.12 a photo sent as a file is read; «rasm tashladim, tahlil qil» 
     eq(SHOP.markup({ buy: 12, sell: 55000, currency: 'USD', sell_currency: 'UZS' }, 12500), null, 'a canister against a litre');
     eq(SHOP.markup({ buy: 100, sell: 90, currency: 'USD', sell_currency: 'USD' }), -10, 'a small loss is real');
   } finally { E.delete('TEAM_PHOTO_BASE'); }
+});
+
+// ───────────── 23.12: the owner reads what the assistant and the agent wrote to each other ─────────────
+const chatRows = () => (state.team_chat_log || []).map((r: any) => [r.dir, r.text]);
+Deno.test('chat log: the question and the answer as the agent sees them (the «…» placeholder becomes the answer)', async () => {
+  reset();
+  await M.handle({ update_id: 7001, message: { message_id: 41, chat: { id: 100, type: 'private' }, text: 'kim qarzdor?' } });
+  eq(chatRows(), [['in', 'kim qarzdor?'], ['out', 'ok']]);
+  eq(state.team_chat_log.map((r: any) => [r.user_id, r.ok]), [[A, true], [A, true]]);
+});
+Deno.test("chat log: the wallet stays the agent's own — the whole turn is closed", async () => {
+  reset();
+  state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'wallet_add', args: { amount: 200000, kind: 'out', category: 'benzin' } } }] } }] }, { candidates: [{ content: { role: 'model', parts: [{ text: 'Yozdim: 200 000' }] } }] }];
+  await M.handle({ update_id: 7002, message: { message_id: 42, chat: { id: 100, type: 'private' }, text: 'benzinga 200 ming ketdi' } });
+  ok(state.team_chat_log.length >= 2, 'the turn is still seen'); ok(!JSON.stringify(state.team_chat_log).match(/200|benzin/), JSON.stringify(state.team_chat_log));
+});
+Deno.test('chat log: a stranger is not written down, and without the table the bot answers as before', async () => {
+  reset();
+  await M.handle({ update_id: 7003, message: { message_id: 1, chat: { id: 555, type: 'private' }, text: 'salom' } });
+  eq(chatRows(), []);
+  reset(); state.noLog = true;
+  await M.handle({ update_id: 7004, message: { message_id: 43, chat: { id: 100, type: 'private' }, text: 'kim qarzdor?' } });
+  eq((state.edits || []).at(-1)?.text, 'ok');
+});
+const CL = await import('./chatlog.ts');
+Deno.test('chat log: a message Telegram refused is kept as not delivered', async () => {
+  const rows: any[] = [];
+  const log = CL.makeChatLog({ sb: async (_p, o) => { rows.push(o.body); }, whoIs: async () => ({ user_id: A }), warn: () => {} });
+  await log.out('sendMessage', { chat_id: 100, text: 'reja' }, { ok: false, description: 'Forbidden: bot was blocked by the user' });
+  eq([rows[0].ok, rows[0].error], [false, 'Forbidden: bot was blocked by the user']);
+});
+Deno.test('chat log: a second message does not open the wallet answer of the first', async () => {
+  const rows: any[] = [];
+  const log = CL.makeChatLog({ sb: async (_p, o) => { if (o.method === 'POST') rows.push(o.body); }, whoIs: async () => ({ user_id: A }), warn: () => {} });
+  log.begin(100); await log.hide(100); log.begin(100); log.end(100);
+  await log.add(100, { dir: 'out', text: '200 000 benzin' });
+  log.end(100); await log.add(100, { dir: 'out', text: 'reja' });
+  eq(rows.map(r => r.text), [CL.HIDDEN, 'reja']);
+  ok(['my_results', 'wallet_report', 'task_list', 'reminder_list'].every(x => CL.PERSONAL.test(x)) && !CL.PERSONAL.test('my_route'));
 });

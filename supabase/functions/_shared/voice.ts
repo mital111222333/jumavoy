@@ -13,8 +13,8 @@ export const ttsBody = (text: string, voiceName: string) => ({
 });
 
 // 20.12.2026 «he answers like a robot»: the voice was Charon — Google's own catalogue calls it «Informative» (a news reader).
-// Achird is «Friendly» (male, like JUMAVOY). A secret that still says Charon is taken as the old default and moves too.
-export const voiceOf = (v?: string) => !v || /^charon$/i.test(v.trim()) ? 'Achird' : v.trim();
+// Then Achird («Friendly»); 24.12 the owner did not like it and chose Algieba («Smooth», male) for both bots. A secret that still says Charon is taken as the old default and moves too.
+export const voiceOf = (v?: string) => !v || /^charon$/i.test(v.trim()) ? 'Algieba' : v.trim();
 // the way of speaking, for the 3.x TTS models: it goes as speech_metadata (Interactions API), so it is NOT read aloud
 // (an instruction written in front of the text was read aloud until 08.12)
 export const TTS_STYLE = 'warm, friendly and natural, like a caring colleague talking in person: relaxed conversational pace, lively human intonation with small natural pauses, smiling voice; never like a news reader or a robot';

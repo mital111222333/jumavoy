@@ -1055,7 +1055,7 @@ export const spokenText = (t: string, max = 900) => VO.spokenText(t, max);
 export const pcmToWav = VO.pcmToWav, oggCrc = VO.oggCrc, cleanSpeech = VO.cleanSpeech;
 export const pcmToOpus = (pcm: Uint8Array, rate: number, budgetMs = 900) => VO.pcmToOpus(pcm, rate, budgetMs, 'JUMAVOY');
 // 20.12: the 3.x TTS models speak warmly — the way of speaking goes as speech_metadata (Interactions API), so it is not read
-// aloud; the voice is Achird («Friendly»), not Charon («Informative», a news reader). No audio there → the old way below.
+// aloud; the voice is Algieba («Smooth»), not Charon («Informative», a news reader). No audio there → the old way below.
 const TTS_IA_OFF = new Set<string>();
 async function ttsStyled(text: string) {
   const keys = CFG.gKeys(); if (!keys.length || env('TTS_STYLE') === 'off') return null;

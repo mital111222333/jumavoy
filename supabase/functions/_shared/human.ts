@@ -60,7 +60,7 @@ export function langLine(lang: string) {
 }
 
 // ── voice: «answer with voice» in any spelling (Uzbek Latin / Cyrillic, Russian)
-export const VOICE_ASK = /(ответь|скажи|расскажи|пришли|отправь|запиши|озвучь)\S*\s+(мне\s+)?голос|голосом|голосов\S* (ответ|сообщ)|ovozli|ovoz\s*(bilan|blan|bn|qilib|orqali)|ovozda|овозли|овоз\s*(билан|блан|бн|қилиб|килиб|орқали|оркали)|овозда/i;
+export const VOICE_ASK = /(ответь|скажи|расскажи|пришли|отправь|запиши|озвучь)\S*\s+(мне\s+)?голос|голосом|голосов\S* (ответ|сообщ)|ovozli|ovoz\S*\s+eshit|овоз\S*\s+эшит|ovoz\s*(bilan|blan|bn|qilib|orqali)|ovozda|овозли|овоз\s*(билан|блан|бн|қилиб|килиб|орқали|оркали)|овозда/i;
 
 // ── calc: + − × ÷, brackets, percents; «1 457,52» and «$117.28» read as numbers. No eval.
 export function calc(expr: string): number {

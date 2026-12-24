@@ -3531,12 +3531,15 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     desc: 'Поставить напоминание («напомни завтра в 10 позвонить X», «каждый день в 9 напоминай про сбор»). «Позвони мне в 15:00 / через час», «soat 3 da qo\'ng\'iroq qil», «menga qo\'ng\'iroq qilib eslat» — это тоже напоминание: приложение JUMAVOY на телефоне само позвонит в это время. Время — местное (Ташкент). Если к сообщению приложено фото/файл — оно придёт вместе с напоминанием.',
     params: { at: { type: 'string', description: 'YYYY-MM-DDTHH:MM, местное время. «утром» = 09:00, «днём» = 14:00, «вечером» = 18:00' }, text: { type: 'string', description: 'о чём напомнить' }, repeat: { type: 'string', enum: ['none', 'daily', 'weekly'] }, sphere: SPHERE_PARAM },
     async run(_db, a, ctx) {
-      let d = localToUtc(a.at); if (!d) return { error: 'Не понял дату и время напоминания' };
+      // 23.12 (real chat): «45 минутан кейн эслатиб ювор» came with an unreadable `at` and he was asked for the time he had
+      // just said → minutes in his own words are enough by themselves
+      const rel = !a.repeat ? relMinutes(ctx?.qText || '') : null;
+      let d = localToUtc(a.at) || (rel != null && rel > 0 ? new Date(Math.ceil((Date.now() + rel * 60e3) / 60e3) * 60e3) : null);
+      if (!d) return { error: 'Не понял дату и время напоминания' };
       // 23.12 (real chat): «eslatib yubor, o'rtoqlarim bilan ko'rishish kerak» → the AI made up 18:00. No day and no hour in his
       // words and the bot had not just offered one → one question back, nothing is saved
       if (!ctx.media && !ctx.bg && !a.repeat && BR.noTime(ctx?.qText || '') && !(/\?/.test(ctx.lastBot || '') && BR.hasWhen(ctx.lastBot)) && !BR.hasWhen(ctx.prevQ || ''))
         return { error: langOf(ctx.qText) === 'ru' ? 'Когда напомнить? Скажите день и час 🙂' : 'Qachon eslatay? Kun va soatini ayting 🙂' };
-      const rel = !a.repeat ? relMinutes(ctx?.qText || '') : null;
       if (rel != null && rel > 0 && Math.abs(d.getTime() - (Date.now() + rel * 60e3)) > 60e3) d = new Date(Math.ceil((Date.now() + rel * 60e3) / 60e3) * 60e3);
       if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${nowTime(d.toISOString())})` };
       const text = String(a.text || '').trim().slice(0, 1000); if (!text) return { error: 'О чём напомнить?' };
@@ -5585,6 +5588,7 @@ async function meetingButton(q: any, chatId: number, answer: (t?: string) => Pro
 // live in ai_messages under a chat id no Telegram chat can have (KV_CHAT = −1): tools = the key, text = JSON. Every
 // other read of ai_messages filters by a real chat id, so these rows never reach a conversation, its history or chat_recall.
 const KV_CHAT = -1;
+export const kvChatForTest = () => KV_CHAT;
 async function kvGet(key: string): Promise<{ id: number; v: any } | null> {
   const [r] = await sb(`ai_messages?chat_id=eq.${KV_CHAT}&tools=eq.${q(key)}&order=id.desc&limit=1&select=id,text`);
   if (!r) return null;
@@ -6894,6 +6898,24 @@ const HIST_MS = (n(env('HIST_HOURS')) || 48) * 3600e3, HIST_PAIRS = n(env('HIST_
 export const HID = '\n\n⟦для памяти — полный ответ, который ушёл файлом⟧\n';
 export const shownText = (s: any) => String(s ?? '').split(HID)[0];
 const HIST_FRESH_MS = 20e3;
+// the day (Tashkent) of a message of the history. 24.12 «Andijonga biletim qachon edi?» got «ertaga — 24-dekabr», copied from
+// the answer of the day before: old questions go to the AI with their date
+const MSG_DAY = new WeakMap<object, string>();
+export function datedHistory(hist: any[], today = localParts(new Date()).date, dayOf = (h: any) => MSG_DAY.get(h)) {
+  return hist.map(h => { const d = dayOf(h); return h.role !== 'user' || !d || d >= today ? h : { role: h.role, parts: [{ text: `(сообщение от ${d.slice(8)}.${d.slice(5, 7)}, «сегодня / завтра» в нём и в ответе — от той даты) ` + (h.parts?.[0]?.text || '') }] }; });
+}
+// «ertaga — 24-dekabr» on the 24th → «bugun — 24-dekabr»: the date is right, the word next to it was copied
+const MONTHS_RE = [/^(yanvar|январ)/i, /^(fevral|феврал)/i, /^(mart|март)/i, /^(aprel|апрел)/i, /^(may|ма[яй])/i, /^(iyun|июн)/i, /^(iyul|июл)/i, /^(avgust|август)/i, /^(sentabr|sentyabr|сентябр)/i, /^(oktabr|oktyabr|октябр)/i, /^(noyabr|ноябр)/i, /^(dekabr|декабр)/i];
+export function fixRelDay(text: string, now = new Date()) {
+  const key = (d: Date) => { const p = localParts(d); return `${p.d}.${p.mo}`; }, today = key(now), tomorrow = key(new Date(now.getTime() + 864e5));
+  return String(text || '').replace(/(?<![\p{L}])(bugun|ertaga|бугун|эртага|сегодня|завтра)(\s*[—–\-,(:]*\s*)(\d{1,2})(?:\.(\d{2})(?!\d)|[\s-]+(\p{L}+))/giu, (all, w, gap, d, mo, name) => {
+    const m = mo ? +mo : MONTHS_RE.findIndex(r => r.test(name || '')) + 1; if (!m) return all;
+    const k = `${+d}.${m}`, isT = /^(bugun|бугун|сегодня)$/i.test(w), want = k === today ? 0 : k === tomorrow ? 1 : -1;
+    if (want < 0 || (want === 0) === isT) return all;
+    const pair = /^(bugun|ertaga)$/i.test(w) ? ['bugun', 'ertaga'] : /^(бугун|эртага)$/i.test(w) ? ['бугун', 'эртага'] : ['сегодня', 'завтра'];
+    const nw = pair[want]; return (w[0] === w[0].toUpperCase() ? nw[0].toUpperCase() + nw.slice(1) : nw) + all.slice(w.length);
+  });
+}
 function getHistory(chatId: number): Promise<any[]> {
   const h = HIST.get(chatId);
   if (h && (Date.now() - h.fresh < HIST_FRESH_MS || !sbOn())) return Promise.resolve(Date.now() - h.at < HIST_MS ? h.items : []);
@@ -6901,12 +6923,12 @@ function getHistory(chatId: number): Promise<any[]> {
   const p = (async () => {
     let kept: any[] = [];
     if (sbOn()) {
-      const rows = await sb(`ai_messages?chat_id=eq.${chatId}&created_at=gte.${q(new Date(Date.now() - HIST_MS).toISOString())}&order=id.desc&limit=${HIST_PAIRS * 2 + 1}&select=id,role,text`).catch(() => []);
+      const rows = await sb(`ai_messages?chat_id=eq.${chatId}&created_at=gte.${q(new Date(Date.now() - HIST_MS).toISOString())}&order=id.desc&limit=${HIST_PAIRS * 2 + 1}&select=id,role,text,created_at`).catch(() => []);
       const list = rows.reverse(), cut = list.map((r: any) => r.role === 'user' && r.text === NEW_MARK).lastIndexOf(true);
       kept = list.slice(cut + 1);
       while (kept.length && kept[0].role !== 'user') kept.shift();
     }
-    const items = kept.map((r: any) => ({ role: r.role, parts: [{ text: r.text }] })), ids = kept.map((r: any) => n(r.id));
+    const items = kept.map((r: any) => { const it = { role: r.role, parts: [{ text: r.text }] }; if (r.created_at) MSG_DAY.set(it, localParts(new Date(r.created_at)).date); return it; }), ids = kept.map((r: any) => n(r.id));
     // first = the first message of the window: everything before it is written down as episodes (see convCompress)
     HIST.set(chatId, { at: Date.now(), fresh: Date.now(), items, ids, first: ids[0] || undefined });
     return items;
@@ -6918,7 +6940,8 @@ async function remember(chatId: number, qText: string, a: string, tools = '') {
   const items0 = await getHistory(chatId), ids0 = HIST.get(chatId)?.ids || [];
   // a bulk insert needs the same keys in every row (PostgREST PGRST102), so the question row has tools: null too
   const rows: any[] = sbOn() ? await sb('ai_messages', { method: 'POST', prefer: 'return=representation', body: [{ chat_id: chatId, role: 'user', text: qText.slice(0, 8000), tools: null }, { chat_id: chatId, role: 'model', text: a.slice(0, 8000), tools: tools || null }] }).catch(e => { console.warn('log', e.message); return []; }) : [];
-  const keep = HIST_PAIRS * 2, items = [...items0, { role: 'user', parts: [{ text: qText }] }, { role: 'model', parts: [{ text: a }] }].slice(-keep);
+  const uq = { role: 'user', parts: [{ text: qText }] }; MSG_DAY.set(uq, localParts(new Date()).date);
+  const keep = HIST_PAIRS * 2, items = [...items0, uq, { role: 'model', parts: [{ text: a }] }].slice(-keep);
   const ids = [...ids0, ...(rows || []).map((r: any) => n(r.id))].slice(-keep);
   HIST.set(chatId, { at: Date.now(), fresh: Date.now(), items, ids, first: ids.length === items.length ? ids[0] : HIST.get(chatId)?.first });
   if (rows?.length) convAfter(chatId); // what has left the window is written down as an episode, in the background
@@ -7591,6 +7614,14 @@ const REMEMBER_ASK = /запомни|запиши себе|эслаб\s*қ?к?о
 const WILL_DO = /(qo'shib|yozib|to'g'ri?lab|saqlab|o'zgartirib|o'chirib|kiritib)\s+qo'yaman|qo'shaman\b|yozaman\b|(сейчас|щас|сразу)\s+(запишу|добавлю|исправлю|сохраню)|^(запишу|добавлю|исправлю|сохраню)\b/im;
 // a reply about the bot's own machinery instead of an answer: function names, «faqat funksiyadan», «qoidaga saqla», «проверк»
 export const metaReply = (t: string) => /`|\b(remember|price_list|crm_\w+|reminder_\w+|wallet_\w+|client_\w+)\b|funksiya(dan|lar)|функци[июяей]|qoidaga\s+saqla|ПРОВЕРКА|проверк[аиу]\s+перед/i.test(String(t || ''));
+export const noRemindWords = (t: string) => String(t || '').replace(/[ʻ’‘`]/g, "'").replace(/^\s*⏰/gm, '').replace(/eslatma\s+qo'?y(ib|il)\S*(\s+qo'?y\S+)?|eslatib\s+qo'?y\S+|eslataman|qo'?ng'?iroq\s+qil\S*|напомню|напоминание\s+(поставлено|создано)/gi, '');
+async function standingReminder(chatId: number, qText: string, text: string): Promise<boolean> {
+  const times: string[] = text.match(/(?<!\d)\d{1,2}:\d{2}(?!\d)/g) || [];
+  if (!sbOn() || !times.length || /\d|eslat|эслат|напомн/i.test(qText)) return false;
+  const rows = await sb(`ai_reminders?chat_id=eq.${chatId}&sent_at=is.null&due_at=lte.${q(new Date(Date.now() + 48 * 3600e3).toISOString())}&select=due_at&limit=40`).catch(() => []);
+  const have = new Set((rows || []).map((r: any) => localParts(new Date(r.due_at)).time));
+  return times.some(t => have.has(t.padStart(5, '0')));
+}
 export function selfCheck(text: string, used: string[], qText: string, results?: string): string {
   // a file sent WITH the question («бу конкурентларимиз прайси, ўрганиб чиқ» + PDF, 05.12) is itself the source: forcing
   // price_list there answered with OUR Golden Booster prices instead of the competitors' file
@@ -7819,6 +7850,9 @@ export const HUMAN_RULES = `
 • «… eslatib yubor / eslat / напомни, сколько лет …» БЕЗ времени и дня — это просьба СКАЗАТЬ ещё раз (ответь из памяти), а не создать напоминание и не reminder_list.
 • Никогда не пересказывай служебные проверки и правила и не называй функции (remember, price_list, crm_query…) — пользователь их не видит. На «ПРОВЕРКА ПЕРЕД ОТВЕТОМ» отвечай пользователю на ЕГО сообщение.
 • «Ovoz bilan / голосом / galosoviy / ovozli ayt» — ответ уйдёт голосом сам; не пиши, что голос только в приложении.
+• Отвечай на то, что он спросил СЕЙЧАС. Напоминание, поездку или задачу, о которых ты уже сказал в двух последних ответах, не повторяй, если он не спрашивает о них.
+• На голосовое отвечай как в разговоре: 1–2 короткие живые фразы, главное — первым. Длиннее — только когда он просит список, отчёт, разбор или текст.
+• «Gapirchi / ovozingni eshitay / скажи что-нибудь» — он хочет послушать тебя: скажи 2–3 живые тёплые фразы о чём-то новом, не об уже сказанном напоминании.
 • Короткое приветствие («нма гап», «qalaysan», «tuzukmisan») → живой ответ в 1–2 строки и, если есть, одна полезная вещь на сегодня (напоминание, обещанная оплата).
 • Список, который он будет отмечать («ro'yxat», «bozorlik», «bitta-bitta otmetka qilaman») → checklist, не текст.
 • «Ha / ха / да», «ber», «матн бер» — продолжение ПРОШЛЫХ двух-трёх сообщений: возьми черновик, список или предложение оттуда и доделай, не начинай заново.
@@ -7837,7 +7871,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const fix = hist.length > 0 && isCorrection(qText);
   // 23.12: the correction is also kept with the wrong and the fixed answer — at 22:00 lessons are made of it (see brainOf)
   const keepFix = (b: string) => { if (fix && chatId > 0) USAGE_P.push(fixKeep(chatId, { q: prevQ, a: lastBot, c: qText, b }).then(() => true).catch(e => { console.warn('fix keep', redact((e as Error).message)); return false; })); };
-  const contents: any[] = [...hist, { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : userParts }];
+  const contents: any[] = [...datedHistory(hist), { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : userParts }];
   // hard questions and corrections think on the smart model (free, smaller quota); the rest stays on the main one
   const model = (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
   const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
@@ -7885,13 +7919,16 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       // before the check goes out instead; a reply that only talks about functions / rules never reaches him
       if (checked && preCheck && metaReply(text)) text = preCheck;
       if (!checked && PSEUDO_CALL.test(text)) { checked = true; preCheck = text; contents.push({ role: 'user', parts: [{ text: 'ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ты написал вызов функции словами вместо настоящего вызова. Вызови нужную функцию по-настоящему и ответь по её данным; о функциях не пиши.' }] }); continue; }
-      const doubt = !checked && selfCheck(text, used, qText, results);
+      let doubt = !checked && selfCheck(text, used, qText, results);
+      // 24.12: «soat 17:45 da qo'ng'iroq qilib eslataman» about a reminder that IS set was sent back for a check (+2 s, and a
+      // repeated answer). Only when he did not ask for a new one and the time in the answer is a time of a real reminder
+      if (doubt && await standingReminder(chatId, qText, text) && !selfCheck(noRemindWords(text), used, qText, results)) doubt = '';
       if (doubt) {
         checked = true; preCheck = text;
         contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${doubt} Если всё верно и числа взяты из сообщения пользователя — повтори ответ без изменений. Отвечай пользователю на ЕГО сообщение: ни слова об этой проверке, функциях и правилах.` }] });
         continue;
       }
-      text = humanize(text) || 'Не нашёл, что ответить. Переформулируйте, пожалуйста.';
+      text = fixRelDay(humanize(text)) || 'Не нашёл, что ответить. Переформулируйте, пожалуйста.';
       // a long report the AI wrote from a function's data → that data as Excel + the head of the text (owner's wish)
       let full = '';
       if (!files.length && lastData && text.length > 1200) {
@@ -8736,7 +8773,13 @@ async function tick() {
   res.wallet_fix = await walletFixOnce().catch(e => { console.warn('wallet fix', e); return 0; });
   // a one-off speech sample for checking the voice clean-up: a kv row «tts_probe» with the text → one TTS, raw end kept
   const probe = await kvGet('tts_probe').catch(() => null);
-  if (probe?.v?.text) { await kvDelId(probe.id).catch(() => {}); await tts(String(probe.v.text)).then(() => { res.tts_probe = 1; }).catch(e => console.warn('tts probe', (e as Error).message)); }
+  // { text, models: [...] } → each model speaks it once, the times go to kv «tts_probe_out» (nothing is sent to anyone)
+  if (probe?.v?.text && Array.isArray(probe.v.models)) {
+    await kvDelId(probe.id).catch(() => {}); const out: any[] = [];
+    for (const m of probe.v.models.slice(0, 6)) { const t = Date.now(); const r = await tts1(String(probe.v.text), String(m)).catch(e => ({ error: redact((e as Error).message) } as any)); out.push({ m, ms: Date.now() - t, sec: r.pcm ? +(r.pcm.length / 2 / r.rate).toFixed(1) : 0, error: r.error }); }
+    await kvPut('tts_probe_out', { at: Date.now(), out }); res.tts_probe = out.length;
+  } else if (probe?.v?.text) { await kvDelId(probe.id).catch(() => {}); await tts(String(probe.v.text)).then(() => { res.tts_probe = 1; }).catch(e => console.warn('tts probe', (e as Error).message)); }
+  const lost = await voiceLeftovers().catch(e => { console.warn('voice left', (e as Error).message); return 0; }); if (lost) res.voice_lost = lost;
   // 1) reminders that are due. The row is claimed by a conditional update first, so two overlapping ticks never send it twice
   const nowIso = new Date().toISOString();
   const due = await sb(`ai_reminders?sent_at=is.null&due_at=lte.${q(nowIso)}&order=due_at&limit=25`);
@@ -8899,7 +8942,7 @@ const unb64 = V.unb64;
 // quota (3.8 ≈ 10 answers a day): when one is spent the next one speaks (08.12: 11 voice answers were lost in one day
 // because the spent 3.8 ended the chain). A spent model rests until Google's reset (SPENT), so it is not asked again and again.
 async function tts(text: string) {
-  const chain = env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts').split(/[,\s]+/).filter(Boolean);
+  const chain = env('GEMINI_TTS_MODEL', V.TTS_CHAIN).split(/[,\s]+/).filter(Boolean);
   const live = chain.filter(m => !isDead(m) && !((TTS_SPENT.get(m) || '') === quotaDay()));
   let last: Error | null = null;
   for (const model of live.length ? live : chain) {
@@ -8922,16 +8965,18 @@ async function ttsStyled(text: string, model: string) {
   try {
     const r = await geminiFetch(model, '', JSON.stringify(V.ttsInteractionBody(text, V.voiceOf(env('GEMINI_TTS_VOICE')), model, env('TTS_STYLE') || V.TTS_STYLE)), 60000, 'interactions');
     if (r.status === 429) { await r.body?.cancel().catch(() => {}); return null; } // the quota is shared: the old way says it below
+    // overloaded right now: the next model speaks, the style stays on (24.12 one 503 switched the warm voice off for good)
+    if (r.status >= 500) { await r.body?.cancel().catch(() => {}); throw Object.assign(new Error(`Gemini TTS ${r.status}`), { busy: true }); }
     const d = await r.json().catch(() => ({}));
     await trackUsage(model, false, d.usage || d.usageMetadata); // every Gemini request is counted, a refused one too
     const a = r.ok ? V.interactionAudio(d) : null;
     if (!a || a.pcm.length < 4800) { TTS_IA_OFF.add(model); console.warn('tts styled: no audio', model, r.status, JSON.stringify(d).slice(0, 200)); return null; }
     return a;
-  } catch (e) { console.warn('tts styled', model, (e as Error).message); return null; }
+  } catch (e) { console.warn('tts styled', model, (e as Error).message); if ((e as any).busy) throw e; return null; }
 }
 async function tts1(text: string, model: string) {
-  const styled = await ttsStyled(V.speakable(text), model);
-  if (styled) return ttsDone(styled, model, 'styled');
+  const t0 = Date.now(), styled = await ttsStyled(V.speakable(text), model);
+  if (styled) return ttsDone(styled, model, 'styled', Date.now() - t0);
   // ONLY the text (V.ttsBody): an instruction in front of it was sometimes read aloud before the answer
   const r = await geminiFetch(model, 'generateContent', JSON.stringify(V.ttsBody(V.speakable(text), V.voiceOf(env('GEMINI_TTS_VOICE')))), 60000);
   const d = await r.json().catch(() => ({}));
@@ -8945,23 +8990,43 @@ async function tts1(text: string, model: string) {
   if (!r.ok) throw Object.assign(new Error(`Gemini TTS ${r.status}: ${d.error?.message || ''}`), { dead: deadAnswer(r.status, d) || (r.status === 400 && /voice/i.test(String(d.error?.message || ''))) });
   const raw = V.ttsRaw(d);
   if (!raw) throw new Error('Gemini не вернул аудио');
-  return ttsDone(raw, model, 'plain');
+  return ttsDone(raw, model, 'plain', Date.now() - t0);
 }
-// how much was cut after the last word (kv tts_last) and the raw last 2.5 s of the speech (kv tts_tail, base64): a real
-// sample to check the «radio chik» at the end against, not a guess
-function ttsDone(raw: { pcm: Uint8Array; rate: number }, model: string, how: string) {
-  if (sbOn()) {
-    const end = V.speechEnd(raw.pcm, raw.rate), tailB = Math.min(raw.pcm.length, Math.round(raw.rate * 2.5) * 2);
-    kvGet('tts_last').then(o => kvPut('tts_last', { at: Date.now(), model, how, ms: Math.round(raw.pcm.length / 2 / raw.rate * 1000), cut_ms: Math.round((raw.pcm.length / 2 - end) / raw.rate * 1000) }, o?.id || 0)).catch(() => {});
-    kvGet('tts_tail').then(o => kvPut('tts_tail', { at: Date.now(), model, how, rate: raw.rate, b64: b64(raw.pcm.subarray(raw.pcm.length - tailB)) }, o?.id || 0)).catch(() => {});
+// the last speech in kv tts_last: the model, the voice, styled or plain, how long it took and how much of the tail was cut
+function ttsDone(raw: { pcm: Uint8Array; rate: number }, model: string, how: string, took: number) {
+  const pcm = V.cleanSpeech(raw.pcm, raw.rate), ms = (b: number) => Math.round(b / 2 / raw.rate * 1000);
+  const info = { at: Date.now(), model, voice: V.voiceOf(env('GEMINI_TTS_VOICE')), how, took_ms: took, ms: ms(raw.pcm.length), cut_ms: ms(raw.pcm.length - pcm.length) + 350 };
+  console.log('tts', model, how, took, 'ms for', (info.ms / 1000).toFixed(1), 's of speech');
+  if (sbOn()) kvGet('tts_last').then(o => kvPut('tts_last', info, o?.id || 0)).catch(() => {});
+  return { pcm, rate: raw.rate };
+}
+// the speech starts being made as soon as the answer is known, while the text is still on its way to Telegram
+const voiceText = (text: string) => spokenText(text, 700);
+function startVoice(text: string) {
+  const s = voiceText(text); if (s.length < 2) return undefined;
+  const p = tts(s); p.catch(() => {}); return p;
+}
+// 24.12: Supabase stopped the function («CPU Time exceeded») while the voice was being made — nobody could catch it and the
+// voice never came. A row is kept until the voice is out; the every-minute tick sends a left-over one, once
+const VOICE_STALE_MS = 150e3;
+export async function voiceLeftovers() {
+  let k = 0;
+  for (const x of await kvList('voice_pend:')) {
+    const age = Date.now() - n(x.v?.at); if (age < VOICE_STALE_MS) continue;
+    await kvDelId(x.id); // first: whatever happens next, it is not tried again
+    if (age < 15 * 60e3 && x.v?.text) { console.warn('voice: sending a lost one'); await sendVoiceOf(n(x.v.chat), String(x.v.text)); k++; }
   }
-  return { pcm: V.cleanSpeech(raw.pcm, raw.rate), rate: raw.rate };
+  return k;
 }
-async function sayVoice(chatId: number, text: string) {
-  const s = spokenText(text); if (s.length < 2) return;
+async function sayVoice(chatId: number, text: string, ready?: ReturnType<typeof tts>) {
+  const pend = sbOn() ? await kvPut(`voice_pend:${chatId}:${Date.now()}`, { chat: chatId, text: text.slice(0, 3000), at: Date.now() }).catch(() => 0) : 0;
+  try { await sendVoiceOf(chatId, text, ready); } finally { if (pend) await kvDelId(pend).catch(() => {}); }
+}
+async function sendVoiceOf(chatId: number, text: string, ready?: ReturnType<typeof tts>) {
+  const s = voiceText(text); if (s.length < 2) return;
   try {
     await tg('sendChatAction', { chat_id: chatId, action: 'record_voice' });
-    const { pcm, rate } = await tts(s);
+    const { pcm, rate } = await (ready || tts(s));
     // a real voice message (OGG/Opus → sendVoice). Any trouble — the encoder did not load, took too long, Telegram refused
     // (e.g. the user allows voice messages only from contacts) — and the same speech goes as WAV below. VOICE_FORMAT=wav forces WAV.
     if (env('VOICE_FORMAT') !== 'wav') {
@@ -9584,12 +9649,13 @@ async function handle(u: any) {
     const tr = (res.trace || []) as any[], aiMs = tr.filter(x => x.m).reduce((s, x) => s + n(x.ms), 0), toolMs = tr.filter(x => x.tool).reduce((s, x) => s + n(x.ms), 0);
     console.log('ok', Date.now() - t0, 'ms', 'gemini requests:', res.requests, res.used.join(','), voice ? `stt ${LAST_STT.model} ${LAST_STT.ms} ms` : '', `| wait ${waitMs} ms ai ${aiMs} ms tools ${toolMs} ms region ${env('SB_REGION', '?')}`, tr.filter(x => x.m).map(x => `${x.m}:${x.ms}`).join(' '));
     if (key && !res.used.some(x => WRITES.has(x))) { ANS.set(key, { at: Date.now(), text: res.text, mem: (await getHistory(chatId)).at(-1)?.parts?.[0]?.text }); if (ANS.size > 200) ANS.clear(); }
+    const wv = await wantsVoice(chatId, !!voice, text || heard || ''), speech = wv ? startVoice(res.text) : undefined;
     await usageSettled(); // the day's total for the «🔋 Лимит» line
     if (!KB.has(chatId)) { const fk = followKeyboard(res.used, res.text); if (fk) KB.set(chatId, fk); }
     await finish(res.text + usageLine(res.requests));
     const mid0 = await mediaId;
     if (mid0) await mediaLog(chatId, m, [heard0 || text, '→ ' + shownText(res.text).replace(/^🎤\s*«[^»]*»\s*/, '').slice(0, 300)].filter(Boolean).join(' '), mid0);
-    if (await wantsVoice(chatId, !!voice, text)) await sayVoice(chatId, res.text);
+    if (wv) await sayVoice(chatId, res.text, speech);
   } catch (e) {
     console.error(redact((e as Error)?.stack || e));
     const msg = '⚠️ ' + (redact((e as Error).message) || 'Ошибка');

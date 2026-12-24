@@ -12,12 +12,14 @@ export const ttsBody = (text: string, voiceName: string) => ({
   generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } },
 });
 
-// 20.12.2026 «he answers like a robot»: the voice was Charon — Google's own catalogue calls it «Informative» (a news reader).
-// Then Achird («Friendly»); 24.12 the owner did not like it and chose Algieba («Smooth», male) for both bots. A secret that still says Charon is taken as the old default and moves too.
-export const voiceOf = (v?: string) => !v || /^charon$/i.test(v.trim()) ? 'Algieba' : v.trim();
+// The voice is Charon — the very first one (18.11). 20.12 it sounded «like a robot» and Achird, then Algieba (24.12) were tried;
+// the owner chose Charon back. What made it a robot was the flat delivery, so it must always go WITH the style below.
+export const voiceOf = (v?: string) => v?.trim() || 'Charon';
 // the way of speaking, for the 3.x TTS models: it goes as speech_metadata (Interactions API), so it is NOT read aloud
-// (an instruction written in front of the text was read aloud until 08.12)
-export const TTS_STYLE = 'warm, friendly and natural, like a caring colleague talking in person: relaxed conversational pace, lively human intonation with small natural pauses, smiling voice; never like a news reader or a robot';
+// (an instruction written in front of the text was read aloud until 08.12). Google's advice: one short positive phrase
+export const TTS_STYLE = 'warm, confident and lively, natural conversational pace';
+// 3.8 Flash TTS and Flash-Lite TTS take the style; the 2.5 preview does not, so it is only the last resort
+export const TTS_CHAIN = 'gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts';
 export const ttsInteractionBody = (text: string, voice: string, model: string, style = TTS_STYLE) => ({
   model,
   input: [{ type: 'user_input', content: [{ type: 'text', text: String(text || ''), annotations: [{ type: 'speech_metadata', style }] }] }],
@@ -68,6 +70,8 @@ export function speakable(t: string) {
 // what to say aloud: no «heard» line, no limit line, emojis, links, bullets, markdown; a long answer is cut on a line break
 export function spokenText(t: string, max = 1100, more = '') {
   let s = String(t || '').replace(/^🎤\s*«[^»]*»\s*/, '').replace(/\n\n[🔋🪫] (Лимит|Limit):[\s\S]*$/u, '')
+    // service lines under a reminder / a record are for the eyes: read aloud they only make the voice longer and later
+    .replace(/^[ \t]*(📋 (Doskaga kartochka|Карточка на доске)|📞 (Shu vaqtda JUMAVOY|В это время JUMAVOY)).*$/gmu, '')
     .replace(/https?:\/\/\S+/g, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
     .replace(/^[ \t]*[•\-–—*]+[ \t]*/gm, '').replace(/[ \t]·[ \t]/g, ', ').replace(/[*_`#]/g, '')
     .split('\n').map(x => x.trim()).filter(Boolean).join('\n');

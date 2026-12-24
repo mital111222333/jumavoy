@@ -58,8 +58,8 @@ const CFG = {
   // 02.12: the reports (correction by ear + the fields) need a Flash model, not Flash-Lite. 3.6 Flash's daily free quota ran out by
   // noon, then everything fell to Flash-Lite — so 3.5 Flash (its own quota) comes second; a model the key may not use is skipped
   smart: () => [...new Set([CFG.sttLlm(), ...(env('TEAM_SMART_MODELS') || 'gemini-3.5-flash').split(/[,\s]+/), CFG.model(), ...CFG.fallbacks()].filter(m => m && m !== 'off'))],
-  tts: () => (env('TEAM_TTS_MODEL') || env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts')).split(/[,\s]+/).filter(Boolean),
-  voiceName: () => env('TEAM_TTS_VOICE') || env('GEMINI_TTS_VOICE', 'Charon'),
+  tts: () => (env('TEAM_TTS_MODEL') || env('GEMINI_TTS_MODEL', VO.TTS_CHAIN)).split(/[,\s]+/).filter(Boolean),
+  voiceName: () => env('TEAM_TTS_VOICE') || env('GEMINI_TTS_VOICE'),
   // the morning plan (code only, no AI): hour, «off» switches it off for the whole team
   morning: () => env('TEAM_MORNING', 'on') !== 'off',
   morningHour: () => { const v = parseInt(env('TEAM_MORNING_HOUR'), 10); return Number.isFinite(v) && v >= 5 && v <= 11 ? v : 8; },
@@ -1055,7 +1055,7 @@ export const spokenText = (t: string, max = 900) => VO.spokenText(t, max);
 export const pcmToWav = VO.pcmToWav, oggCrc = VO.oggCrc, cleanSpeech = VO.cleanSpeech;
 export const pcmToOpus = (pcm: Uint8Array, rate: number, budgetMs = 900) => VO.pcmToOpus(pcm, rate, budgetMs, 'JUMAVOY');
 // 20.12: the 3.x TTS models speak warmly — the way of speaking goes as speech_metadata (Interactions API), so it is not read
-// aloud; the voice is Algieba («Smooth»), not Charon («Informative», a news reader). No audio there → the old way below.
+// aloud; the voice is Charon (VO.voiceOf). No audio there → the old way below.
 const TTS_IA_OFF = new Set<string>();
 async function ttsStyled(text: string) {
   const keys = CFG.gKeys(); if (!keys.length || env('TTS_STYLE') === 'off') return null;
@@ -1065,6 +1065,7 @@ async function ttsStyled(text: string) {
       const r = await fetchT('https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify(VO.ttsInteractionBody(text, VO.voiceOf(CFG.voiceName()), model, env('TTS_STYLE') || VO.TTS_STYLE)) }, 45000);
       if (r.status === 429) { await r.body?.cancel().catch(() => {}); continue; }
+      if (r.status >= 500) { await r.body?.cancel().catch(() => {}); console.warn('tts styled: busy', model, r.status); continue; } // overloaded now: the next model, the style stays on
       const d = await r.json().catch(() => ({})), a = r.ok ? VO.interactionAudio(d) : null;
       if (a && a.pcm.length >= 4800) return { pcm: VO.cleanSpeech(a.pcm, a.rate), rate: a.rate };
       TTS_IA_OFF.add(model); console.warn('tts styled: no audio', model, r.status);

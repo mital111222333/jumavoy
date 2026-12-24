@@ -1291,7 +1291,7 @@ Deno.test('voice 08.12: only the answer goes to the speech model (no «Проч�
   // 20.12: the 3.x model gets it through the Interactions API: the text alone, the way of speaking apart (speech_metadata)
   const gb = state.lastGeminiBody, said = gb.contents ? gb.contents[0].parts[0].text : gb.input[0].content[0].text;
   eq(said, 'Fozil aka, bugun 3 ta mijoz.', 'only the answer text');
-  if (gb.input) ok(/warm/.test(gb.input[0].content[0].annotations[0].style) && gb.generation_config.speech_config[0].voice === 'Algieba', 'warm style, the chosen voice');
+  if (gb.input) ok(/warm/.test(gb.input[0].content[0].annotations[0].style) && gb.generation_config.speech_config[0].voice === 'Charon', 'warm style, the first voice');
   ok(a.pcm.length / 2 / rate < 1.6, 'cut after the last word (1.2 s + a quiet pause), not 2 s with static: ' + a.pcm.length / 2 / rate);
   const out = new DataView(a.pcm.buffer); let tail = 0; for (let i = Math.round(rate * 1.21); i < a.pcm.length / 2; i++) tail = Math.max(tail, Math.abs(out.getInt16(2 * i, true)));
   eq(tail, 0, 'silence after the last word');
@@ -1517,7 +1517,7 @@ Deno.test('20.12: a function call written out as words is caught', () => {
 Deno.test('20.12 voice: speakable text, the Interactions answer, a warm friendly voice', async () => {
   const VO = await import('../_shared/voice.ts');
   eq(VO.speakable('✍️ Yozib qoydim #34: +$1 000\n• Qarz → 15 dekabr'), '✍️ Yozib qoydim 1 000 dollar.\n• Qarz, 15 dekabr.');
-  eq([VO.voiceOf(''), VO.voiceOf('Charon'), VO.voiceOf('Puck')], ['Algieba', 'Algieba', 'Puck']);
+  eq([VO.voiceOf(''), VO.voiceOf('Charon'), VO.voiceOf('Puck')], ['Charon', 'Charon', 'Puck']);
   const pcm = new Uint8Array(9600); new DataView(pcm.buffer).setInt16(100, 1234, true);
   const wav = VO.pcmToWav(pcm, 24000), b64 = btoa(String.fromCharCode(...wav));
   const a = VO.interactionAudio({ steps: [{ type: 'model_output', content: [{ type: 'audio', data: b64 }] }] })!;

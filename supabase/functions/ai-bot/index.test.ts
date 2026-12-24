@@ -2126,7 +2126,7 @@ D.test('voice 08.12: the 3.8 TTS daily limit is spent → the 2.5 TTS speaks (it
   GEM = (b: any, url: string) => {
     if (!b.generationConfig?.responseModalities) return say('Bugun 3 ta zakaz.');
     asked.push(String(url).match(/models\/([^:]+)/)?.[1] || '');
-    if (/3\.8-flash-tts/.test(url)) return { __status: 429, body: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, Generate content requests per day limit exceeded' } } };
+    if (/3\.8-flash(-lite)?-tts/.test(url)) return { __status: 429, body: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, Generate content requests per day limit exceeded' } } };
     return { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: btoa(String.fromCharCode(...pcm)) } }] } }] };
   };
   SENT.length = 0;
@@ -3659,4 +3659,33 @@ D.test('23.12 a promise for later needs a schedule; news and help in his languag
   eq(GEM_LOG.length, n0, 'no AI');
   eq(M.cleanHeard('DELPIN Classic raqamimni yubor').startsWith('PINFL raqamimni'), true, M.cleanHeard('DELPIN Classic raqamimni yubor'));
   assert(/DELPIN/i.test(M.cleanHeard('DELPIN Classic narxi qancha')), 'the oil stays an oil');
+});
+
+D.test('24.12 voice and answers from the real chats: Charon, no service lines aloud, a lost voice comes once, «45 minutdan keyin», the right day', async () => {
+  fresh(); const VO = await import('../_shared/voice.ts');
+  eq([VO.voiceOf(), VO.voiceOf(' '), VO.voiceOf('Puck')], ['Charon', 'Charon', 'Puck']);
+  const sp = M.spokenText("⏰ Eslatib qo'yaman: 23.12, 18:51 — dori olish (#67)\n📋 Doskaga kartochka qo'shildi — holatini pastdagi tugmalar bilan o'zgartirasiz\n📞 Shu vaqtda JUMAVOY ilova orqali qo'ng'iroq qilib, ovoz bilan aytadi");
+  assert(/dori olish/.test(sp) && !/Doskaga|ilova/.test(sp), sp);
+  // the minutes he said are enough, whatever the AI put into `at`
+  const r = await M.TOOLS.reminder_add.run(null, { at: '45 минут', text: 'dori' }, { chatId: 111, qText: 'Эковирал дори олшим кере 45 минутан кейн эслатиб ювор' });
+  assert(!r.error && Math.abs(Date.parse(DB.ai_reminders.at(-1).due_at) - Date.now() - 45 * 60e3) < 61e3, JSON.stringify(r));
+  // the day next to a date
+  const at = new Date('2026-12-24T06:18:00Z');
+  eq(M.fixRelDay('Said aka, ertaga — 24-dekabr, soat 18:40 da', at), 'Said aka, bugun — 24-dekabr, soat 18:40 da');
+  eq(M.fixRelDay('Завтра, 24 декабря, и сегодня 25.12', at), 'Сегодня, 24 декабря, и завтра 25.12');
+  for (const t of ['ertaga — 25-dekabr', 'bugun 24-dekabr', 'ertaga 5 ta mijoz', 'сегодня 24 заказа']) eq(M.fixRelDay(t, at), t);
+  const u = { role: 'user', parts: [{ text: 'savol' }] }, dh = M.datedHistory([u, { role: 'model', parts: [{ text: 'a' }] }], '2026-12-24', () => '2026-12-23');
+  assert(/от 23\.12/.test(dh[0].parts[0].text) && dh[1].parts[0].text === 'a', JSON.stringify(dh)); eq(M.datedHistory([u], '2026-12-24', () => '2026-12-24')[0], u);
+  // an existing reminder may be mentioned without a second round; a made-up one may not
+  const hm = (d: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(d)), t0 = hm(DB.ai_reminders.at(-1).due_at);
+  GEM = () => say(`Soat ${t0} da o'zim qo'ng'iroq qilib eslataman.`); let g = GEM_LOG.length; await tgPost({ text: 'nima gap?' }); eq(GEM_LOG.length - g, 1, 'a real reminder: one request');
+  const other = hm(new Date(Date.parse(DB.ai_reminders.at(-1).due_at) + 3 * 3600e3).toISOString());
+  GEM = () => say(`Soat ${other} da eslataman.`); g = GEM_LOG.length; await tgPost({ text: 'yaxshimi ishlar?' }); assert(GEM_LOG.length - g > 1, 'not set: checked');
+  // a voice the server killed half-way
+  const pcm = sine(); GEM = b => b.generationConfig?.responseModalities ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: btoa(String.fromCharCode(...pcm.subarray(0, 4000))) } }] } }] } : say('ok');
+  const voices = () => SENT.filter(s => s.method === 'sendVoice' || s.method === 'sendAudio').length, v0 = voices();
+  const base = { chat_id: 0, role: 'model', created_at: new Date().toISOString() }, kvChat = await M.kvChatForTest();
+  DB.ai_messages.push({ ...base, id: 990001, chat_id: kvChat, tools: 'voice_pend:111:1', text: JSON.stringify({ chat: 111, text: 'Salom, Said aka', at: Date.now() - 200e3 }) }, { ...base, id: 990002, chat_id: kvChat, tools: 'voice_pend:111:2', text: JSON.stringify({ chat: 111, text: 'hali tayyorlanyapti', at: Date.now() }) });
+  eq([await M.voiceLeftovers(), await M.voiceLeftovers()], [1, 0], 'the lost one once, the fresh one waits'); eq(voices(), v0 + 1);
+  fresh();
 });

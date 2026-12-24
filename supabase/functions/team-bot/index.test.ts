@@ -1875,3 +1875,33 @@ Deno.test('chat log: a second message does not open the wallet answer of the fir
   eq(rows.map(r => r.text), [CL.HIDDEN, 'reja']);
   ok(['my_results', 'wallet_report', 'task_list', 'reminder_list'].every(x => CL.PERSONAL.test(x)) && !CL.PERSONAL.test('my_route'));
 });
+
+// ───────────── 24.12: MITAL Academy — who gets which message (the login itself is in academy.test.ts) ─────────────
+Deno.test('academy: a stranger, a candidate at the phone question and a linked agent', async () => {
+  const { fakeDb } = await import('./academy.fake.ts'), db = fakeDb(), real = globalThis.fetch; let cand: any = null;
+  (globalThis as any).fetch = async (input: any, init: any = {}) => {
+    const p = String(input).split('/rest/v1/')[1];
+    if (cand && p?.startsWith('team_candidates?')) { if (init.method === 'PATCH') Object.assign(cand, JSON.parse(init.body)); return new Response(JSON.stringify(p.includes('chat_id=eq.888') || p.includes('id=eq.5') ? [cand] : [])); }
+    if (!p?.startsWith('academy_')) return real(input, init);
+    return new Response(JSON.stringify(await db.sb(p, { method: init.method, body: init.body && JSON.parse(init.body), prefer: init.headers?.Prefer })), { status: 200 });
+  };
+  try {
+    reset(); let id = 9e6; const msg = (chat: number, m: any) => M.handle({ update_id: ++id, message: { message_id: id, chat: { id: chat, type: 'private' }, from: { id: chat, first_name: 'X' }, ...m } });
+    const post = async (b: any) => (await M.serve(new Request('https://sb.test/functions/v1/team-bot/academy', { method: 'POST', body: JSON.stringify(b) }))).json();
+    const card = (chat: number) => ({ contact: { user_id: chat, phone_number: '998901112233' } });
+    await msg(777, card(777)); ok(!db.T.academy_users?.length, 'no login open → the contact is not taken');
+    ok(state.sent.at(-1).reply_markup.inline_keyboard[0][0].url.endsWith('?start=academy'), 'a stranger is shown the way into the academy');
+    const l = await post({ op: 'start' }); ok(l.url.startsWith('https://t.me/mital_team_bot?start=ac_'), JSON.stringify(l));
+    await msg(777, { text: '/start ' + l.url.split('start=')[1] }); ok(state.sent.at(-1).reply_markup.keyboard, 'a stranger is asked for the number, not told «not linked»');
+    await msg(777, { text: 'salom' }); ok(state.sent.at(-1).reply_markup.keyboard, 'typed text → the button again'); await msg(777, { text: '/start' }); ok(state.sent.at(-1).reply_markup.keyboard);
+    await msg(777, card(777)); eq((await post({ op: 'poll', secret: l.secret })).state, 'ok');
+    // a candidate in the middle of the interview: his phone answer stays the interview's, and an open academy login takes only the contact
+    cand = { id: 5, chat_id: 888, stage: 'interview', step: 2, answers: ['Ali', 'Quva'] };
+    await msg(888, card(888)); eq([cand.phone, db.T.academy_users.length], ['998901112233', 1]);
+    const l2 = await post({ op: 'start' }); await msg(888, { text: '/start ' + l2.url.split('start=')[1] }); await msg(888, { text: '3 yil savdoda' }); eq(cand.answers[3], '3 yil savdoda');
+    await msg(888, card(888)); eq((await post({ op: 'poll', secret: l2.secret })).state, 'ok'); eq(cand.step, 4);
+    const n = state.sent.length; await msg(100, { text: '/start academy' }); const s = state.sent.slice(n); eq(s.length, 1);
+    const data = s[0].reply_markup.inline_keyboard[0][0].callback_data; ok(data.startsWith('ac:'));
+    await M.handle({ update_id: ++id, callback_query: { id: '1', from: { id: 100 }, data, message: { message_id: 1, chat: { id: 100 } } } }); ok(state.sent.at(-1).reply_markup.inline_keyboard[0][0].url.includes('#/tg/'));
+  } finally { (globalThis as any).fetch = real; }
+});

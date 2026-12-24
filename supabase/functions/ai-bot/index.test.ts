@@ -3687,5 +3687,17 @@ D.test('24.12 voice and answers from the real chats: Charon, no service lines al
   const base = { chat_id: 0, role: 'model', created_at: new Date().toISOString() }, kvChat = await M.kvChatForTest();
   DB.ai_messages.push({ ...base, id: 990001, chat_id: kvChat, tools: 'voice_pend:111:1', text: JSON.stringify({ chat: 111, text: 'Salom, Said aka', at: Date.now() - 200e3 }) }, { ...base, id: 990002, chat_id: kvChat, tools: 'voice_pend:111:2', text: JSON.stringify({ chat: 111, text: 'hali tayyorlanyapti', at: Date.now() }) });
   eq([await M.voiceLeftovers(), await M.voiceLeftovers()], [1, 0], 'the lost one once, the fresh one waits'); eq(voices(), v0 + 1);
+  // the voice by a request of its own: only with the secret; its row goes when the voice is out
+  const ask1 = (key: string) => M.serve(new Request('https://x/functions/v1/ai-bot?voice=1', { method: 'POST', headers: { 'x-mital-cron': key }, body: JSON.stringify({ chat: 111, text: 'Salom, Said aka', pend: 990002 }) }));
+  eq([(await ask1('bad')).status, voices()], [403, v0 + 1]); eq([(await ask1('sec')).status, voices()], [200, v0 + 2]);
+  assert(!DB.ai_messages.some((x: any) => x.id === 990002), 'the row is gone');
+  // the answer hands the voice over once and does not make a second one here
+  const real = globalThis.fetch, over: string[] = []; (globalThis as any).EdgeRuntime = { waitUntil: (p: any) => over.push('w') && p };
+  (globalThis as any).fetch = (i: any, o: any) => { if (/\?voice=1/.test(String(i))) { over.push(o.body); return Promise.resolve(new Response('{"ok":true}')); } return real(i, o); };
+  try { await M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: 88001, message: { message_id: 88001, chat: { id: 111 }, from: { id: 111 }, text: 'ответь голосом: привет' } }) })); for (let k = 0; k < 60 && !over.some(x => x !== 'w'); k++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 200)); }
+  finally { (globalThis as any).fetch = real; delete (globalThis as any).EdgeRuntime; }
+  eq([over.filter(x => x !== 'w').length, voices()], [1, v0 + 2], 'handed over, not doubled');
+  for (const t of ['Jumavoy nima gapirasan? Bitta gapirib chiqqaningni ovozingni eshitay.', "qani, yangi ovozlaringni eshitaylikchi", 'скажи что-нибудь']) assert(M.hearAsk(t), t);
+  for (const t of ['Fozilxonning qarzi qancha?', 'ovozli xabar qani?']) assert(!M.hearAsk(t), t);
   fresh();
 });

@@ -20,7 +20,7 @@ jobs:
         with: { deno-version: v2.x }
       - name: JUMAVOY for the team — tests
         working-directory: supabase/functions/team-bot
-        run: deno test -A index.test.ts
+        run: deno test -A index.test.ts academy.test.ts
   # JUMAVOY goes live by itself: after the bot tests pass on main, the function is deployed to Supabase.
   # Needs the repository secret SUPABASE_ACCESS_TOKEN (supabase.com → Account → Access Tokens); without it the step is skipped.
   deploy-bot:

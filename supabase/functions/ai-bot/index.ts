@@ -7860,6 +7860,9 @@ export const HUMAN_RULES = `
 • «Telegramda / Telegram orqali X, Y ga yoz / SMS jo'nat / xabar yubor / передай агентам», где X, Y — НАШИ АГЕНТЫ (список агентов — в блоке СЕЙЧАС; имя может быть с фамилией) → message_agent, отдельный вызов на КАЖДОГО агента, один и тот же текст. НЕ phone_action sms/whatsapp и не спрашивай номер — номер агента боту не нужен.`;
 // convP: the conversation memory block, started by the caller together with the CRM data (it used to start only here,
 // after the data and the transcription — a second or two of waiting before the AI was even asked)
+// «gapirchi, ovozingni eshitay» / «скажи что-нибудь»: he wants to listen, and got the same train reminder three times (24.12)
+export const hearAsk = (q: string) => /(ovoz|овоз)\S*[\s\S]{0,25}(eshit|эшит)|(eshit|эшит)\S*[\s\S]{0,15}(ovoz|овоз)|(bir|bitta|biror|бир|битта)\s+(narsa\s+|нарса\s+)?(gapir|гапир)|скажи что-нибудь|(послуша|услыша)\S*[\s\S]{0,20}голос/i.test(String(q || ''));
+const HEAR_NOTE = 'ЗАМЕТКА БОТА (пишет бот, не пользователь): он хочет просто ПОСЛУШАТЬ твой голос. Ответь на его языке 2–3 живыми, тёплыми, разными по длине фразами: пошути по-доброму, скажи что-то приятное или интересное о дне, о деле, о масле. НЕ упоминай поезд, поездку, напоминания, время и задачи — ты о них уже говорил. Функции не вызывай, ничего не обещай.';
 export async function ask(db: any, chatId: number, userParts: any[], qText: string, media?: { file_id: string; mime: string }, app: boolean | 'calls' = false, progress?: (s: string) => void, convP?: Promise<string>) {
   const actions: any[] = []; // things to do on the phone (phone_action) — the app does them after the answer
   const [hist, mem, skills, brain, conv, life] = await Promise.all([getHistory(chatId), memoryOf(chatId), skillsOf(chatId), brainSafe(chatId),
@@ -7871,7 +7874,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const fix = hist.length > 0 && isCorrection(qText);
   // 23.12: the correction is also kept with the wrong and the fixed answer — at 22:00 lessons are made of it (see brainOf)
   const keepFix = (b: string) => { if (fix && chatId > 0) USAGE_P.push(fixKeep(chatId, { q: prevQ, a: lastBot, c: qText, b }).then(() => true).catch(e => { console.warn('fix keep', redact((e as Error).message)); return false; })); };
-  const contents: any[] = [...datedHistory(hist), { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : userParts }];
+  const contents: any[] = [...datedHistory(hist), { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : hearAsk(qText) ? [...userParts, { text: HEAR_NOTE }] : userParts }];
   // hard questions and corrections think on the smart model (free, smaller quota); the rest stays on the main one
   const model = (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
   const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
@@ -9000,15 +9003,10 @@ function ttsDone(raw: { pcm: Uint8Array; rate: number }, model: string, how: str
   if (sbOn()) kvGet('tts_last').then(o => kvPut('tts_last', info, o?.id || 0)).catch(() => {});
   return { pcm, rate: raw.rate };
 }
-// the speech starts being made as soon as the answer is known, while the text is still on its way to Telegram
 const voiceText = (text: string) => spokenText(text, 700);
-function startVoice(text: string) {
-  const s = voiceText(text); if (s.length < 2) return undefined;
-  const p = tts(s); p.catch(() => {}); return p;
-}
 // 24.12: Supabase stopped the function («CPU Time exceeded») while the voice was being made — nobody could catch it and the
 // voice never came. A row is kept until the voice is out; the every-minute tick sends a left-over one, once
-const VOICE_STALE_MS = 150e3;
+const VOICE_STALE_MS = 75e3;
 export async function voiceLeftovers() {
   let k = 0;
   for (const x of await kvList('voice_pend:')) {
@@ -9018,15 +9016,35 @@ export async function voiceLeftovers() {
   }
   return k;
 }
-async function sayVoice(chatId: number, text: string, ready?: ReturnType<typeof tts>) {
-  const pend = sbOn() ? await kvPut(`voice_pend:${chatId}:${Date.now()}`, { chat: chatId, text: text.slice(0, 3000), at: Date.now() }).catch(() => 0) : 0;
-  try { await sendVoiceOf(chatId, text, ready); } finally { if (pend) await kvDelId(pend).catch(() => {}); }
+// 24.12, twice in a quarter of an hour: the answer itself (CRM data, prompt, a cold start) had used up most of the ~2 s of CPU
+// a request may have, and the voice hit the wall. So the voice is made by a request of its OWN (<function url>?voice=1) with a
+// fresh limit; it starts at once, while the text is being sent. false = could not hand it over → it is made here as before
+const voicePend = (chatId: number, text: string) => sbOn() ? kvPut(`voice_pend:${chatId}:${Date.now()}`, { chat: chatId, text: text.slice(0, 3000), at: Date.now() }).catch(() => 0) : Promise.resolve(0);
+async function voiceApart(chatId: number, text: string): Promise<boolean> {
+  if (!(globalThis as any).EdgeRuntime?.waitUntil || !env('SUPABASE_URL') || !CFG.secret() || env('VOICE_APART') === 'off') return false;
+  const pend = await voicePend(chatId, text);
+  try {
+    const region = env('SB_REGION'), r = await fetchT(`${env('SUPABASE_URL')}/functions/v1/ai-bot?voice=1${region ? '&forceFunctionRegion=' + region : ''}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-mital-cron': CFG.secret() }, body: JSON.stringify({ chat: chatId, text: text.slice(0, 3000), pend }) }, 8000);
+    await r.body?.cancel().catch(() => {});
+    if (r.ok) return true;
+    console.warn('voice apart', r.status);
+  } catch (e) {
+    console.warn('voice apart', redact((e as Error).message));
+    if (pend && /abort|time/i.test(String((e as Error).name + (e as Error).message))) return true; // it may be running: the row is there, a second voice is not wanted
+  }
+  if (pend) await kvDelId(pend).catch(() => {});
+  return false;
 }
-async function sendVoiceOf(chatId: number, text: string, ready?: ReturnType<typeof tts>) {
+async function sayVoice(chatId: number, text: string) {
+  const pend = await voicePend(chatId, text);
+  try { await sendVoiceOf(chatId, text); } finally { if (pend) await kvDelId(pend).catch(() => {}); }
+}
+async function sendVoiceOf(chatId: number, text: string) {
   const s = voiceText(text); if (s.length < 2) return;
   try {
     await tg('sendChatAction', { chat_id: chatId, action: 'record_voice' });
-    const { pcm, rate } = await (ready || tts(s));
+    const { pcm, rate } = await tts(s);
     // a real voice message (OGG/Opus → sendVoice). Any trouble — the encoder did not load, took too long, Telegram refused
     // (e.g. the user allows voice messages only from contacts) — and the same speech goes as WAV below. VOICE_FORMAT=wav forces WAV.
     if (env('VOICE_FORMAT') !== 'wav') {
@@ -9649,13 +9667,13 @@ async function handle(u: any) {
     const tr = (res.trace || []) as any[], aiMs = tr.filter(x => x.m).reduce((s, x) => s + n(x.ms), 0), toolMs = tr.filter(x => x.tool).reduce((s, x) => s + n(x.ms), 0);
     console.log('ok', Date.now() - t0, 'ms', 'gemini requests:', res.requests, res.used.join(','), voice ? `stt ${LAST_STT.model} ${LAST_STT.ms} ms` : '', `| wait ${waitMs} ms ai ${aiMs} ms tools ${toolMs} ms region ${env('SB_REGION', '?')}`, tr.filter(x => x.m).map(x => `${x.m}:${x.ms}`).join(' '));
     if (key && !res.used.some(x => WRITES.has(x))) { ANS.set(key, { at: Date.now(), text: res.text, mem: (await getHistory(chatId)).at(-1)?.parts?.[0]?.text }); if (ANS.size > 200) ANS.clear(); }
-    const wv = await wantsVoice(chatId, !!voice, text || heard || ''), speech = wv ? startVoice(res.text) : undefined;
+    const wv = await wantsVoice(chatId, !!voice, text || heard || ''), apart = wv ? voiceApart(chatId, res.text) : null;
     await usageSettled(); // the day's total for the «🔋 Лимит» line
     if (!KB.has(chatId)) { const fk = followKeyboard(res.used, res.text); if (fk) KB.set(chatId, fk); }
     await finish(res.text + usageLine(res.requests));
     const mid0 = await mediaId;
     if (mid0) await mediaLog(chatId, m, [heard0 || text, '→ ' + shownText(res.text).replace(/^🎤\s*«[^»]*»\s*/, '').slice(0, 300)].filter(Boolean).join(' '), mid0);
-    if (wv) await sayVoice(chatId, res.text, speech);
+    if (apart && !await apart) await sayVoice(chatId, res.text);
   } catch (e) {
     console.error(redact((e as Error)?.stack || e));
     const msg = '⚠️ ' + (redact((e as Error).message) || 'Ошибка');
@@ -9687,6 +9705,15 @@ async function serve(req: Request) {
   if (url.searchParams.has('cron')) {
     if (!CFG.secret() || req.headers.get('x-mital-cron') !== CFG.secret()) return new Response('forbidden', { status: 403 });
     const job = tick().then(r => console.log('tick', JSON.stringify(r))).catch(e => console.error('tick', e));
+    if (rt?.waitUntil) rt.waitUntil(job); else await job;
+    return json({ ok: true });
+  }
+  // the voice of an answer, made apart from the answer (see voiceApart)
+  if (url.searchParams.has('voice')) {
+    if (!CFG.secret() || req.headers.get('x-mital-cron') !== CFG.secret()) return new Response('forbidden', { status: 403 });
+    const b: any = await req.json().catch(() => ({})), chat = n(b.chat);
+    if (!chat || !b.text) return json({ error: 'chat, text' }, 400);
+    const job = sendVoiceOf(chat, String(b.text)).finally(async () => { if (n(b.pend)) await kvDelId(n(b.pend)).catch(() => {}); await usageSettled(); });
     if (rt?.waitUntil) rt.waitUntil(job); else await job;
     return json({ ok: true });
   }

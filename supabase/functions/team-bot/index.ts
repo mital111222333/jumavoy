@@ -35,6 +35,7 @@ import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, r
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
+import { makeAcademy, AC_START } from './academy.ts'; // 24.12: MITAL Academy — login through this bot and the site's API
 import { honestCal } from './debt.ts';
 import { moneyDay, nkey as moneyKey } from '../_shared/agentday.ts';
 // deno-lint-ignore no-control-regex -- control characters are exactly what this removes
@@ -1312,6 +1313,7 @@ async function logIncoming(chatId: number, u: any) {
   return LOG.add(chatId, { dir: 'in', message_id: m.message_id, text: [what, text].filter(Boolean).join(' — ') || 'Сообщение без текста' });
 }
 async function dispatch(u: any): Promise<unknown> {
+  if (String(u.callback_query?.data || '').startsWith('ac:')) return AC.button(u.callback_query);
   if (u.callback_query) return onButton(u.callback_query);
   const m = u.message; if (!m || m.chat?.type !== 'private') return;
   // 23.12: a picture sent «as a file» is a photo too (it got «Matn yoki ovozli xabar yuboring»)
@@ -1320,9 +1322,12 @@ async function dispatch(u: any): Promise<unknown> {
   const chatId = m.chat.id, text = String(m.text || m.caption || '').trim();
   const start = text.match(/^\/start(?:\s+(\S+))?/);
   if (start?.[1] && HIRE_START.test(start[1])) return hireStart(chatId, m.from);
+  if (start?.[1] && AC_START.test(start[1])) return AC.start(chatId, start[1], m.from);
+  if (m.contact && await AC.contact(m)) return;
   if (start?.[1]) return say(chatId, await linkByCode(chatId, start[1]));
   const who = await whoIs(chatId);
-  if (!who) { const c = await candidateOf(chatId); if (c) return hireMessage(c, m); return say(chatId, NOT_LINKED); }
+  if (!who) { const c = await candidateOf(chatId); if (c) return hireMessage(c, m); if (await AC.lost(m)) return; const bot = await botName();
+    return say(chatId, NOT_LINKED, bot ? { inline_keyboard: [[{ text: '🎓 MITAL Akademiya', url: `https://t.me/${bot}?start=academy` }]] } : undefined); }
   const flow = await FL.on();
   // 19.12: with the working day on, the button left of the field opens the panel (his day, clients, prices; the board is inside)
   if (flow) { if ((await setting(chatId, 'ui')) !== 'v2') { await tg('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: SH.BTN.panel, web_app: { url: FL.url() } } }); await setSetting(chatId, 'ui', 'v2'); } }
@@ -2886,6 +2891,7 @@ export async function serve(req: Request) {
     if (url.searchParams.get('act') === 'voice' && req.method === 'GET') return await voiceApi(req, url);
     if (url.searchParams.get('act') === 'vedit' && req.method === 'POST') return await visitEditApi(req);
     if (url.searchParams.get('act') === 'day' && req.method === 'POST') return await dayApi(req);
+    if (url.pathname.endsWith('/academy')) return await AC.api(req);           // 24.12: the site of MITAL Academy
     if (url.pathname.endsWith('/tasks')) return await miniApi(req, 'tasks');   // the agent's own board (tasks.html)
     if (url.pathname.endsWith('/wallet')) return await miniApi(req, 'wallet'); // the agent's own wallet (wallet.html)
     if (url.pathname.endsWith('/mini')) return await miniApi(req, 'mini');     // 21.12: his results and memory (hub.html)
@@ -2914,6 +2920,14 @@ export async function serve(req: Request) {
   }
 }
 const LOG = makeChatLog({ sb, whoIs, warn: m => console.warn('chatlog', redact(m)) });
+const AC = makeAcademy({ sb, tg, say, botName, cors: CORS, log: m => console.error('academy', redact(m)),
+  agentName: async chat => (await whoIs(chat))?.name || null,
+  siteUrl: () => env('ACADEMY_URL', 'https://mital111222333.github.io/academy/'),
+  upload: async (path, bytes, mime) => {
+    const up = await fetchT(`${CFG.sbUrl()}/storage/v1/object/academy-media/${path}`, { method: 'POST', headers: { apikey: CFG.sbKey(), Authorization: 'Bearer ' + CFG.sbKey(), 'Content-Type': mime }, body: bytes as BodyInit }, 30000);
+    if (!up.ok) throw new Error('storage ' + up.status);
+    return `${CFG.sbUrl()}/storage/v1/object/public/academy-media/${path}`;
+  } });
 // ───────────── 19.12: the working day (flow.ts) gets what it needs from here ─────────────
 export const FL = makeFlow({ env, sb, tg, say, fetchT, localParts, redact, fnUrl: () => `${CFG.sbUrl()}/functions/v1/team-bot`, crmBase: () => env('CRM_URL', 'https://mital111222333.github.io/MitalCRM/').replace(/#.*$/, ''),
   whoIs, cabinetOf, clientsOf, findClient, setting, setSetting, extract: extractFlow, finishVisit, baseOf, ownerSay, planExtra, clientReports, clientAliases, dossierRows, linkoVisits, orEq, VSEL,

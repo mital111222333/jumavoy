@@ -3258,6 +3258,8 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       // the brands of the photos: sent with this message, or a moment before it (then the bot asked «qaysi mijoz?»)
       const wait = ctx.media?.shelf ? null : await kvGet(`cishelf:${ctx.chatId}`).catch(() => null);
       const shelf: Shelf | null = ctx.media?.shelf || (wait && Date.now() - n(wait.v?.at) < 30 * 60e3 ? wait.v.shelf : null);
+      // the AI also writes one line «Liqui Moly, Castrol, Shell…» — the same brands are added one by one below
+      if (shelf?.brands.length) for (let i = facts.length - 1; i >= 0; i--) { const t = norm(`${facts[i].subject} ${facts[i].detail}`); if (['oil', 'supplier', 'competitor'].includes(facts[i].category) && shelf.brands.filter(b => t.includes(norm(b.brand))).length >= 3) facts.splice(i, 1); }
       facts.push(...shelfFacts(shelf, facts));
       if (!facts.length && !shelf) return { error: 'Что записать о клиенте? Скажите: с кем работает, какие масла, цены, договоры, контакты.' };
       const rows = await ciRows(ctx.chatId, false, db);

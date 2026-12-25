@@ -3764,6 +3764,9 @@ D.test('25.12 real chat: an album = one answer, its brands go to the client; Â«Ñ
   let looked = 0; GEM = (b: any) => { if (b.generationConfig?.responseMimeType) looked++; eq(b.toolConfig?.functionCallingConfig?.allowedFunctionNames, ['client_info_add'], 'written at the first step'); return call('client_info_add', { client: 'Begzod moy', facts: [] }); };
   job({ tries: 1 }); eq(await M.photoLeftovers(), 1); eq(looked, 0, 'the photos are not read twice');
   eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Begzod moy' && r.category === 'oil').length, 2, lastText());
+  const three = { ...shelf, brands: [{ brand: 'Rowe', items: [] }, { brand: 'Shell', items: [] }, { brand: 'ZIC', items: [] }] };
+  await M.TOOLS.client_info_add.run(await M.loadDB(), { client: 'Umid moy', facts: [{ category: 'oil', detail: 'Rowe, Shell, ZIC' }, { category: 'oil', subject: 'Rowe', detail: 'kontrakt' }] }, { chatId: 111, media: { shelf: three }, qText: '' });
+  eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Umid moy' && r.category === 'oil').map((r: any) => r.subject), ['Rowe', 'Shell', 'ZIC'], 'no line with all brands at once');
   job({ tries: 3 }); eq(await M.photoLeftovers(), 0); assert(/qayta yuboring/.test(lastText()), lastText());
   eq(DB.ai_messages.filter((r: any) => /^pjob:/.test(r.tools || '')).length, 0, 'closed');
   clean(); D.env.delete('ALBUM_MS'); GEM = () => say('ok');

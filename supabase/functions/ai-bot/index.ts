@@ -543,7 +543,7 @@ export function ciResolve(db: any, raw: string, known: string[], hint: boolean |
   return { name: fresh, crm: null, is_new: true, similar: similar.length ? similar : undefined };
 }
 // «5 чи клиент», «yangi mijoz» — he says himself that this is a new one
-export const CI_NEW = /^\s*(?:\[[^\]]*\]\s*)?\d{1,2}\s*[-–.]?\s*(?:n?chi|н?чи|й|ый|ой)?\s*(?:kl[iy]ent|клиент|mijoz|мижоз)|(?:yangi|янги|нов\p{L}+)\s+(?:kl[iy]ent|клиент|mijoz|мижоз)/iu;
+export const CI_NEW = /^\s*(?:\[[^\]]*\]\s*)?\d{1,2}\s*[-–.]?\s*(?:n?chi|н?чи|й|ый|ой)?\s*(?:kl[iy]ent|клиент|mijoz|мижоз)|(?:yangi|янги|нов\p{L}+|следующ\p{L}+|keyingi|кейинги|кейнги)\s+(?:kl[iy]ent|клиент|mijoz|мижоз)/iu;
 // «X эмас, Y», «сан X деб йозибсан», «тогирлаб кой», «исправь, это другой клиент» (his real words were not taken for a correction)
 export const CI_WRONG = /(?<!\p{L})(emas|эмас)(?!\p{L})|(deb|деб)\s+(yoz|ёз|йоз)\S*(san|сан)|t[oў]'?g'?'?i?r[i']?la|т[оўу][гғ][ъ']?и?рла|не т(?:от|ому|а|ой)(?!\p{L})|исправь|перенеси|перепиши|друг(?:ой|ому) (?:клиент|город)|ko'?chir|кўчир|кучир/iu;
 async function ciHint(ctx: any, isNew: boolean): Promise<CiHint> {

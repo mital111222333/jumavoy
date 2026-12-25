@@ -3707,7 +3707,7 @@ const CRM25 = ["Farg'ona Ziyodillo Motorist", 'Quvasoy Fahriddin', 'Andijon DD O
 const db25 = () => ({ clients: Object.fromEntries(CRM25.map(x => [x, {}])), debtors: new Map(), instClients: new Map(), orders: new Map(), meta: {} });
 D.test('25.12 real chat: a new client is never written to a look-alike of the CRM', () => {
   const R = (q: string, h: any = {}, known: string[] = []) => M.ciResolve(db25(), q, known, h), A = { region: 'Andijon', soft: true };
-  for (const [q, name] of [['Nurillo зелёный мост', 'Andijon Nurillo zelyoniy most'], ['Seul servis Faxriddin', 'Andijon Seul servis Faxriddin'], ['Fayzullo Andijon', 'Andijon Fayzullo'], ['Файзулло андижон клиент', 'Andijon Fayzullo'], ['Orif hojaka zelyoniy most', 'Andijon Orif hojaka zelyoniy most'], ['Xusniddin Shukrona', 'Andijon Xusniddin Shukrona']]) {
+  for (const [q, name] of [['Nurillo зелёный мост', 'Andijon Nurillo zelyoniy most'], ['Seul servis Faxriddin', 'Andijon Seul servis Faxriddin'], ['Fayzullo Andijon', 'Andijon Fayzullo'], ['Файзулло андижон клиент', 'Andijon Fayzullo'], ['Orif hojaka zelyoniy most', 'Andijon Orif hojaka zelyoniy most'], ['Xusniddin Shukrona', 'Andijon Xusniddin Shukrona'], ['Abdullo piyozpoya андижон', 'Andijon Abdullo piyozpoya']]) {
     const r = R(q, A); eq([r.name, r.is_new], [name, true], q);
   }
   eq(R('Seul servis Faxriddin').name, 'Seul servis Faxriddin', 'no trip → as said'); eq(R('Seul servis Faxriddin').similar, ['Quvasoy Fahriddin'], 'the look-alike is only mentioned');
@@ -3717,10 +3717,10 @@ D.test('25.12 real chat: a new client is never written to a look-alike of the CR
   eq(R('Quvasoy Fahriddin', { region: 'Andijon' }).crm, 'Quvasoy Fahriddin', 'the town he names wins over the trip');
   eq(R('DD Oil', A).crm, 'Andijon DD Oil'); assert(R('Fozil').candidates?.length === 2, 'several → asked');
   eq(R('Nurillo', A, ['Andijon Nurillo zelyoniy most']).name, 'Andijon Nurillo zelyoniy most', 'later by the first name');
-  for (const t of ['5 чи клиент\nSeul servis', '3 klient \nNurillo', '[фото 6] 4 чи клиент', 'yangi mijoz Ali']) assert(M.CI_NEW.test(t), t);
+  for (const t of ['5 чи клиент\nSeul servis', '3 klient \nNurillo', '[фото 6] 4 чи клиент', 'yangi mijoz Ali', 'Следующий клиент \nAbdullo piyozpoya андижон']) assert(M.CI_NEW.test(t), t);
   assert(!M.CI_NEW.test('клиент Фозилхон 5 та олди'), 'not new');
   for (const t of ["Farg'ona Ziyodillo Motorist: эмас нурилло зеленый мост Андижон тогирлаб кой", 'Seul servis Faxriddin Андижон\nСан кувасой фархриддин деб йозибсан тогирлаб кой', "bu to'g'rila", "to'girlab qo'y", 'не тот клиент']) assert(M.CI_WRONG.test(t), t);
-  for (const t of ['2 чи клиент\nMashxurbek zelyoniy most', 'Файзулло андижон клиент\nRowe билан 3000$ дан шартномаси бор\nклас А клиент']) assert(M.clientCaption(t), t);
+  for (const t of ['Следующий клиент\nAbdullo piyozpoya андижон\nКлас B\nКунига 10 та мошина киради', '2 чи клиент\nMashxurbek zelyoniy most', 'Файзулло андижон клиент\nRowe билан 3000$ дан шартномаси бор\nклас А клиент']) assert(M.clientCaption(t), t);
   for (const t of ['qara', 'bu klientda nima bor?', 'Расход обед 50000', 'прайс клиента сохрани']) assert(!M.clientCaption(t, true), t);
 });
 

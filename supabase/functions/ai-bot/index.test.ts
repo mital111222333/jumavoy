@@ -3701,3 +3701,62 @@ D.test('24.12 voice and answers from the real chats: Charon, no service lines al
   for (const t of ['Fozilxonning qarzi qancha?', 'ovozli xabar qani?']) assert(!M.hearAsk(t), t);
   fresh();
 });
+
+// ───── 25.12: the Andijon trip — new clients went to old clients of other towns ─────
+const CRM25 = ["Farg'ona Ziyodillo Motorist", 'Quvasoy Fahriddin', 'Andijon DD Oil', "Farg'ona Xusniddin", 'Namangan Orifjon Fura Pitak', "Marg'ilon Doniyorbek", "Farg'ona Fozilxon", 'Uychi Foziljon'];
+const db25 = () => ({ clients: Object.fromEntries(CRM25.map(x => [x, {}])), debtors: new Map(), instClients: new Map(), orders: new Map(), meta: {} });
+D.test('25.12 real chat: a new client is never written to a look-alike of the CRM', () => {
+  const R = (q: string, h: any = {}, known: string[] = []) => M.ciResolve(db25(), q, known, h), A = { region: 'Andijon', soft: true };
+  for (const [q, name] of [['Nurillo зелёный мост', 'Andijon Nurillo zelyoniy most'], ['Seul servis Faxriddin', 'Andijon Seul servis Faxriddin'], ['Fayzullo Andijon', 'Andijon Fayzullo'], ['Файзулло андижон клиент', 'Andijon Fayzullo'], ['Orif hojaka zelyoniy most', 'Andijon Orif hojaka zelyoniy most'], ['Xusniddin Shukrona', 'Andijon Xusniddin Shukrona'], ['Abdullo piyozpoya андижон', 'Andijon Abdullo piyozpoya']]) {
+    const r = R(q, A); eq([r.name, r.is_new], [name, true], q);
+  }
+  eq(R('Seul servis Faxriddin').name, 'Seul servis Faxriddin', 'no trip → as said'); eq(R('Seul servis Faxriddin').similar, ['Quvasoy Fahriddin'], 'the look-alike is only mentioned');
+  eq(R('Faxriddin').crm, 'Quvasoy Fahriddin', 'one name, one such client → him'); eq(R('Xusniddin aka').crm, "Farg'ona Xusniddin", '«aka» is not a name');
+  assert(R('Faxriddin', { region: 'Andijon' }).candidates?.includes('Quvasoy Fahriddin'), 'said in Andijon without «new» → asked');
+  eq(R('Faxriddin', { region: 'Andijon', isNew: true }).name, 'Andijon Faxriddin', '«5-klient Faxriddin» in Andijon → new');
+  eq(R('Quvasoy Fahriddin', { region: 'Andijon' }).crm, 'Quvasoy Fahriddin', 'the town he names wins over the trip');
+  eq(R('DD Oil', A).crm, 'Andijon DD Oil'); assert(R('Fozil').candidates?.length === 2, 'several → asked');
+  eq(R('Nurillo', A, ['Andijon Nurillo zelyoniy most']).name, 'Andijon Nurillo zelyoniy most', 'later by the first name');
+  for (const t of ['5 чи клиент\nSeul servis', '3 klient \nNurillo', '[фото 6] 4 чи клиент', 'yangi mijoz Ali', 'Следующий клиент \nAbdullo piyozpoya андижон']) assert(M.CI_NEW.test(t), t);
+  assert(!M.CI_NEW.test('клиент Фозилхон 5 та олди'), 'not new');
+  for (const t of ["Farg'ona Ziyodillo Motorist: эмас нурилло зеленый мост Андижон тогирлаб кой", 'Seul servis Faxriddin Андижон\nСан кувасой фархриддин деб йозибсан тогирлаб кой', "bu to'g'rila", "to'girlab qo'y", 'не тот клиент']) assert(M.CI_WRONG.test(t), t);
+  for (const t of ['Следующий клиент\nAbdullo piyozpoya андижон\nКлас B\nКунига 10 та мошина киради', '2 чи клиент\nMashxurbek zelyoniy most', 'Файзулло андижон клиент\nRowe билан 3000$ дан шартномаси бор\nклас А клиент']) assert(M.clientCaption(t), t);
+  for (const t of ['qara', 'bu klientda nima bor?', 'Расход обед 50000', 'прайс клиента сохрани']) assert(!M.clientCaption(t, true), t);
+});
+
+D.test('25.12 real chat: an album = one answer, its brands go to the client; «эмас … тогирлаб кой» really moves the rows', async () => {
+  D.env.set('ALBUM_MS', '30');
+  const clean = () => { DB.ai_client_info.length = 0; for (let i = DB.ai_messages.length - 1; i >= 0; i--) if (/^(trips|cilast|cishelf|media):/.test(DB.ai_messages[i].tools || '') || DB.ai_messages[i].chat_id === 111) DB.ai_messages.splice(i, 1); };
+  clean(); DB.ai_notebook.length = 0;
+  DB.ai_messages.push({ id: 880001, chat_id: -1, role: 'model', tools: 'trips:111', text: JSON.stringify({ seq: 1, list: [{ id: 1, from: ago(1), to: null, cities: [{ day: ago(1), id: 1, city: 'Андижан' }], out: [] }] }), created_at: new Date().toISOString() });
+  for (let i = 1; i <= 6; i++) FILES['al' + i] = new Uint8Array([0xff, 0xd8, 0xff, i]);
+  let looks = 0;
+  const shelf = { kind: 'shelf', brands: [{ brand: 'Rowe', items: ['Essential 5W-30'] }, { brand: 'Shell', items: ['Helix Ultra 5W-30', 'Helix ECO'] }, { brand: 'ROWE', items: ['Synth 0W-20'] }], text: 'Seul servis' };
+  GEM = (b: any) => { if (b.generationConfig?.responseMimeType) { looks++; eq(b.contents[0].parts.filter((p: any) => p.inlineData).length, 6, 'all six photos in one look'); return say(JSON.stringify(shelf)); }
+    return call('client_info_add', { client: 'Small Shop Faxriddin', facts: [{ category: 'preference', subject: 'toifa', detail: 'A klass' }] }); };
+  SENT.length = 0;
+  await Promise.all([1, 2, 3, 4, 5, 6].map(i => tgPost({ message_id: 700 + i, media_group_id: 'g1', photo: [{ file_id: 'al' + i }], ...(i === 1 ? { caption: '4 чи клиент\nSmall Shop Faxriddin\nКлас А клиент' } : {}) })));
+  eq(looks, 1, 'one look'); eq(sentTexts().filter((t: string) => t.includes('🗂')).length, 1, 'one answer: ' + sentTexts().join('|'));
+  const rows = DB.ai_client_info; eq([...new Set(rows.map((r: any) => r.client))], ['Andijon Small Shop Faxriddin'], 'the new client, named with the region');
+  eq(rows.filter((r: any) => r.category === 'oil').map((r: any) => r.subject + ': ' + r.detail), ['Rowe: Essential 5W-30, Synth 0W-20', 'Shell: Helix Ultra 5W-30, Helix ECO'], 'brands');
+  assert(rows.some((r: any) => r.category === 'supplier' && /Rowe, Shell/.test(r.detail)), 'works with'); eq(DB.ai_notebook.length, 0, 'no loose notebook pages');
+  eq(DB.ai_messages.filter((r: any) => /^media:/.test(r.tools || '') && /Faxriddin/.test(JSON.parse(r.text).d)).length, 6, 'every photo is found by the client');
+
+  // the wrong client → the AI only SAYS it is fixed → the function is forced, only these rows move
+  DB.ai_client_info.push({ id: 990001, chat_id: 111, owner_id: 'u1', source: 'bot', client: 'Andijon Small Shop Faxriddin', crm_client: null, category: 'note', subject: '', party: '', detail: 'старая запись', side: '', replaced_by: null, created_at: '2026-11-01T10:00:00Z' });
+  let forced = 0;
+  GEM = (b: any) => { if (b.toolConfig) { forced++; eq(b.toolConfig.functionCallingConfig.allowedFunctionNames, ['client_info_move'], 'forced'); return call('client_info_move', { to: 'Нурилло зеленый мост Андижон' }); } return say("To'g'riladim, Said aka!"); };
+  await tgPost({ text: 'Small Shop Faxriddin эмас нурилло зеленый мост Андижон тогирлаб кой' });
+  eq(forced, 1, 'forced once: ' + lastText()); assert(lastText().includes("ko'chirildi") && lastText().includes('Andijon Nurillo zeleniy most'), lastText());
+  eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Small Shop Faxriddin').map((r: any) => r.id), [990001], 'older rows stay');
+  eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Nurillo zeleniy most').length, 4, 'moved');
+
+  // photos with no words and no client just before → asked whose, then the name takes them
+  for (let i = DB.ai_messages.length - 1; i >= 0; i--) if (/^cilast:/.test(DB.ai_messages[i].tools || '')) DB.ai_messages.splice(i, 1);
+  GEM = (b: any) => b.generationConfig?.responseMimeType ? say(JSON.stringify(shelf)) : call('client_info_add', { client: 'Orif hojaka', new_client: true, facts: [] });
+  await Promise.all([1, 2].map(i => tgPost({ message_id: 720 + i, media_group_id: 'g2', photo: [{ file_id: 'al' + i }] })));
+  assert(/Bu qaysi mijoz/.test(lastText()), lastText());
+  await tgPost({ text: '4 chi klient Orif hojaka' });
+  eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Orif hojaka' && r.category === 'oil').length, 2, 'the waiting photos: ' + lastText());
+  clean(); D.env.delete('ALBUM_MS'); GEM = () => say('ok');
+});

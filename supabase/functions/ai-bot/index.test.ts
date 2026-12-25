@@ -3758,5 +3758,13 @@ D.test('25.12 real chat: an album = one answer, its brands go to the client; «�
   assert(/Bu qaysi mijoz/.test(lastText()), lastText());
   await tgPost({ text: '4 chi klient Orif hojaka' });
   eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Orif hojaka' && r.category === 'oil').length, 2, 'the waiting photos: ' + lastText());
+  // Supabase stopped the work → the tick finishes it by itself, without looking at the photos again; the third failure is said
+  eq(DB.ai_messages.filter((r: any) => /^pjob:/.test(r.tools || '')).length, 0, 'no jobs left');
+  const job = (o: any) => { DB.ai_messages.push({ id: 880100 + o.tries, chat_id: -1, role: 'model', tools: 'pjob:111:9' + o.tries, text: JSON.stringify({ chat: 111, text: '6 chi klient\nBegzod moy', next: '', at: Date.now() - 80e3, seen: true, shelf: { ...shelf, brands: shelf.brands.slice(0, 2) }, shots: [{ id: 0, f: 'al1', mid: 9, c: '', m: {} }], ...o }), created_at: new Date().toISOString() }); };
+  let looked = 0; GEM = (b: any) => { if (b.generationConfig?.responseMimeType) looked++; eq(b.toolConfig?.functionCallingConfig?.allowedFunctionNames, ['client_info_add'], 'written at the first step'); return call('client_info_add', { client: 'Begzod moy', facts: [] }); };
+  job({ tries: 1 }); eq(await M.photoLeftovers(), 1); eq(looked, 0, 'the photos are not read twice');
+  eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Begzod moy' && r.category === 'oil').length, 2, lastText());
+  job({ tries: 3 }); eq(await M.photoLeftovers(), 0); assert(/qayta yuboring/.test(lastText()), lastText());
+  eq(DB.ai_messages.filter((r: any) => /^pjob:/.test(r.tools || '')).length, 0, 'closed');
   clean(); D.env.delete('ALBUM_MS'); GEM = () => say('ok');
 });

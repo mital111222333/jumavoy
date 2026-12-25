@@ -8955,6 +8955,7 @@ async function tick() {
   } else if (probe?.v?.text) { await kvDelId(probe.id).catch(() => {}); await tts(String(probe.v.text)).then(() => { res.tts_probe = 1; }).catch(e => console.warn('tts probe', (e as Error).message)); }
   const lost = await voiceLeftovers().catch(e => { console.warn('voice left', (e as Error).message); return 0; }); if (lost) res.voice_lost = lost;
   const again = await photoLeftovers().catch(e => { console.warn('photo left', (e as Error).message); return 0; }); if (again) res.photos_again = again;
+  const busy = again || (await kvList('pjob:').catch(() => [])).length > 0; // photos are being read: leave them the CPU
   // 1) reminders that are due. The row is claimed by a conditional update first, so two overlapping ticks never send it twice
   const nowIso = new Date().toISOString();
   const due = await sb(`ai_reminders?sent_at=is.null&due_at=lte.${q(nowIso)}&order=due_at&limit=25`);
@@ -8979,7 +8980,7 @@ async function tick() {
   const L = localParts(), chats = CFG.allowed().map(Number).filter(Boolean);
   // warm data: from 6:00 to 23:59 the CRM data is kept fresh here, so the first question after a pause is answered at once
   // instead of first reading ~4 MB from GitHub (WARM_DATA=off switches it off)
-  if (env('WARM_DATA') !== 'off' && L.h >= 6 && (!DBC || Date.now() - DBC.at > 8 * 60e3)) {
+  if (env('WARM_DATA') !== 'off' && !busy && L.h >= 6 && (!DBC || Date.now() - DBC.at > 8 * 60e3)) {
     const tw = Date.now(); await refreshDB().then(() => { res.warm = Date.now() - tw; }).catch(e => console.warn('warm data', (e as Error).message));
   }
   if (!chats.length) return res;
@@ -9193,9 +9194,11 @@ export async function voiceLeftovers() {
 // fresh limit; it starts at once, while the text is being sent. false = could not hand it over → it is made here as before
 const voicePend = (chatId: number, text: string) => sbOn() ? kvPut(`voice_pend:${chatId}:${Date.now()}`, { chat: chatId, text: text.slice(0, 3000), at: Date.now() }).catch(() => 0) : Promise.resolve(0);
 // a request of the function to itself: heavy work gets a fresh CPU limit. false = not handed over, do it here
-async function selfPost(kind: string, body: any): Promise<boolean> {
+async function selfPost(kind: string, body: any, far = false): Promise<boolean> {
   if (!(globalThis as any).EdgeRuntime?.waitUntil || !env('SUPABASE_URL') || !CFG.secret()) return false;
-  const region = env('SB_REGION');
+  // the same region may give it to the SAME worker (12:11: the tick had just loaded the CRM there, and both hit the limit) — another
+  // region is another worker for sure
+  const region = far ? env('PHOTO_REGION', 'ap-northeast-1') : env('SB_REGION');
   try {
     const r = await fetchT(`${env('SUPABASE_URL')}/functions/v1/ai-bot?${kind}=1${region ? '&forceFunctionRegion=' + region : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-mital-cron': CFG.secret() }, body: JSON.stringify(body) }, 8000);
     await r.body?.cancel().catch(() => {});
@@ -9689,7 +9692,7 @@ const KIND_OK: Record<string, string[]> = { photo: ['photo'], document: ['docume
 type PhotoJob = { chat: number; text: string; next: string; shots: Shot[]; at: number; tries: number; echo?: number; shelf?: Shelf | null; seen?: boolean };
 async function photosStart(j: Omit<PhotoJob, 'at' | 'tries'>) {
   const id = await kvPut(`pjob:${j.chat}:${j.shots[0].mid}`, { ...j, at: Date.now(), tries: 0 });
-  if (!await selfPost('photos', { id })) await photosRun(id);
+  if (!await selfPost('photos', { id }, true)) await photosRun(id);
 }
 export async function photosRun(id: number) {
   const [row] = await sb(`ai_messages?id=eq.${id}&chat_id=eq.${KV_CHAT}&select=id,text`) || []; if (!row) return;
@@ -9749,7 +9752,7 @@ export async function photoLeftovers() {
       continue;
     }
     console.warn('photos: running a stopped one again', x.key); k++;
-    if (!await selfPost('photos', { id: x.id })) await photosRun(x.id);
+    if (!await selfPost('photos', { id: x.id }, true)) await photosRun(x.id);
   }
   return k;
 }

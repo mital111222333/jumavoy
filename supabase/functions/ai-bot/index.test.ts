@@ -71,7 +71,7 @@ const XLSX = await zip({
 const FILES: Record<string, Uint8Array> = { docx1: DOCX, xlsx1: XLSX };
 
 // ───── mini PostgREST ─────
-const DB: Record<string, any[]> = { ai_messages: [], ai_memory: [], ai_reminders: [], ai_notebook: [], ai_events: [], ai_usage: [], ai_ledger: [], ai_client_info: [], workspaces: [], ai_outbox: [], crm_inbox: [], workspace_secrets: [{ owner_id: 'u1', data: { tg: { token: 'CRMT' } } }] };
+const DB: Record<string, any[]> = { ai_messages: [], ai_memory: [], ai_reminders: [], ai_notebook: [], ai_events: [], ai_usage: [], ai_ledger: [], ai_client_info: [], kb_photos: [], workspaces: [], ai_outbox: [], crm_inbox: [], workspace_secrets: [{ owner_id: 'u1', data: { tg: { token: 'CRMT' } } }] };
 // the CRM workspace in Supabase Storage (newer than the GitHub copy): the same state plus one client that only it has,
 // and AG1's chat with the CRM bot (ext.tg.chats — the token itself is in workspace_secrets)
 const WS_FILE = await gz({ app: 'mitalcrm', savedAt: new Date(Date.now() + 1000).toISOString(), state: { ...crm.state, ext: { ...crm.state.ext, tg: { chats: { [AG1]: { id: 555 } } } }, ag: { ...crm.state.ag, clients: { ...crm.state.ag.clients, 'Workspace Only': { agent: AG2 } } } } });
@@ -141,6 +141,7 @@ function postgrest(url: URL, method: string, body: any, prefer: string) {
 }
 
 // ───── Telegram + Gemini recorders ─────
+const STORED: string[] = []; // photos put into the bucket kb-photos
 const SENT: { method: string; body: any; bot?: string }[] = [];
 const sentTexts = () => SENT.filter(s => s.method === 'sendMessage').map(s => s.body.text);
 let GEM: (body: any, url?: any) => any = () => say('ok');
@@ -160,6 +161,7 @@ function say(text: string) { return { candidates: [{ content: { role: 'model', p
     if (GH[path]) return new Response(JSON.stringify(GH[path]));
     return new Response('nf', { status: 404 });
   }
+  if (url.pathname.startsWith('/storage/v1/object/kb-photos/')) { STORED.push(url.pathname); return new Response('{}'); }
   if (url.host === 'api.telegram.org') {
     if (url.pathname.startsWith('/file/')) return new Response(FILES[url.pathname.split('/').pop()!].slice());
     const methodName = url.pathname.split('/').pop()!;
@@ -3726,7 +3728,7 @@ D.test('25.12 real chat: a new client is never written to a look-alike of the CR
 
 D.test('25.12 real chat: an album = one answer, its brands go to the client; «эмас … тогирлаб кой» really moves the rows', async () => {
   D.env.set('ALBUM_MS', '30');
-  const clean = () => { DB.ai_client_info.length = 0; for (let i = DB.ai_messages.length - 1; i >= 0; i--) if (/^(trips|cilast|cishelf|media):/.test(DB.ai_messages[i].tools || '') || DB.ai_messages[i].chat_id === 111) DB.ai_messages.splice(i, 1); };
+  const clean = () => { DB.ai_client_info.length = 0; DB.kb_photos.length = 0; STORED.length = 0; for (let i = DB.ai_messages.length - 1; i >= 0; i--) if (/^(trips|cilast|cishelf|media):/.test(DB.ai_messages[i].tools || '') || DB.ai_messages[i].chat_id === 111) DB.ai_messages.splice(i, 1); };
   clean(); DB.ai_notebook.length = 0;
   DB.ai_messages.push({ id: 880001, chat_id: -1, role: 'model', tools: 'trips:111', text: JSON.stringify({ seq: 1, list: [{ id: 1, from: ago(1), to: null, cities: [{ day: ago(1), id: 1, city: 'Андижан' }], out: [] }] }), created_at: new Date().toISOString() });
   for (let i = 1; i <= 6; i++) FILES['al' + i] = new Uint8Array([0xff, 0xd8, 0xff, i]);
@@ -3742,6 +3744,10 @@ D.test('25.12 real chat: an album = one answer, its brands go to the client; «�
   assert(rows.some((r: any) => r.category === 'supplier' && /Rowe, Shell/.test(r.detail)), 'works with'); eq(DB.ai_notebook.length, 0, 'no loose notebook pages');
   eq(DB.ai_messages.filter((r: any) => /^media:/.test(r.tools || '') && /Faxriddin/.test(JSON.parse(r.text).d)).length, 6, 'every photo is found by the client');
 
+  eq([DB.kb_photos.length, STORED.length], [6, 6], 'six photos in the dossier'); eq(DB.kb_photos.every((r: any) => r.client === 'Andijon Small Shop Faxriddin' && r.owner_id === 'u1' && /^u1\/\d{4}-\d\d\/.+\.jpg$/.test(r.path)), true, JSON.stringify(DB.kb_photos[0]));
+  assert(DB.kb_photos.some((r: any) => /КЛас|Клас А/.test(r.caption)) && /(foto|досье CRM): \+6/.test(sentTexts().join()), 'caption, answer');
+  eq((await M.photosKeep('u1', 'Andijon Small Shop Faxriddin', null, ['al1', 'al2'])).length, 0, 'the same photos are not added twice');
+
   // the wrong client → the AI only SAYS it is fixed → the function is forced, only these rows move
   DB.ai_client_info.push({ id: 990001, chat_id: 111, owner_id: 'u1', source: 'bot', client: 'Andijon Small Shop Faxriddin', crm_client: null, category: 'note', subject: '', party: '', detail: 'старая запись', side: '', replaced_by: null, created_at: '2026-11-01T10:00:00Z' });
   let forced = 0;
@@ -3750,6 +3756,8 @@ D.test('25.12 real chat: an album = one answer, its brands go to the client; «�
   eq(forced, 1, 'forced once: ' + lastText()); assert(lastText().includes("ko'chirildi") && lastText().includes('Andijon Nurillo zeleniy most'), lastText());
   eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Small Shop Faxriddin').map((r: any) => r.id), [990001], 'older rows stay');
   eq(DB.ai_client_info.filter((r: any) => r.client === 'Andijon Nurillo zeleniy most').length, 4, 'moved');
+
+  eq(DB.kb_photos.filter((r: any) => r.client === 'Andijon Nurillo zeleniy most').length, 6, 'his photos go with him');
 
   // photos with no words and no client just before → asked whose, then the name takes them
   for (let i = DB.ai_messages.length - 1; i >= 0; i--) if (/^cilast:/.test(DB.ai_messages[i].tools || '')) DB.ai_messages.splice(i, 1);

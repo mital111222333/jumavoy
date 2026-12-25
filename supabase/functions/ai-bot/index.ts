@@ -563,14 +563,14 @@ async function ciHint(ctx: any, isNew: boolean): Promise<CiHint> {
 /** the city he is in now by the open business trip («Андижан»), '' — no trip */
 async function tripHere(chatId: number) { const t = (await tripStore(chatId)).list.find(x => x.from <= todayStr() && todayStr() <= tripEnd(x)); return t ? tripCities(t).at(-1) || '' : ''; }
 // the last client written down and the rows of that answer: «bu Ziyodillo emas, Nurillo» moves exactly these
-type CiLast = { at: number; client: string; ids: number[] };
+type CiLast = { at: number; client: string; ids: number[]; photos?: number[] };
 async function ciLast(chatId: number): Promise<CiLast | null> { return sbOn() ? (await kvGet(`cilast:${chatId}`).catch(() => null))?.v || null : null; }
 async function kvSetKey(key: string, v: any) { const x = await kvGet(key).catch(() => null); await kvPut(key, v, x?.id || 0); }
 
 // ── photos of a client's shelf (25.12) ──
 // He photographs the shelves: every oil there = the client works with this brand. An album (up to 10 photos, the caption on one
 // of them) is read by ONE request; the brands go to the client of the caption by the code, so no photo is lost.
-export type Shelf = { kind: string; brands: { brand: string; items: string[] }[]; text: string; mids?: number[] };
+export type Shelf = { kind: string; brands: { brand: string; items: string[] }[]; text: string; files?: string[] };
 export function parseShelf(raw: string): Shelf | null {
   try {
     const o = JSON.parse(String(raw).slice(String(raw).indexOf('{'), String(raw).lastIndexOf('}') + 1)), by = new Map<string, { brand: string; items: string[] }>();
@@ -595,6 +595,26 @@ async function seeShelf(photos: string[]): Promise<Shelf | null> {
   const d = await gemini({ contents: [{ role: 'user', parts: [...imgs.map(b => ({ inlineData: { mimeType: 'image/jpeg', data: b64(b) } })), { text: SHELF_PROMPT }] }],
     generationConfig: { temperature: 0, responseMimeType: 'application/json' } }, CFG.model()); // the smart model kept him waiting 25 s and gave nothing (25.12)
   return parseShelf((d.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join(''));
+}
+// 📷 the photos themselves go to the client's dossier in the CRM («База клиентов» → 📷 Фото): kb_photos + the private bucket kb-photos.
+// The name of the file is the hash of its bytes, so the same photo sent again (or a job run twice) is not added twice
+export async function photosKeep(owner: string, client: string, crm: string | null, files: string[], caption = ''): Promise<number[]> {
+  if (!owner || !client || !files.length) return [];
+  const have: string[] = ((await sb(`kb_photos?owner_id=eq.${owner}&client=eq.${q(client)}&select=path&limit=1000`)) || []).map((r: any) => String(r.path)), day = todayStr();
+  const one = async (f: string, i: number): Promise<number> => {
+    try {
+      const buf = await tgDownload(f, 3e6);
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf as BufferSource))].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+      if (have.some(x => x.includes(hash))) return 0;
+      const path = `${owner}/${day.slice(0, 7)}/${day}-${hash}.jpg`;
+      const up = await fetchT(`${CFG.sbUrl()}/storage/v1/object/kb-photos/${path}`, { method: 'POST', headers: { apikey: CFG.sbKey(), Authorization: 'Bearer ' + CFG.sbKey(), 'Content-Type': 'image/jpeg', 'x-upsert': 'true' }, body: buf as BodyInit }, 30000);
+      if (!up.ok) { console.warn('client photo: upload', up.status, redact(await up.text().catch(() => '')).slice(0, 200)); return 0; }
+      await up.body?.cancel().catch(() => {});
+      const [r] = await sb('kb_photos', { method: 'POST', prefer: 'return=representation', body: { owner_id: owner, kind: 'client', client, crm_client: crm, path, caption: i ? '' : caption.slice(0, 300), source: 'bot', day } });
+      return n(r?.id);
+    } catch (e) { console.warn('client photo', redact((e as Error).message)); return 0; }
+  };
+  return (await Promise.all(files.slice(0, 10).map(one))).filter(Boolean);
 }
 export function shelfFacts(sh: Shelf | null | undefined, facts: any[]) {
   if (!sh?.brands?.length) return [];
@@ -3266,7 +3286,9 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const c = ciResolve(db, a.client, [...new Set(rows.map((r: any) => r.client as string))], await ciHint(ctx, !!a.new_client));
       if (c.error) { if (ctx.media?.shelf?.brands?.length) await kvSetKey(`cishelf:${ctx.chatId}`, { at: Date.now(), shelf: ctx.media.shelf }).catch(() => null); return c; } // the brands wait for the right name
       if (!facts.length) facts.push(ciFact({ category: 'note', detail: shelf?.text || 'Foto bor' }));
-      if (ctx.media?.shelf) ctx.media.shelf = { ...ctx.media.shelf, brands: [] }; // two clients in one caption: the photos go to the first
+      const pics: string[] = shelf?.files || ctx.media?.files || (/^image\//.test(ctx.media?.mime || '') && ctx.media?.file_id ? [ctx.media.file_id] : []);
+      if (ctx.media) ctx.media.files = [];
+      if (ctx.media?.shelf) ctx.media.shelf = { ...ctx.media.shelf, brands: [], files: [] }; // two clients in one caption: the photos go to the first
       else if (wait) await kvDelId(wait.id).catch(() => null);
       const crm = c.crm !== undefined ? c.crm : rows.find((r: any) => r.client === c.name && r.crm_client)?.crm_client || null;
       for (const f of facts) { // the same product / firm said in other letters keeps the spelling it already has in the base
@@ -3284,9 +3306,10 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
         if (old.length) { await sb(`ai_client_info?${ciScope(ctx.chatId, db)}&id=in.(${old.join(',')})`, { method: 'PATCH', body: { replaced_by: s.id } }); replaced += old.length; }
       }
       const total = rows.filter((r: any) => r.client === c.name).length + saved.length - replaced;
+      const photos = await photosKeep(ciOwner(db), c.name, crm, pics, String(ctx.qText || '').replace(/^\[[^\]]*\]\s*/, '').replace(/\s+/g, ' ')).catch(e => { console.warn('client photos', redact((e as Error).message)); return [] as number[]; });
       const l0 = await ciLast(ctx.chatId), same = l0 && l0.client === c.name && Date.now() - l0.at < 15 * 60e3 ? l0.ids : [];
-      await kvSetKey(`cilast:${ctx.chatId}`, { at: Date.now(), client: c.name, ids: [...same, ...saved.map((r: any) => r.id)].slice(-80) }).catch(e => console.warn('cilast', (e as Error).message));
-      return { client: c.name, similar: c.similar, in_crm: !!crm, new_client: !crm || undefined, photo_brands: shelf?.brands.length || undefined, saved: saved.map((r: any) => ({ category: r.category, ...ciOut(r) })), replaced, client_facts: total, link: CI.v2 ? ciLink(c.name) : undefined };
+      await kvSetKey(`cilast:${ctx.chatId}`, { at: Date.now(), client: c.name, ids: [...same, ...saved.map((r: any) => r.id)].slice(-80), photos: [...(same.length ? l0!.photos || [] : []), ...photos] }).catch(e => console.warn('cilast', (e as Error).message));
+      return { client: c.name, similar: c.similar, in_crm: !!crm, new_client: !crm || undefined, photo_brands: shelf?.brands.length || undefined, photos: photos.length || undefined, saved: saved.map((r: any) => ({ category: r.category, ...ciOut(r) })), replaced, client_facts: total, link: CI.v2 ? ciLink(c.name) : undefined };
     },
   },
   client_info: {
@@ -3436,10 +3459,12 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const crm = c.crm !== undefined ? c.crm : rows.find((r: any) => r.client === c.name && r.crm_client)?.crm_client || null, ids = pick.map((r: any) => r.id);
       const moved = await sb(`ai_client_info?${ciScope(ctx.chatId, db)}&id=in.(${ids.join(',')})`, { method: 'PATCH', prefer: 'return=representation', body: { client: c.name, crm_client: crm } });
       if (!moved?.length) return { error: 'Не получилось перенести записи' };
+      const ow = ciOwner(db), pf = a.all ? `client=eq.${q(from)}&source=eq.bot` : fromLast && last!.photos?.length ? `id=in.(${last!.photos.join(',')})` : '';
+      const pm = ow && pf ? await sb(`kb_photos?owner_id=eq.${ow}&${pf}`, { method: 'PATCH', prefer: 'return=representation', body: { client: c.name, crm_client: crm } }).catch(e => { console.warn('move photos', redact((e as Error).message)); return []; }) : []; // his photos go with him
       const back = rows.filter((r: any) => r.client === from && r.replaced_by && ids.includes(r.replaced_by) && !ids.includes(r.id)).map((r: any) => r.id);
       if (back.length) await sb(`ai_client_info?${ciScope(ctx.chatId, db)}&id=in.(${back.join(',')})`, { method: 'PATCH', body: { replaced_by: null } }); // his real rows come back
-      await kvSetKey(`cilast:${ctx.chatId}`, { at: Date.now(), client: c.name, ids }).catch(() => null);
-      return { from, client: c.name, new_client: !crm || undefined, similar: c.similar, moved: moved.length, saved: moved.map((r: any) => ({ category: r.category, ...ciOut(r) })), link: CI.v2 ? ciLink(c.name) : undefined };
+      await kvSetKey(`cilast:${ctx.chatId}`, { at: Date.now(), client: c.name, ids, photos: (pm || []).map((r: any) => r.id) }).catch(() => null);
+      return { from, client: c.name, new_client: !crm || undefined, similar: c.similar, moved: moved.length, photos: pm?.length || undefined, saved: moved.map((r: any) => ({ category: r.category, ...ciOut(r) })), link: CI.v2 ? ciLink(c.name) : undefined };
     },
   },
   client_info_delete: {
@@ -6519,10 +6544,10 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
   // 25.12: written by the code — the translation request could change names of clients and brands
   client_info_add: r => r.error ? '⚠️ ' + r.error : `🗂 Mijozlar bazasiga yozdim — ${r.client}${r.new_client ? ' (yangi mijoz)' : ''}:\n`
     + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40)
-    + (r.replaced ? `\n♻️ Yangilangan eski yozuvlar: ${r.replaced}` : '') + `\nMijoz haqida jami: ${r.client_facts} · /baza ${r.client}` + (r.link ? `\n🖥 CRM: ${r.link}` : '')
+    + (r.replaced ? `\n♻️ Yangilangan eski yozuvlar: ${r.replaced}` : '') + (r.photos ? `\n📷 CRM dosyesiga foto: +${r.photos}` : '') + `\nMijoz haqida jami: ${r.client_facts} · /baza ${r.client}` + (r.link ? `\n🖥 CRM: ${r.link}` : '')
     + (r.similar?.length ? `\nℹ️ CRMda o'xshashi bor: ${r.similar.join(', ')}. O'sha bo'lsa ayting — ko'chiraman.` : ''),
   client_info_move: r => r.error ? '⚠️ ' + r.error : `✅ To'g'riladim: ${r.moved} ta yozuv «${r.from}» dan «${r.client}» ga ko'chirildi${r.new_client ? ' (yangi mijoz)' : ''}:\n`
-    + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40) + (r.link ? `\n🖥 CRM: ${r.link}` : ''),
+    + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40) + (r.photos ? `\n📷 +${r.photos} foto` : '') + (r.link ? `\n🖥 CRM: ${r.link}` : ''),
   // 18.12: «O'zingni to'g'ringda tushuntirib ber» got the long Russian list, «Nima yangi funksiyalar?» got «xizmatdman!»
   bot_help: () => HELP_UZ,
   checklist: r => checkHead(r),
@@ -6740,12 +6765,12 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     if (r.error) return '⚠️ ' + r.error;
     return `🗂 Записал в базу клиентов — ${r.client}${r.new_client ? ' (в CRM такого клиента нет — записал как нового)' : ''}:\n`
       + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40)
-      + (r.replaced ? `\n♻️ Обновлено прежних записей: ${r.replaced} (старые остались в истории)` : '')
+      + (r.replaced ? `\n♻️ Обновлено прежних записей: ${r.replaced} (старые остались в истории)` : '') + (r.photos ? `\n📷 Фото в досье CRM: +${r.photos}` : '')
       + `\nВсего о клиенте: ${r.client_facts} · /baza ${r.client}` + (r.link ? `\n🖥 В CRM: ${r.link}` : '')
       + (r.similar?.length ? `\nℹ️ Похожий в CRM: ${r.similar.join(', ')}. Если это он — скажите, перенесу.` : '');
   },
   client_info_move: r => r.error ? '⚠️ ' + r.error : `✅ Перенёс записей: ${r.moved} — от «${r.from}» к «${r.client}»${r.new_client ? ' (новый клиент)' : ''}:\n`
-    + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40) + (r.link ? `\n🖥 В CRM: ${r.link}` : ''),
+    + lines(r.saved, (x: any) => `• ${CI_CATS[x.category].split(' ')[0]} #${x.id} ${ciLine(x)}`, 40) + (r.photos ? `\n📷 +${r.photos} foto` : '') + (r.link ? `\n🖥 В CRM: ${r.link}` : ''),
   client_info: r => {
     if (r.error) return '⚠️ ' + r.error;
     const sect = (o: any, withClient: boolean, max: number) => Object.keys(CI_CATS).filter(k => o[CI_KEY[k]]?.length)
@@ -8029,7 +8054,7 @@ export const hearAsk = (q: string) => /(ovoz|овоз)\S*[\s\S]{0,25}(eshit|эш
 const HEAR_NOTE = 'ЗАМЕТКА БОТА (пишет бот, не пользователь): он хочет просто ПОСЛУШАТЬ твой голос. Ответь на его языке 2–3 живыми, тёплыми, разными по длине фразами: пошути по-доброму, скажи что-то приятное или интересное о дне, о деле, о масле. НЕ упоминай поезд, поездку, напоминания, время и задачи — ты о них уже говорил. Функции не вызывай, ничего не обещай.';
 const SHELF_TOOLS = new Set(['client_info_add', 'client_info_move', 'reminder_add', 'task_add', 'remember']); // photos of a client: write him down, nothing else
 const asksBackCi = (t: string) => /\?\s*$/.test(String(t || '').trim());
-export async function ask(db: any, chatId: number, userParts: any[], qText: string, media?: { file_id: string; mime: string; shelf?: Shelf | null }, app: boolean | 'calls' = false, progress?: (s: string) => void, convP?: Promise<string>) {
+export async function ask(db: any, chatId: number, userParts: any[], qText: string, media?: { file_id: string; mime: string; shelf?: Shelf | null; files?: string[] }, app: boolean | 'calls' = false, progress?: (s: string) => void, convP?: Promise<string>) {
   const actions: any[] = []; // things to do on the phone (phone_action) — the app does them after the answer
   const [hist, mem, skills, brain, conv, life] = await Promise.all([getHistory(chatId), memoryOf(chatId), skillsOf(chatId), brainSafe(chatId),
     (convP || convContext(chatId, qText)).catch(e => { console.warn('memory block', redact((e as Error).message)); return ''; }),
@@ -9691,7 +9716,7 @@ const KIND_OK: Record<string, string[]> = { photo: ['photo'], document: ['docume
 // ── the photos of a client: read, written down, answered (25.12) ──
 // A kv row «pjob:…» is kept until the answer is out. The work runs in a request of its OWN (?photos=1) with a fresh CPU limit; if
 // Supabase stops it («💭 Думаю…» for ever), the every-minute tick runs it again from where it was — at most three times, then he is told
-type PhotoJob = { chat: number; text: string; next: string; shots: Shot[]; at: number; tries: number; echo?: number; shelf?: Shelf | null; seen?: boolean };
+type PhotoJob = { chat: number; text: string; next: string; shots: Shot[]; at: number; tries: number; echo?: number; shelf?: Shelf | null; seen?: boolean; silent?: boolean; store?: { owner: string; client: string; crm?: string | null } }; // silent / store: put in by hand, for photos sent before (nothing is written to him)
 async function photosStart(j: Omit<PhotoJob, 'at' | 'tries'>) {
   const id = await kvPut(`pjob:${j.chat}:${j.shots[0].mid}`, { ...j, at: Date.now(), tries: 0 });
   if (!await selfPost('photos', { id }, true)) await photosRun(id);
@@ -9702,15 +9727,18 @@ export async function photosRun(id: number) {
   const keep = () => kvPut('', j, id);
   j.tries++; j.at = Date.now(); await keep();
   const stage = async (t: string) => {
+    if (j.silent || j.store) return;
     if (j.echo) return void await tg('editMessageText', { chat_id: chatId, message_id: j.echo, text: t }).catch(() => null);
     const r = await tg('sendMessage', { chat_id: chatId, text: t }).catch(() => null); j.echo = n(r?.result?.message_id);
   };
-  const out = async (t: string) => { if (!(j.echo && await editInto(chatId, j.echo, t))) await say(chatId, t); await kvDelId(id).catch(() => null); };
+  const out = async (t: string) => { if (!j.silent && !(j.echo && await editInto(chatId, j.echo, t))) await say(chatId, t); await kvDelId(id).catch(() => null); };
   const t0 = Date.now();
   try {
+    if (j.store) { const l = await photosKeep(j.store.owner, j.store.client, j.store.crm || null, j.shots.map(x => x.f), j.text); await kvDelId(id); console.log('photos kept', l.length, 'of', k); return; }
     if (!j.seen) {
       await stage(`📸 ${k} ta rasm — brendlarni o'qiyapman…`);
       j.shelf = await seeShelf(j.shots.map(x => x.f)).catch(e => { console.warn('shelf', redact((e as Error).message)); return null; });
+      if (j.shelf) j.shelf.files = j.shots.map(x => x.f);
       j.seen = true; await keep();
     }
     const t1 = Date.now(), sh = j.shelf, store = !!sh && (sh.kind === 'shelf' || sh.kind === 'shop');
@@ -9725,7 +9753,7 @@ export async function photosRun(id: number) {
         for (const x of j.shots) { const r = await nbFile(chatId, null, { file_id: x.f }).catch(e => '⚠️ ' + redact((e as Error).message)); l.push(r.split('\n').find(z => z.startsWith('📚')) || r.split('\n')[0]); await shotsNote([x], l.at(-1)!); }
         t = l.join('\n') + '\nТеперь спрашивайте по ним. Список: /nb'; used = 'notebook_add';
       }
-      await remember(chatId, `[фото ${k}] (прислал без вопроса)`, t, used).catch(() => {});
+      if (!j.silent) await remember(chatId, `[фото ${k}] (прислал без вопроса)`, t, used).catch(() => {});
       return void await out(t);
     }
     // with a caption: the AI only reads the words, the brands are added by the code. A paper, or unread photos → the AI looks itself
@@ -9733,7 +9761,7 @@ export async function photosRun(id: number) {
     await stage(shelf ? `✍️ ${shelf.brands.length} ta brend topdim, mijozga yozyapman…` : '✍️ Yozyapman…');
     const parts: any[] = shelf ? [{ text: `${text}\n\n(ЗАМЕТКА БОТА, не слова пользователя: он прислал ${shots.length} фото этого клиента. Бренды на полках: ${shelf.brands.map(b => b.brand).join(', ') || 'не видно'}${shelf.text ? `. Ещё видно: ${shelf.text}` : ''}. Вызови client_info_add: client — имя из подписи ТОЧНО как написано, facts — только то, что сказано в подписи (класс, объём, договор, телефон…), можно пустой список; бренды с фото бот добавит сам. save_photo не нужен.)` }]
       : [...(await Promise.all(shots.slice(0, 10).map(x => filePart(null, { file_id: x.f }).catch(() => null)))).filter(Boolean), { text }];
-    const res = await ask(await lightDB(), chatId, parts, `[фото${k > 1 ? ' ' + k : ''}] ${text}`, { file_id: shots[0].f, mime: 'image/jpeg', ...(shelf ? { shelf } : {}) }, false, undefined, shelf ? Promise.resolve('') : undefined);
+    const res = await ask(await lightDB(), chatId, parts, `[фото${k > 1 ? ' ' + k : ''}] ${text}`, { file_id: shots[0].f, mime: 'image/jpeg', files: shots.map(x => x.f), ...(shelf ? { shelf } : {}) }, false, undefined, shelf ? Promise.resolve('') : undefined);
     const t = fixScripts(res.text);
     await shotsNote(shots, `${text} → ${shownText(t).slice(0, 300)}`);
     await usageSettled();

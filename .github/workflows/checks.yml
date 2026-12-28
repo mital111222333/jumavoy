@@ -21,6 +21,15 @@ jobs:
       - name: JUMAVOY for the team — tests
         working-directory: supabase/functions/team-bot
         run: deno test -A index.test.ts academy.test.ts
+  client-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+      - name: JUMAVOY for clients — tests
+        working-directory: supabase/functions/client-bot
+        run: deno test -A index.test.ts
   # JUMAVOY goes live by itself: after the bot tests pass on main, the function is deployed to Supabase.
   # Needs the repository secret SUPABASE_ACCESS_TOKEN (supabase.com → Account → Access Tokens); without it the step is skipped.
   deploy-bot:
@@ -52,4 +61,19 @@ jobs:
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "SUPABASE_ACCESS_TOKEN is not set — skipping deploy"; exit 0; fi
           npx -y supabase@latest functions deploy team-bot --remote=oxchgcfyzszemqlvdjjr --no-verify-jwt --use-api --yes
+  # the clients' JUMAVOY (client-bot): does nothing until the secret CLIENT_TG_TOKEN exists
+  deploy-client-bot:
+    needs: client-bot
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: deploy client-bot
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "SUPABASE_ACCESS_TOKEN is not set — skipping deploy"; exit 0; fi
+          npx -y supabase@latest functions deploy client-bot --remote=oxchgcfyzszemqlvdjjr --no-verify-jwt --use-api --yes
   # account management (Пользователи): type check, then live on main the same way as the bots (it checks the caller's login itself)

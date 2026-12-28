@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MITAL</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+/* MITAL for clients — the Mini App of client-bot. The hero is a dipstick: how much of the debt is overdue, near, later. */
+:root{--bg:#edf0f2;--card:#fff;--ink:#12181c;--mut:#68747c;--line:#e1e6e9;--oil:#f0a30a;--oil2:#ffce57;--red:#d43c2c;--green:#17855a;--soft:#f5f7f8;--hero:#141b20;--r:20px;
+  --sb:max(env(safe-area-inset-bottom),var(--tg-safe-area-inset-bottom,0px))}
+html.dark{--bg:#0b0f12;--card:#161d22;--ink:#eef3f5;--mut:#93a1a9;--line:#263037;--red:#ff7565;--green:#4fcf98;--soft:#1d262c;--hero:#1a2329}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.42 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding:12px 14px calc(92px + var(--sb));max-width:640px;margin:auto;overflow-wrap:anywhere}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--oil);outline-offset:2px}
+h1,h2,p{margin:0} h2{font-size:18px;font-weight:700;margin:24px 2px 10px}
+.mut{color:var(--mut);font-size:14px}.num{font-variant-numeric:tabular-nums;white-space:nowrap}.red{color:var(--red)}.green{color:var(--green)}
+.card{background:var(--card);border-radius:var(--r);padding:16px}
+.card+.card{margin-top:10px}
+.row{display:flex;align-items:center;gap:12px;justify-content:space-between}.row>.g{flex:1;min-width:0}
+.btn{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:15px;padding:0 18px;font-weight:650;width:100%;background:var(--soft);text-align:center}
+.btn.main{background:var(--oil);color:#1b1300}.btn.no{color:var(--red)}.btn[disabled]{opacity:.45}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.shops{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 12px;padding:0 14px;scrollbar-width:none}.shops::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:40px;border-radius:20px;padding:0 15px;background:var(--card);font-weight:600;font-size:15px}.chip.on{background:var(--ink);color:var(--bg)}
+.hero{background:var(--hero);color:#fff;border-radius:26px;padding:20px 20px 18px;position:relative;overflow:hidden}
+.hero .mut{color:#a9b6bd}.hero .sum{font-size:42px;font-weight:750;letter-spacing:-.025em;line-height:1.1;margin:4px 0 2px}
+.stick{display:flex;height:16px;border-radius:8px;background:#2c373e;margin:18px 0 12px;overflow:hidden;gap:2px}
+.stick i{display:block;min-width:7px}.stick .l{background:#ff6552}.stick .n{background:linear-gradient(90deg,var(--oil),var(--oil2))}.stick .f{background:#56646c}
+.keys{display:grid;gap:7px}.keys div{display:flex;justify-content:space-between;gap:10px;font-size:15px}.keys b{font-weight:650}
+.keys span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:9px;background:var(--c)}
+.ask{border:2px solid var(--oil)}.ask .big{font-size:28px;font-weight:750;letter-spacing:-.02em;margin:4px 0}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.quick .btn{background:var(--card)}
+.list{background:var(--card);border-radius:var(--r);overflow:hidden}
+.li{display:flex;gap:12px;justify-content:space-between;align-items:center;width:100%;padding:14px 16px;border-top:1px solid var(--line);min-height:60px}.li:first-child{border-top:0}
+.li b{font-weight:650}.li .r{text-align:right}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + var(--sb));display:grid;grid-template-columns:repeat(5,1fr);z-index:5}
+.tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;color:var(--mut);padding:6px 2px;border-radius:12px;position:relative}
+.tabs button.on{color:var(--ink)}.tabs svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.tabs .on svg{stroke:var(--oil)}
+.dot{position:absolute;top:3px;left:calc(50% + 8px);min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;text-align:center;padding:0 5px}html.dark .dot{color:#1b0502}
+.sheet{position:fixed;inset:0;background:var(--bg);z-index:20;overflow:auto;padding:14px 14px calc(28px + var(--sb));animation:up .22s ease-out}.sheet .in{max-width:612px;margin:auto}
+@keyframes up{from{transform:translateY(24px);opacity:0}}
+.sheet header{display:flex;gap:10px;align-items:center;margin-bottom:14px}.sheet h1{font-size:21px;flex:1}.x{width:44px;height:44px;border-radius:22px;background:var(--card);display:grid;place-items:center;font-size:20px}
+label{display:block;font-size:14px;color:var(--mut);margin:16px 2px 6px}
+input,textarea,select{width:100%;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:13px 14px;font-size:17px;color:var(--ink)}textarea{min-height:92px;resize:vertical}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}.seg button{min-height:46px;border-radius:13px;background:var(--card);text-align:center;font-weight:600;font-size:15px;border:1.5px solid transparent;padding:0 6px}.seg .on{border-color:var(--oil)}
+.item{padding:13px 16px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between}.item:first-child{border-top:0}
+.prod{display:flex;gap:12px;align-items:center;padding:13px 16px;border-top:1px solid var(--line)}.prod:first-child{border-top:0}.prod .g{flex:1;min-width:0}
+.step{display:flex;align-items:center;background:var(--soft);border-radius:13px}.step button{width:42px;height:44px;font-size:22px;text-align:center}.step input{width:46px;border:0;background:none;padding:0;text-align:center;font-weight:650;height:44px;border-radius:0}
+.cart{position:fixed;width:auto;left:14px;right:14px;bottom:calc(78px + var(--sb));z-index:6;max-width:612px;margin:auto;box-shadow:0 8px 24px rgba(0,0,0,.22);justify-content:space-between}
+.promo img{width:100%;display:block;border-radius:var(--r) var(--r) 0 0}.promo{padding:0;overflow:hidden}.promo div{padding:14px 16px}
+.msg{max-width:84%;padding:10px 14px;border-radius:18px;background:var(--card);margin:6px 0;width:fit-content;white-space:pre-wrap}.msg.me{margin-left:auto;background:var(--oil);color:#1b1300;border-bottom-right-radius:6px}.msg.boss{border-bottom-left-radius:6px}.msg small{display:block;opacity:.65;font-size:12px;margin-top:3px}
+.empty{text-align:center;padding:44px 24px;color:var(--mut)}.view{background:var(--oil);color:#1b1300;border-radius:14px;padding:10px 14px;margin-bottom:12px;font-size:14px;font-weight:600}
+.toast{position:fixed;left:20px;right:20px;bottom:calc(96px + var(--sb));z-index:40;background:var(--ink);color:var(--bg);border-radius:14px;padding:13px 16px;text-align:center;max-width:560px;margin:auto}
+@media(prefers-reduced-motion:reduce){.sheet{animation:none}}
+</style>
+</head>
+<body>
+<main id="m"><div class="empty">Yuklanmoqda…</div></main>
+<nav class="tabs" id="tabs" hidden></nav>
+<script>
+'use strict';
+const API = 'https://oxchgcfyzszemqlvdjjr.supabase.co/functions/v1/client-bot?api=app';
+const TG = window.Telegram && Telegram.WebApp, $ = (s, e = document) => e.querySelector(s), M = $('#m');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sp = s => s.replace(/\B(?=(\d{3})+$)/g, ' ');
+const usd = v => { const [a, b] = Math.abs(Number(v) || 0).toFixed(2).split('.'); return '$' + sp(a) + (b === '00' ? '' : '.' + b); };
+const uzs = v => sp(String(Math.round(v))) + " so'm", cash = (v, c) => c === 'UZS' ? uzs(v) : usd(v);
+const MON = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const dm = d => { const [y, m, x] = String(d).slice(0, 10).split('-'); return `${+x}-${MON[m - 1]}` + (y !== S.day?.slice(0, 4) ? ` ${y}` : ''); };
+const days = d => Math.round((Date.parse(d) - Date.parse(S.day)) / 864e5);
+const when = d => { const k = days(d); return k === 0 ? 'bugun' : k === 1 ? 'ertaga' : k > 1 ? `${k} kundan keyin` : `${-k} kun o'tdi`; };
+const nb = s => esc(s).replace(/(\dW)-(\d)/gi, '$1\u2011$2');
+const S = { tab: 'home', shop: 0, cart: {}, brand: '', q: '', day: '' };
+let as = '';
+const buzz = k => { try { k ? TG.HapticFeedback.notificationOccurred(k) : TG.HapticFeedback.selectionChanged(); } catch { /* old Telegram */ } };
+const ERR = { auth: 'Ilovani botdagi tugma orqali qayta oching.', many: "Juda ko'p yuborildi. Birozdan keyin urinib ko'ring.", view: "Ko'rish rejimi: hech narsa yuborilmaydi.", lost: "Telefon raqamingiz bazada o'zgargan. Botda raqamingizni qayta yuboring.", sum: 'Summani yozing.' };
+async function api(act, body = {}) {
+  let r; const c = new AbortController(), t = setTimeout(() => c.abort(), 40000);
+  try { r = await fetch(API, { method: 'POST', body: JSON.stringify({ init: TG?.initData || '', act, as, ...body }), signal: c.signal }); } catch { throw new Error("Internet yo'q. Qayta urinib ko'ring."); } finally { clearTimeout(t); }
+  const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.text || ERR[j.error] || "Xatolik. Birozdan keyin urinib ko'ring."); return j;
+}
+function toast(t) { document.querySelectorAll('.toast').forEach(x => x.remove()); const e = document.createElement('div'); e.className = 'toast'; e.setAttribute('role', 'status'); e.textContent = t; document.body.append(e); setTimeout(() => e.remove(), 3600); }
+async function busy(b, f) { if (b.disabled) return; b.disabled = true; try { return await f(); } catch (e) { buzz('error'); toast(e.message); } finally { b.disabled = false; } }
+
+const IC = { home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z', inv: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', price: 'M7 8h10l1 12H6zM9 8V6a3 3 0 0 1 6 0v2', promo: 'M4 10h16v10H4zM3 7h18v3H3zM12 7v13M12 7s-1-4-4-4-2 4 4 4zm0 0s1-4 4-4 2 4-4 4z', talk: 'M4 5h16v11H9l-5 4z' };
+const TAB = [['home', 'Asosiy'], ['inv', 'Nakladnoy'], ['price', 'Buyurtma'], ['promo', 'Aksiya'], ['talk', 'Aloqa']];
+const cur = () => S.shops[S.shop] || S.shops[0];
+const waits = s => (s.pays || []).filter(p => p.st === 'wait');
+function tabs() {
+  const n = S.shops.reduce((k, s) => k + waits(s).length, 0), T = $('#tabs'); T.hidden = false;
+  T.innerHTML = TAB.map(([k, t]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}" ${S.tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[k]}"/></svg>${t}${k === 'home' && n ? `<span class="dot">${n}</span>` : ''}</button>`).join('');
+  T.querySelectorAll('button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; buzz(); draw(); scrollTo(0, 0); });
+}
+const chips = () => S.shops.length < 2 ? '' : `<div class="shops">${S.shops.map((s, i) => `<button class="chip ${i === S.shop ? 'on' : ''}" data-shop="${i}">${esc(s.client)}</button>`).join('')}</div>`;
+function draw() {
+  tabs(); const s = cur();
+  M.innerHTML = (S.view ? '<div class="view">👁 Ko\'rish rejimi. Mijozga hech narsa yuborilmaydi.</div>' : '') + (['home', 'inv'].includes(S.tab) ? chips() : '') + (s.lost && ['home', 'inv'].includes(S.tab) ? `<div class="empty">${ERR.lost}</div>` : PAGE[S.tab](s));
+  M.querySelectorAll('[data-shop]').forEach(b => b.onclick = () => { S.shop = +b.dataset.shop; draw(); });
+  BIND[S.tab]?.(s);
+}
+const partsT = p => p.length > 1 || p[0]?.uzs ? p.map(x => x.uzs ? uzs(x.uzs) : usd(x.usd)).join(' + ') : '';
+const PST = { ok: ['green', 'tasdiqlangan'], wait: ['', 'javobingiz kutilmoqda'], bad: ['red', 'tekshirilmoqda'], changed: ['red', 'tekshirilmoqda'], closed: ['green', 'tekshirildi'] };
+const PAGE = {
+  home(s) {
+    const debt = Math.max(0, s.debt), near = s.next.filter(x => days(x.d) <= 7).reduce((k, x) => k + x.s, 0), late = Math.min(s.late, debt), far = Math.max(0, debt - late - near), w = waits(s);
+    const at = new Date(s.at), tm = isNaN(at) ? '' : at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tashkent' }), ad = isNaN(at) ? '' : at.toLocaleDateString('sv', { timeZone: 'Asia/Tashkent' });
+    return `${w.map(p => `<section class="card ask" style="margin-bottom:12px"><p class="mut">To'lovingiz kiritildi, summa to'g'rimi?</p><p class="big num">${usd(p.usd)}</p>${partsT(p.parts) ? `<p class="num">${partsT(p.parts)}</p>` : ''}<p class="mut">${dm(p.at)}, ${p.at.slice(11)}${p.agent ? `. Qabul qilgan: ${esc(p.agent)}` : ''}</p>
+        <div class="btns"><button class="btn main" data-yes="${p.rid}">Ha, to'g'ri</button><button class="btn no" data-no="${p.rid}">Yo'q</button></div></section>`).join('')}
+      <section class="hero"><p class="mut">${s.debt < -0.5 ? 'Avansingiz' : 'Umumiy qarz'}</p><p class="sum num">${debt > 0.5 || s.debt < -0.5 ? usd(s.debt) : "Qarz yo'q"}</p><p class="mut">${esc(s.client)}</p>
+        ${debt > 0.5 ? `<div class="stick" aria-hidden="true">${late ? `<i class="l" style="flex:${late}"></i>` : ''}${near ? `<i class="n" style="flex:${near}"></i>` : ''}${far > 0.5 ? `<i class="f" style="flex:${far}"></i>` : ''}</div>
+        <div class="keys">${late ? `<div><span style="--c:#ff6552">Muddati o'tgan</span><b class="num">${usd(late)}</b></div>` : ''}${near ? `<div><span style="--c:var(--oil)">7 kun ichida</span><b class="num">${usd(near)}</b></div>` : ''}${far > 0.5 ? `<div><span style="--c:#56646c">Keyinroq</span><b class="num">${usd(far)}</b></div>` : ''}</div>` : ''}</section>
+      <div class="quick"><button class="btn" id="paid">To'lov qildim</button><button class="btn" data-go="price">Buyurtma berish</button></div>
+      ${s.promise ? `<p class="mut" style="margin:12px 4px 0">Kelishilgan to'lov kuni: ${dm(s.promise)}</p>` : ''}
+      ${s.claims.length ? `<h2>Siz aytgan to'lovlar</h2><div class="list">${s.claims.map(c => `<div class="li"><div><b class="num">${c.amount === null ? "Summa yo'q" : cash(c.amount, c.cur)}</b><p class="mut">Bazaga tushishini kutyapmiz</p></div></div>`).join('')}</div>` : ''}
+      ${s.next.length ? `<h2>To'lov kunlari</h2><div class="list">${s.next.map(x => `<div class="li"><div><b>${dm(x.d)}</b><p class="mut">${when(x.d)}</p></div><b class="num">${usd(x.s)}</b></div>`).join('')}</div>` : ''}
+      <h2>To'lovlaringiz</h2>${s.pays.length ? `<div class="list">${s.pays.slice(0, S.allPays ? 200 : 6).map(p => `<div class="li"><div class="g"><b>${dm(p.at)}</b><p class="mut">${esc(p.agent)}${PST[p.st] ? `${p.agent ? ', ' : ''}<span class="${PST[p.st][0]}">${PST[p.st][1]}</span>` : ''}</p></div><div class="r"><b class="num">${usd(p.usd)}</b>${p.parts.some(x => x.uzs) ? `<p class="mut num">${partsT(p.parts)}</p>` : ''}</div></div>`).join('')}${s.pays.length > 6 && !S.allPays ? '<button class="li" id="allp"><b>Hammasini ko\'rsatish</b></button>' : ''}</div>` : `<div class="card mut">${s.lastPay ? `Oxirgi to'lov: ${dm(s.lastPay)}` : "Hozircha to'lov yo'q."}</div>`}
+      <p class="mut" style="text-align:center;margin-top:18px">Ma'lumot: ${ad ? dm(ad) : ''} ${tm}</p>`;
+  },
+  inv(s) {
+    const open = s.orders.filter(o => o.left > 0.5), paid = s.orders.filter(o => o.left <= 0.5);
+    const li = o => `<button class="li" data-inv="${esc(o.id)}"><div class="g"><b>№${esc(o.id)}</b><p class="mut">${dm(o.d)}${o.left > 0.5 && o.due ? `, <span class="${days(o.due) < 0 ? 'red' : ''}">to'lov: ${dm(o.due)}</span>` : ''}</p></div><div class="r"><b class="num">${usd(o.s)}</b><p class="mut num">${o.left > 0.5 ? `qoldi ${usd(o.left)}` : "to'langan"}</p></div></button>`;
+    return !s.orders.length ? '<div class="empty">Nakladnoylar hali yo\'q.</div>' : `${open.length ? `<h2 style="margin-top:6px">To'lanmagan</h2><div class="list">${open.map(li).join('')}</div>` : ''}${paid.length ? `<h2>To'langan</h2><div class="list">${paid.map(li).join('')}</div>` : ''}`;
+  },
+  price() {
+    const brands = [...new Set(S.price.map(p => p.brand))]; if (!S.brand) S.brand = brands[0];
+    return `<div class="shops" style="margin-top:2px">${brands.map(b => `<button class="chip ${S.brand === b ? 'on' : ''}" data-b="${esc(b)}">${esc(b)}</button>`).join('')}</div><input id="q" type="search" placeholder="Qidirish: 5W-30, ATF, Nexia" aria-label="Qidirish" value="${esc(S.q)}"><div id="pl"></div><div id="ct"></div>`;
+  },
+  promo() { return S.promos.length ? S.promos.map(p => `<article class="card promo">${p.image ? `<img src="${esc(p.image)}" alt="${esc(p.title || 'Aksiya')}" loading="lazy">` : ''}${p.title || p.text || p.until ? `<div>${p.title ? `<b style="font-size:18px">${esc(p.title)}</b>` : ''}${p.text ? `<p style="white-space:pre-wrap;margin-top:4px">${esc(p.text)}</p>` : ''}${p.until ? `<p class="mut" style="margin-top:6px">${dm(p.until)} gacha</p>` : ''}</div>` : ''}</article>`).join('') : '<div class="empty">Hozircha aksiya yo\'q. Yangisi chiqsa, xabar beramiz.</div>'; },
+  talk() {
+    return `<div class="card" style="margin-bottom:12px"><b>Rahbar bilan aloqa</b><p class="mut">Xabaringizni agent ko'rmaydi. Javob shu yerga va botga keladi.</p></div>
+      <div id="th">${S.talk.map(x => `<div class="msg ${x.who === 'client' ? 'me' : 'boss'}">${esc(x.text)}<small>${x.kind === 'complaint' ? 'Shikoyat, ' : ''}${new Date(x.created_at).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tashkent' })}</small></div>`).join('')}</div>
+      <div class="seg" style="margin:16px 0 8px"><button data-k="msg" class="${S.kind !== 'complaint' ? 'on' : ''}">Savol</button><button data-k="complaint" class="${S.kind === 'complaint' ? 'on' : ''}">Shikoyat</button></div>
+      <textarea id="tx" maxlength="2000" aria-label="Xabar" placeholder="${S.kind === 'complaint' ? "Nima bo'ldi? Batafsil yozing" : 'Savolingizni yozing'}">${esc(S.draft || '')}</textarea><button class="btn main" id="snd" style="margin-top:10px">Yuborish</button>`;
+  },
+};
+const BIND = {
+  home(s) {
+    M.querySelectorAll('[data-yes]').forEach(b => b.onclick = () => busy(b, async () => { await api('receipt', { id: +b.dataset.yes, yes: true }); buzz('success'); toast("Rahmat, to'lov tasdiqlandi"); await load(); }));
+    M.querySelectorAll('[data-no]').forEach(b => b.onclick = () => sumSheet(s, +b.dataset.no));
+    $('#paid').onclick = () => sumSheet(s, 0);
+    M.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.tab = b.dataset.go; draw(); scrollTo(0, 0); });
+    const a = $('#allp'); if (a) a.onclick = () => { S.allPays = true; draw(); };
+  },
+  inv() { M.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => openInv(b.dataset.inv, b)); },
+  price() {
+    M.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { S.brand = b.dataset.b; S.q = ''; draw(); });
+    $('#q').oninput = e => { S.q = e.target.value; goods(); }; goods();
+  },
+  talk() {
+    M.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { S.draft = $('#tx').value; S.kind = b.dataset.k; draw(); });
+    $('#snd').onclick = e => busy(e.target, async () => { const text = $('#tx').value.trim(); if (!text) return toast('Xabar yozing'); const r = await api('talk', { text, kind: S.kind === 'complaint' ? 'complaint' : 'msg' }); S.talk = r.talk; S.draft = ''; S.kind = 'msg'; buzz('success'); draw(); toast('Rahbarga yuborildi'); });
+  },
+};
+// ── goods and the basket
+const cartN = () => Object.values(S.cart).filter(q => q > 0).length, cartSum = () => Object.entries(S.cart).reduce((k, [id, q]) => k + S.price[id].price * q, 0);
+const stepOf = p => p.pack === '1 dona' ? 10 : p.box > 1 ? p.box : 1;
+function stepper(p) { return `<div class="step"><button data-m="${p.id}" aria-label="Kamaytirish">−</button><input inputmode="numeric" data-q="${p.id}" value="${S.cart[p.id] || 0}" aria-label="Soni"><button data-p="${p.id}" aria-label="Ko'paytirish">+</button></div>`; }
+function goods() {
+  const nz = s => s.toLowerCase().replace(/[\s-]/g, ''), q = nz(S.q), L = S.price.filter(p => q ? nz(p.name + p.spec + p.group).includes(q) : p.brand === S.brand), g = [...new Set(L.map(p => p.group))];
+  $('#pl').innerHTML = L.length ? g.map(x => `<h2>${esc(x)}</h2><div class="list">${L.filter(p => p.group === x).map(p => `<div class="prod"><div class="g"><b>${nb(p.name)}</b><p class="mut">${esc(p.spec)}</p><p class="num"><b>${usd(p.price)}</b> <span class="mut">${esc(p.pack)}${p.box > 1 ? `, karobkada ${p.box}` : ''}</span></p></div>${stepper(p)}</div>`).join('')}</div>`).join('') + '<p class="mut" style="margin:14px 4px 70px">Umumiy prays narxi. Chegirmangiz nakladnoyda hisoblanadi.</p>' : '<div class="empty">Bunday mahsulot topilmadi.</div>';
+  steps($('#pl'), bar); bar();
+}
+function steps(el, after) {
+  const set = (id, v) => { v = Math.max(0, Math.min(99999, Math.trunc(v) || 0)); if (v) S.cart[id] = v; else delete S.cart[id]; el.querySelectorAll(`[data-q="${id}"]`).forEach(i => i.value = v); after(); };
+  el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { buzz(); set(b.dataset.p, (S.cart[b.dataset.p] || 0) + stepOf(S.price[b.dataset.p])); });
+  el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { buzz(); set(b.dataset.m, (S.cart[b.dataset.m] || 0) - stepOf(S.price[b.dataset.m])); });
+  el.querySelectorAll('[data-q]').forEach(i => { i.onfocus = () => i.select(); i.onchange = () => set(i.dataset.q, +i.value); });
+}
+function bar() { const c = $('#ct'); if (!c) return; const n = cartN(); c.innerHTML = n ? `<button class="btn main cart"><span>Savat: ${n} xil</span><span class="num">${usd(cartSum())}</span></button>` : ''; if (n) c.firstChild.onclick = cartSheet; }
+// ── sheets
+const stack = [];
+function sheet(title, html) {
+  const e = document.createElement('div'); e.className = 'sheet'; e.setAttribute('role', 'dialog'); e.setAttribute('aria-label', title);
+  e.innerHTML = `<div class="in"><header><h1>${esc(title)}</h1><button class="x" aria-label="Yopish">✕</button></header>${html}</div>`;
+  document.body.append(e); document.body.style.overflow = 'hidden';
+  e.close = () => { e.remove(); stack.splice(stack.indexOf(e), 1); if (!stack.length) { document.body.style.overflow = ''; try { TG.BackButton.hide(); } catch { /* */ } } };
+  $('.x', e).onclick = e.close; stack.push(e); try { TG.BackButton.show(); } catch { /* */ } return e;
+}
+try { TG.BackButton.onClick(() => stack[stack.length - 1]?.close()); } catch { /* old Telegram */ }
+function shopPick(s) { return S.shops.length > 1 ? `<label for="sh">Do'kon</label><select id="sh">${S.shops.filter(x => !x.lost).map(x => `<option value="${x.link}" ${x === s ? 'selected' : ''}>${esc(x.client)}</option>`).join('')}</select>` : ''; }
+function sumSheet(s, rid) {
+  const p = rid ? s.pays.find(x => x.rid === rid) : null; let c = 'USD', w = 'agent';
+  const e = sheet(rid ? 'Aslida qancha bergansiz?' : "To'lov qildim", `${p ? `<div class="card">Bazaga kiritilgan: <b class="num">${usd(p.usd)}</b>${partsT(p.parts) ? ` <span class="mut">(${partsT(p.parts)})</span>` : ''}</div>` : shopPick(s)}
+    <label for="sm">Summa</label><input id="sm" inputmode="decimal" autocomplete="off" placeholder="500"><div class="seg" style="margin-top:8px"><button data-c="USD" class="on">Dollar</button><button data-c="UZS">So'm</button></div>
+    ${rid ? '' : `<label>Kimga berdingiz?</label><div class="seg"><button data-w="agent" class="on">Agentga</button><button data-w="boss">Rahbarga</button><button data-w="card">Karta, hisob</button></div>`}
+    <label for="nt">Izoh (shart emas)</label><textarea id="nt" maxlength="500"></textarea><button class="btn main" id="go" style="margin-top:14px">Yuborish</button><p class="mut" style="margin:12px 4px">${rid ? "Xabar to'g'ridan-to'g'ri rahbarga boradi. Agent buni ko'rmaydi." : "To'lov bazaga tushganda summani solishtiramiz va sizga xabar beramiz."}</p>`);
+  const pick = (k, f) => e.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => { e.querySelectorAll(`[data-${k}]`).forEach(x => x.classList.toggle('on', x === b)); f(b.dataset[k]); });
+  pick('c', v => c = v); pick('w', v => w = v);
+  $('#sm', e).oninput = x => { const v = num(x.target.value); if (v >= 50000 && c === 'USD') $('[data-c=UZS]', e).click(); };
+  $('#go', e).onclick = b => busy(b.target, async () => {
+    const sum = num($('#sm', e).value); if (!(sum > 0)) throw new Error(ERR.sum); const note = $('#nt', e).value;
+    const r = await api(rid ? 'receipt' : 'paid', rid ? { id: rid, yes: false, sum, cur: c, note } : { link: +($('#sh', e)?.value || s.link), sum, cur: c, whom: w, note });
+    buzz('success'); e.close(); toast(rid ? (r.r === 'ok' ? "Summa mos, to'lov tasdiqlandi" : 'Rahbarga yuborildi, tekshiramiz') : r.r === 'matched' ? "To'lov bazada bor, tasdiqlandi" : r.r === 'dup' ? 'Bu to\'lov yozib olingan' : "Yozib oldik, bazaga tushishini kuzatamiz"); await load();
+  });
+}
+const num = t => { const x = String(t).replace(/\s/g, ''); return Number(/^\d{1,3}([.,]\d{3})+$/.test(x) ? x.replace(/[.,]/g, '') : x.replace(',', '.')) || 0; };
+async function openInv(id, b) {
+  await busy(b || {}, async () => {
+    const i = await api('invoice', { id }), late = i.parts.some(p => p.u > 0.5 && days(p.d) < 0);
+    const e = sheet(`Nakladnoy №${i.id}`, `<section class="hero"><p class="mut">${esc(i.client)}, ${dm(i.d)}</p><p class="sum num">${usd(i.s)}</p><p class="mut">${i.left > 0.5 ? `Qoldi: <b class="num" style="color:${late ? '#ff8a7b' : '#fff'}">${usd(i.left)}</b>` : "To'liq to'langan"}</p></section>
+      <h2>Mahsulotlar</h2>${i.items.length ? `<div class="list">${i.items.map(x => `<div class="item"><div><b>${nb(x.name)}</b><p class="mut num">${sp(String(x.qty))} dona${x.gift ? '' : ` × ${usd(x.price)}`}</p></div><b class="num ${x.gift ? 'green' : ''}">${x.gift ? "sovg'a" : usd(x.sum)}</b></div>`).join('')}</div>` : '<div class="card mut">Bu eski nakladnoy, mahsulotlar ro\'yxati saqlanmagan.</div>'}
+      ${i.disc || i.saved || i.promo || i.bonus || i.cond ? `<h2>Shartlar</h2><div class="card">${[i.disc ? `<div class="row"><span>Chegirma</span><b class="num green">${i.disc}%${i.saved ? `, ${usd(i.saved)}` : ''}</b></div>` : '', i.promo ? `<div class="row"><span>Aksiya bo'yicha chegirildi</span><b class="num green">${usd(i.promo)}</b></div>` : '', i.cond ? `<p>${esc(i.cond)}</p>` : '', i.bonus ? `<p class="mut" style="margin-top:8px">Bonus</p><p style="white-space:pre-wrap">${esc(i.bonus)}</p>` : ''].join('')}</div>` : ''}
+      ${i.parts.length ? `<h2>Qachon to'lanadi</h2><div class="list">${i.parts.map(p => `<div class="li"><div><b>${dm(p.d)}</b><p class="mut">${p.u <= 0.5 ? "to'langan" : `<span class="${days(p.d) < 0 ? 'red' : ''}">${when(p.d)}</span>`}</p></div><div class="r"><b class="num">${usd(p.s)}</b>${p.u > 0.5 && p.u < p.s - 0.5 ? `<p class="mut num">qoldi ${usd(p.u)}</p>` : ''}</div></div>`).join('')}</div>` : i.left > 0.5 ? '<h2>Qachon to\'lanadi</h2><div class="card mut">Bu nakladnoy shartnoma bo\'yicha to\'lanadi. Kunlar "Asosiy" bo\'limida.</div>' : ''}
+      <button class="btn" id="bad" style="background:var(--card);margin-top:18px">Biror narsa noto'g'rimi? Yozing</button>`);
+    $('#bad', e).onclick = () => { e.close(); S.tab = 'talk'; S.draft = `Nakladnoy №${i.id}: `; draw(); $('#tx').focus(); };
+  });
+}
+function cartSheet() {
+  const s = cur(), ids = Object.keys(S.cart), e = sheet('Buyurtma', `<div class="list">${ids.map(id => S.price[id]).map(p => `<div class="prod"><div class="g"><b>${nb(p.name)}</b><p class="mut num">${esc(p.pack)}, ${usd(p.price)}</p></div>${stepper(p)}</div>`).join('')}</div>${shopPick(s)}<label for="on">Izoh (shart emas)</label><textarea id="on" maxlength="300" placeholder="Masalan: payshanba kuni kerak"></textarea>
+    <div class="row" style="margin:16px 4px"><span>Prays bo'yicha</span><b class="num" id="cs" style="font-size:22px"></b></div><button class="btn main" id="os">Buyurtmani yuborish</button><p class="mut" style="margin:12px 4px">Agent siz bilan bog'lanib, narx va to'lov muddatini kelishadi.</p>`);
+  const up = () => $('#cs', e).textContent = usd(cartSum()); up(); steps(e, up);
+  $('#os', e).onclick = b => busy(b.target, async () => {
+    if (!cartN()) throw new Error("Savat bo'sh"); await api('order', { link: +($('#sh', e)?.value || s.link), note: $('#on', e).value, items: Object.entries(S.cart).map(([id, qty]) => ({ name: S.price[id].name, pack: S.price[id].pack, qty })) });
+    S.cart = {}; buzz('success'); e.close(); S.tab = 'home'; draw(); toast('Buyurtma yuborildi');
+  });
+  new MutationObserver((_, o) => { if (!e.isConnected) { o.disconnect(); if (S.tab === 'price') goods(); } }).observe(document.body, { childList: true });
+}
+// ── start
+async function load() { Object.assign(S, await api('boot')); if (S.shops.length) { if (S.shop >= S.shops.length) S.shop = 0; draw(); } }
+function ownerPick() {
+  $('#tabs').hidden = true; M.innerHTML = '<h2 style="margin-top:6px">Чьё приложение посмотреть?</h2><input id="oq" type="search" placeholder="Имя клиента" aria-label="Имя клиента"><div id="ol" style="margin-top:10px"></div>';
+  const f = () => { const q = $('#oq').value.toLowerCase().replace(/[^a-z0-9]/g, ''); $('#ol').innerHTML = `<div class="list">${S.all.filter(x => x.toLowerCase().replace(/[^a-z0-9]/g, '').includes(q)).slice(0, 60).map(x => `<button class="li" data-a="${esc(x)}"><b>${esc(x)}</b></button>`).join('')}</div>`; $('#ol').querySelectorAll('[data-a]').forEach(b => b.onclick = () => busy(b, async () => { as = b.dataset.a; await load(); })); };
+  $('#oq').oninput = f; f();
+}
+(async () => {
+  try { TG.ready(); TG.expand(); TG.disableVerticalSwipes?.(); } catch { /* old Telegram */ }
+  const dark = () => { const d = TG?.colorScheme === 'dark'; document.documentElement.classList.toggle('dark', d); try { const c = d ? '#0b0f12' : '#edf0f2'; TG.setHeaderColor(c); TG.setBackgroundColor(c); } catch { /* */ } }; dark(); try { TG.onEvent('themeChanged', dark); } catch { /* */ }
+  const go = new URLSearchParams(location.search).get('to') || '';
+  if (!TG?.initData) { M.innerHTML = '<div class="empty">Bu sahifa Telegram ichida ochiladi. MITAL botiga kiring va «Ilovani ochish» tugmasini bosing.</div>'; return; }
+  if (go.startsWith('as')) as = go.slice(2);
+  const start = async () => {
+    try {
+      await load();
+      if (!S.shops.length) { if (S.all) return ownerPick(); M.innerHTML = `<div class="empty"><p>${S.waits ? "Raqamingiz tasdiqlanishi kutilmoqda. Tayyor bo'lsa, botda xabar beramiz." : 'Avval telefon raqamingizni yuboring.'}</p>${S.waits ? '' : '<button class="btn main" id="ph" style="margin-top:18px">Raqamni yuborish</button>'}</div>`;
+        const b = $('#ph'); if (b) b.onclick = () => { try { TG.requestContact(ok => { if (ok) { M.innerHTML = '<div class="empty">Tekshirilmoqda…</div>'; setTimeout(start, 3500); } }); } catch { toast('Botga qaytib, «Raqamimni yuborish» tugmasini bosing'); } }; return; }
+      if (TAB.some(t => t[0] === go)) { S.tab = go; draw(); }
+      const id = go.match(/^inv(\d+)$/); if (id) { S.tab = 'inv'; draw(); openInv(id[1]); }
+      if (S.tab === 'talk') scrollTo(0, 1e6);
+    } catch (e) { M.innerHTML = `<div class="empty"><p>${esc(e.message)}</p><button class="btn main" id="re" style="margin-top:18px">Qayta urinish</button></div>`; $('#re').onclick = () => { M.innerHTML = '<div class="empty">Yuklanmoqda…</div>'; start(); }; }
+  };
+  await start();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !stack.length && S.shops?.length && S.tab !== 'talk' && S.tab !== 'price') load().catch(() => {}); });
+})();
+</script>
+</body>
+</html>

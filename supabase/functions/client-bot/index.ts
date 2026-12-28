@@ -427,6 +427,11 @@ export async function serve(req: Request) {
     if (new URL(req.url).searchParams.get('cron')) {
       const ok = await sb('rpc/client_cron_check', { method: 'POST', body: { p: req.headers.get('x-client-cron') || '' } }).catch(() => false);
       if (ok !== true) return new Response('forbidden', { status: 403 });
+      // ?check=1 — is everything reachable: LINKO's files, the cabinets, Telegram (numbers only)
+      if (new URL(req.url).searchParams.get('check')) {
+        const D = await linko(true), [k, me, hook] = await Promise.all([known(true), tg('getMe', {}), tg('getWebhookInfo', {})]);
+        return new Response(JSON.stringify({ linko: D.at, balances: D.bal?.size ?? 0, payments: D.pays?.length ?? null, invoices: D.ledger.length, clients: k.length, bot: me.result?.username, webhook: !!hook.result?.url, hook_error: hook.result?.last_error_message || '', owner: !!ownerChat(), team: !!env('TEAM_TG_TOKEN') }));
+      }
       return new Response(await tick());
     }
     const act = new URL(req.url).searchParams.get('api');

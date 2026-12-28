@@ -217,6 +217,9 @@ T('questions and complaints: the owner only; his reply in Telegram or in the CRM
   eq((await app(1, { act: 'talk', text: 'Rahmat' })).talk.length, 3); eq((await crm({ act: 'say', chat: 1, text: 'Arzimaydi' })).ok, true); ok(/Arzimaydi/.test(to(1)));
   await msg(1, { voice: { file_id: 'f' }, message_id: 44 }); ok(sent.some(m => m.m === 'copyMessage' && m.chat_id === 900 && m.message_id === 44));
 });
+T('the app button: in the owner’s /start and next to the message field for everyone', async () => {
+  await write(900, '/start'); ok(/client\.html/.test(JSON.stringify(sent[0].reply_markup))); await M.tick(); ok(calls.some(([m, b]) => m === 'setChatMenuButton' && !b.chat_id && /client\.html/.test(b.menu_button.web_app.url)));
+});
 T('owner: looks at any client’s app, changes nothing', async () => {
   await link(); const b = await app(900, { act: 'boot' }); ok(b.all.includes('Chust Sir')); const v = await app(900, { act: 'boot', as: 'Quva Ali' }); eq([v.view, v.shops[0].debt], [true, 1300]);
   eq((await app(900, { act: 'invoice', as: 'Quva Ali', id: '77' })).items.length, 2); eq((await app(900, { act: 'talk', as: 'Quva Ali', text: 'x' })).s, 403);

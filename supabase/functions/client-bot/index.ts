@@ -17,7 +17,7 @@
 import { findPrice } from '../team-bot/price.ts';
 import { nkey } from '../_shared/agentday.ts';
 import { dm, T, usd } from './texts.ts';
-import { _resetCore, _setClock, activeLinks, addDays, agentOf, ago, type Btn, clientOf, cut, env, fetchT, ikb, type Known, known, linksOf, local, log, n, nowIso, nowMs, num, one, openApp, ownerChat, ownerSay, patch, phone9, q, redact, say, sb, setting, tg, token } from './core.ts';
+import { _resetCore, APP, _setClock, activeLinks, addDays, agentOf, ago, type Btn, clientOf, cut, env, fetchT, ikb, type Known, known, linksOf, local, log, n, nowIso, nowMs, num, one, openApp, ownerChat, ownerSay, patch, phone9, q, redact, say, sb, setting, tg, token } from './core.ts';
 import { _resetLinko, freshMin, linko, moneyOf, type Money } from './linko.ts';
 import { addClaim, answerReceipt, parseMoney, syncInvoices, syncPays } from './pays.ts';
 import { appApi, crmApi, CORS, sendCasts, toOwnerTalk } from './app.ts';
@@ -85,7 +85,7 @@ async function mayDecide(from: number, k: Known | null) {
 const tellLinked = (l: any, k: Known, who: string) => ownerSay(`🔗 Подключился клиент: ${k.client}\nТелефон: +998${l.phone}\nTelegram: ${who || '—'}\nАгент: ${k.agent}\n\nЕсли это не клиент, отключите.`, ikb([['✖️ Отключить', `lx:${l.id}`]]));
 export async function welcome(chat: number, names: string[]) {
   await say(chat, `${t.linked(names.join(', '))}`, { remove_keyboard: true });
-  await tg('setChatMenuButton', { chat_id: chat, menu_button: { type: 'web_app', text: 'MITAL', web_app: { url: env('CLIENT_APP_URL', 'https://mital111222333.github.io/jumavoy/client.html') } } });
+  await tg('setChatMenuButton', { chat_id: chat, menu_button: { type: 'web_app', text: 'MITAL', web_app: { url: APP() } } });
   return say(chat, t.menu, app());
 }
 // one shop often has two accounts in LINKO: «Quva Alisher», «Quva Alisher Spets» — that is one person
@@ -176,7 +176,7 @@ async function onMessage(m: any): Promise<unknown> {
   if (m.contact) return onContact(m, row);
   const links = await linksOf(chat);
   if (!links.length) {
-    if (isOwner) return text ? ownerView(chat, text) : say(chat, OWNER_HELP);
+    if (isOwner) return text ? ownerView(chat, text) : say(chat, OWNER_HELP, openApp('📱 Открыть приложение'));
     if (await agentOf(chat)) return say(chat, 'Assalomu alaykum! Bu bot mijozlar uchun. Mijozlaringizning buyurtmalari va toʻlov vaʼdalari shu yerga keladi: tugma bilan javob bering, mijozga xabar boradi.');
     const waits = await one(`client_links?chat_id=eq.${chat}&status=eq.pending&select=id&limit=1`);
     return say(chat, waits ? t.pending : t.hello, askPhone);
@@ -300,7 +300,7 @@ async function ownerView(chat: number, query: string) {
   return say(chat, why ? `Напоминание сейчас не ушло бы: ${why}.` : `👁 Напоминание:\n\n${remindText(k, m)}`);
 }
 async function ownerCommand(chat: number, text: string, m: any): Promise<boolean> {
-  if (text === '/start' || text === '/help') { await say(chat, OWNER_HELP, { remove_keyboard: true }); return true; }
+  if (text === '/start' || text === '/help') { await say(chat, OWNER_HELP, openApp('📱 Открыть приложение')); return true; }
   const re = n(m.reply_to_message?.message_id);
   if (re) {
     const w = await one(`client_talk?owner_msg=eq.${re}&select=*`);
@@ -398,6 +398,8 @@ async function ensureWebhook() {
   const url = `${env('SUPABASE_URL')}/functions/v1/client-bot`, info = await tg('getWebhookInfo', {});
   if (!info.ok) return;
   if (info.result?.url !== url && !(await tg('setWebhook', { url, secret_token: await webhookSecret(), allowed_updates: ['message', 'callback_query'] })).ok) return;
+  // the «MITAL» button next to the message field — in every chat of this bot, the owner's too
+  await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'MITAL', web_app: { url: APP() } } });
   HOOKED = true;
 }
 const step = async (name: string, f: () => Promise<unknown>) => { try { return `${name} ${await f() ?? 'ok'}`; } catch (e) { console.error(name, redact((e as Error).message)); return `${name} failed`; } };

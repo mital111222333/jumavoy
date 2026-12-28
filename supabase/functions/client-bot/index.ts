@@ -17,6 +17,7 @@
 import { openRows } from '../team-bot/debt.ts';
 import { findPrice, PRICE } from '../team-bot/price.ts';
 import { langOf } from '../_shared/human.ts';
+import { nkey } from '../_shared/agentday.ts';
 import { dm, type Lang, T, usd } from './texts.ts';
 
 const env = (k: string, d = '') => String((globalThis as any).Deno?.env.get(k) || '').replace(/[\s\u200b-\u200f\u2060\ufeff]+/g, ' ').trim().replace(/^["']+|["']+$/g, '') || d;
@@ -294,7 +295,7 @@ async function onMessage(m: any): Promise<unknown> {
   if (m.contact) return onContact(m, row);
   const links = await linksOf(chat);
   if (!links.length) {
-    if (isOwner) return say(chat, OWNER_HELP);
+    if (isOwner) return text ? ownerView(chat, text) : say(chat, OWNER_HELP);
     if (await agentOf(chat)) return say(chat, 'Assalomu alaykum! Mijozlaringizning soʻrovlari shu yerga keladi: buyurtma, toʻlov vaʼdasi, savollar. Tugma bilan javob bering, mijozga xabar boradi.');
     const l = text ? langOf(text) : '';
     if (l && l !== L) { L = l; await patch(`client_chats?chat_id=eq.${chat}`, { lang: L }); }
@@ -419,7 +420,29 @@ export async function sendReminder(id: number): Promise<string> {
 }
 
 // ───────────── the owner ─────────────
-const OWNER_HELP = 'Это бот для клиентов MITAL.\n\n/clients — кто подключён, включить напоминания\n/reminders — напоминания, которые ждут вашего ответа\n/test Имя клиента — посмотреть, что увидит этот клиент (ему ничего не уйдёт)';
+const OWNER_HELP = 'Это бот для клиентов MITAL.\n\n/clients — кто подключён, включить напоминания\n/reminders — напоминания, которые ждут вашего ответа\n\nЧтобы посмотреть, что увидит клиент, просто напишите его имя, например: Фозилхон Фаргона. Клиенту ничего не уйдёт.';
+// words in any order, Cyrillic or Latin, without apostrophes, the beginning of a word is enough; nothing fits whole → the closest names
+export function findNames(query: string, names: string[]): string[] {
+  const exact = names.filter(x => x === query.trim()); if (exact.length) return exact;
+  const s = nkey(query), words = s.split(' ').filter(Boolean); if (!words.length) return [];
+  const same = names.filter(x => nkey(x) === s); if (same.length) return same;
+  const pairs = (w: string) => { const t = ` ${w} `; return new Set([...t].slice(1).map((c, i) => t[i] + c)); };
+  const like = (w: string, x: string) => { if (x.startsWith(w)) return 1; const p = pairs(w), r = pairs(x); return w.length > 3 && 2 * [...p].filter(v => r.has(v)).length / (p.size + r.size) > 0.6 ? 0.8 : 0; };
+  const rows = names.map(x => { const own = nkey(x).split(' '); return { x, s: words.reduce((t, w) => t + Math.max(...own.map(o => like(w, o))), 0) / words.length }; });
+  const all = rows.filter(r => r.s === 1), near = all.length ? all : rows.filter(r => r.s >= 0.75);
+  return (near.length ? near : rows.filter(r => r.s >= 0.4)).sort((p, r) => r.s - p.s || p.x.localeCompare(r.x)).slice(0, 12).map(r => r.x);
+}
+// what this client would see — only for the owner
+async function ownerView(chat: number, query: string) {
+  const all = await known(true), names = findNames(query, all.map(k => k.client)), list = all.filter(k => names.includes(k.client));
+  if (!list.length) return say(chat, 'Такого клиента не нашёл. Напишите имя или город по-другому.');
+  // the buttons are the names themselves: a tap sends the exact name
+  if (list.length > 1) return say(chat, 'Кого показать? Нажмите на имя внизу.', { resize_keyboard: true, one_time_keyboard: true, keyboard: names.map(text => [{ text }]) });
+  const k = list[0], m = await moneyOf(k, true), why = whyNot(m, local().date);
+  await say(chat, `👁 Так увидит клиент (агент ${k.agent}):\n\n${await debtText(k, 'uz')}`);
+  await say(chat, await ordersText(k, 'uz'));
+  return say(chat, why ? `Напоминание сейчас не ушло бы: ${why}.` : `👁 Напоминание:\n\n${remindText(k, m, 'uz')}`);
+}
 async function ownerCommand(chat: number, text: string): Promise<boolean> {
   if (text === '/start' || text === '/help') { await say(chat, OWNER_HELP, { remove_keyboard: true }); return true; }
   if (text === '/clients') {
@@ -435,16 +458,8 @@ async function ownerCommand(chat: number, text: string): Promise<boolean> {
     await say(chat, rs.length ? `Ждут ответа: ${rs.length}\n\n${rs.map(r => `• ${r.client}: ${usd(n(r.late) + n(r.today) + n(r.tomorrow))}`).join('\n')}` : `Сейчас ничего не ждёт ответа.${(await known(true)).some(k => k.data_at === local().date && CLOCK().getTime() - Date.parse(k.updated_at) <= num('CLIENT_FRESH_HOURS', 3) * 36e5) ? '' : '\n⚠️ Данные CRM не свежие, поэтому напоминания не готовятся. Обновите страницу MitalCRM.'}`, rs.length ? ikb([['✅ Отправить все', `ma:${rs[rs.length - 1].id}`]]) : undefined);
     return true;
   }
-  const m = text.match(/^\/test\s+(.+)/);
-  if (m) {
-    const s = plain(m[1]), all = await known(true), hit = all.filter(k => plain(k.client) === s), list = hit.length ? hit : all.filter(k => plain(k.client).includes(s));
-    if (list.length !== 1) { await say(chat, list.length ? `Уточните, нашлось ${list.length}:\n${list.slice(0, 20).map(k => k.client).join('\n')}` : 'Такого клиента не нашёл.'); return true; }
-    const mm = await moneyOf(list[0], true), why = whyNot(mm, local().date);
-    await say(chat, `👁 Так увидит клиент:\n\n${await debtText(list[0], 'uz')}`);
-    await say(chat, await ordersText(list[0], 'uz'));
-    await say(chat, why ? `Напоминание сейчас не ушло бы: ${why}.` : `👁 Напоминание:\n\n${remindText(list[0], mm, 'uz')}`);
-    return true;
-  }
+  const m = text.match(/^\/?(?:test|тест)(?:\s+(.+))?$/i);
+  if (m) { await (m[1] ? ownerView(chat, m[1]) : say(chat, 'Напишите имя клиента, например: Фозилхон Фаргона')); return true; }
   return false;
 }
 

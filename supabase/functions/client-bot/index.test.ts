@@ -230,3 +230,12 @@ T('a group in the settings is not taken for the owner', async () => {
   E.set('CLIENT_OWNER_CHAT', ''); E.set('TEAM_REPORT_CHAT', '-100'); E.set('ALLOWED_USERS', '901, 902');
   try { await contact(1, '+998901110001'); ok(/Подключился/.test(to(901))); eq(to(-100), ''); } finally { E.set('CLIENT_OWNER_CHAT', '900'); }
 });
+
+T('owner: a client is found by any spelling; several → buttons with names; the client gets nothing', async () => {
+  const N = ["Farg'ona Fozilxon", "Farg'ona Fozilxon GB", 'Quva Alisher', 'Quva Alisher Spets', 'Uychi Foziljon', 'Yozyovon Valisher'];
+  eq(M.findNames('Fozilxon fargona', N), N.slice(0, 2)); eq(M.findNames('Фозилхон Фаргона', N), N.slice(0, 2)); eq(M.findNames("farg'ona fozilxon", N), [N[0]]);
+  eq(M.findNames('Quva Alisher', N), ['Quva Alisher']); eq(M.findNames('quva alisher spets', N), ['Quva Alisher Spets']); eq(M.findNames('Quva Ali', N), N.slice(2, 4)); ok(M.findNames('Fazilxon', N).includes(N[0])); eq(M.findNames('zzzz', N), []);
+  for (const q of ['test Quva Ali', 'Quva Ali', 'Али Кува', '/test quva ali']) { sent = []; await write(900, q); ok(to(900).includes('$1 300'), q + to(900)); }
+  sent = []; await write(900, 'Quva'); eq(sent[0].reply_markup.keyboard.map((r: any) => r[0].text), ['Quva Ali', 'Quva Vali']); ok(!/\$/.test(to(900)));
+  await write(1, 'Quva Ali'); ok(!/\$|Quva/.test(to(1))); eq(to(1).includes('raqam'), true);
+});

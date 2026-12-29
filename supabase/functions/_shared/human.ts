@@ -105,7 +105,7 @@ export const CALC_TOOL = {
 // «done» in words while no function did it: the AI copies the look of earlier answers («⏰ Eslatib qo'yaman … (#25)»)
 // 03.12 (real chats 30.11–03.12): «Esalatib qo'yaman» (a typo the AI copied), «har kuni … tayyorlab tashlab turaman», «o'zim eslatma
 // qo'yib qo'yaman», «ovozli xabarni boshqatdan eshitdim» (it cannot)
-const ACTION_RE = /^\s*⏰|^\s*✍️|yozib bord|saqlab qo'?ydim|kiringizga qo'?sh|chiqimga qo'?sh|hisobga (qo'?shdim|yozdim)|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|yozildi|yozib qo'?yildi|qo'?shildi|kiritildi|kiritib qo'?ydim|joyida yozil|hammasi to'?g'?ri qayd|qayd etildi|записано|внесено|внес(ла)?(?=[\s.,!]|$)|учёл|учел|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал|o'?rnatdim|o'?rnatib qo'?ydim|установил (напоминание|будильник)/i;
+const ACTION_RE = /^\s*⏰|^\s*✍️|yozib bord|saqlab qo'?ydim|kiringizga qo'?sh|chiqimga qo'?sh|hisobga (qo'?shdim|yozdim)|esalatib|tashlab turaman|yuborib turaman|eslatma qo'?yib qo'?yaman|eslatma qo'?yaman|qayta eshitdim|qaytadan eshitdim|boshqatdan (diqqat bilan )?eshitdim|буду (присылать|напоминать|отправлять)|переслушал|eslatib qo'?yaman|eslatib qo'?ydim|eslatma qo'?ydim|eslataman(?!mi)|ko'?chirdim|ko'?chirib qo'?ydim|o'?tkazib qo'?ydim|qo'?shib qo'?ydim|qo'?shdim|yubordim|yuborib qo'?ydim|yuboryapman|tashlab yubor(dim|yapman)|o'?chirdim|o'?chirib tashladim|bekor qildim|yozib qo'?ydim|yozib oldim|belgilab qo'?ydim|belgiladim|yozildi|yozib qo'?yildi|qo'?shildi|kiritildi|kiritib qo'?ydim|joyida yozil|hammasi to'?g'?ri qayd|qayd etildi|записано|внесено|внес(ла)?(?=[\s.,!]|$)|учёл|учел|напомню(?!\?)|напоминание (поставлено|создано)|поставил (напоминание|задачу)|перен[её]с|перенесла|отправил|удалил|отменил|добавил (задачу|в доску|на доску)|записал|o'?rnatdim|o'?rnatib qo'?ydim|to'?g'?(ri|ir)lab qo'?ydim|o'?zgartirib qo'?ydim|yangilab qo'?ydim|переименовал|установил (напоминание|будильник)/i;
 const normQ = (s: string) => String(s || '').replace(/[ʻ’‘`]/g, "'");
 /** an action is claimed («eslatib qo'yaman», «ko'chirdim», «⏰ … (#25)») but no function that does it was called */
 export function actionClaim(text: string, used: string[], writes: Set<string>) {
@@ -117,7 +117,7 @@ export function actionClaim(text: string, used: string[], writes: Set<string>) {
 // … тогирлаб чикшим кере» → «Xo'p, hammasini o'z vaqtida bajaraman»; «Хар куни соат 13:00 да … текст берасан» → «Kelishdik»
 // with nothing scheduled). A question back («Soat nechada?») is fine.
 const ASK_REMIND = /(eslat|эслат|напомн|напомина)/i;
-const ASK_EVERY = /(har kuni|хар куни|ҳар куни|har hafta|хар хафта|har oy|хар ой|каждый день|каждую|каждое|каждый вечер|каждое утро|ежедневно|har (dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba))/i;
+const ASK_EVERY = /(har kuni|хар куни|ҳар куни|har hafta|хар хафта|har oy|хар ой|ҳар ой|каждый месяц|ежемесячно|каждый день|каждую|каждое|каждый вечер|каждое утро|ежедневно|har (dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba))/i;
 const DO_VERB = /(yubor|tashla|ber(a|i)s|berib tur|eslat|yoz|tayyorla|юбор|ташла|берас|бериб тур|эслат|ёз|тайёрла|присыл|отправля|напомина|пиши|скидыва|давай)/i;
 export function requestClaim(qText: string, text: string, used: string[]) {
   const q = normQ(qText);
@@ -134,7 +134,21 @@ export function requestClaim(qText: string, text: string, used: string[]) {
 // yourself» was not enough: the AI repeated the same text. So a request to WRITE money gets the functions FORCED
 // (functionCallingConfig ANY) on the second pass — the AI cannot answer in words until a function has run.
 const W_AMOUNT = /\d[\d\s.,]*\s*(ming|минг|мин(?=[\s.,]|$)|тысяч|тыс(?=[\s.,]|$)|k\b|mln|млн|million|миллион|so'?m|сум|сўм|сом|\$|dollar|доллар|usd)|\$\s?\d|\d{4,}|\d{1,3}([\s.,]\d{3})+/i;
-const W_VERB = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|потрат|заплат|купил|ушло|ушл[оа]|sarfla|сарфла|to'?ladim|тўладим|толадим|ketdi|кетди|ayirib|айириб|ayir|qo'?sh|қўш|almash|алмаш|ayirboshla|обмен|поменял|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|записать|внеси|hamyon|ҳамён|хамён|кошел[её]к|obed|обед|o'?bet|ужин|uzhin|ujin|tushlik|кечки|kechki|otel|отел|гостиниц|mehmonxona|taksi|такси|benzin|бензин|oldim|olindi|oldik|олдим|олдик|олинди|berdi|берди|berib ketdi|получил|взял|забрал|отдал|дали|передал)/i;
+const W_SAID = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|hamyon|xamyon|ҳамён|хамён|кошел[её]к|kassa|касса|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|внеси)/i;
+const STORY = /(gaplash|гаплаш|kirdi[mk]|кирди[мк]|bordim|бордим|keldim|келдим|klient|клиент|mijoz|мижоз|\bekan\b|экан|dedi|деди|deyapti|деяпти|olyapti|оляпти|sotyapti|сотяпти|sotarkan|raqobat|ракобат|рақобат|konkurent|конкурент|litri|литри|aksiya|акция|taklif|таклиф|narx|нарх|zakaz|заказ)/gi;
+const visitStory = (q: string) => new Set((q.match(STORY) || []).map(x => x.toLowerCase())).size >= 2;
+/** a wallet sum that is not in his message (an old one from the history or an invented one) */
+export function strangeSum(qText: string, amount: number) {
+  const said = askAmounts(qText);
+  if (!said.length || !(amount > 0)) return false;
+  const near = (v: number) => Math.abs(v - amount) <= Math.max(1, v * 0.005);
+  // his real ways to say a sum: «500 so'm» and «50.000 сум» are thousands; «5 ta 20 000 dan»; «1 million 230 ming»; «jami»
+  const times = (normQ(qText).match(/\d+/g) || []).map(Number).filter(k => k > 1 && k <= 100);
+  return !said.some(v => near(v) || near(v * 1000) || times.some(k => near(v * k))) && !near(said.reduce((x, y) => x + y, 0))
+    && !said.some((v, i) => i > 0 && near(v + said[i - 1]));
+}
+export const STRANGE_SUM = 'Такой суммы нет в его сообщении — ничего не записано. Записывай только сумму, которую он назвал сейчас. Если он не просил записать деньги, а рассказывает о другом, — кошелёк не трогай и ответь на его сообщение.';
+const W_VERB = /(rasxod|расход|рашот|xarajat|харажат|chiqim|чиқим|чиким|kirim|кирим|приход|prixod|потрат|заплат|купил|ушло|ушл[оа]|sarfla|сарфла|to'?ladim|тўладим|толадим|ketdi|кетди|ayirib|айириб|ayir|qo'?sh(?!tepa)|қўш(?!тепа)|almash|алмаш|ayirboshla|обмен|поменял|yozib qo'?y|ёзиб қўй|ёзиб кой|йозиб кой|ёзиб куй|запиши|записать|внеси|hamyon|ҳамён|хамён|кошел[её]к|obed|обед|o'?bet|ужин|uzhin|ujin|tushlik|кечки|kechki|otel|отел|гостиниц|mehmonxona|taksi|такси|benzin|бензин|oldim|olindi|oldik|олдим|олдик|олинди|berdi|берди|berib ketdi|получил|взял|забрал|отдал|дали|передал)/i;
 // 12.12 (real chat): «Rasxod obedga 50 000 so'm yozib qo'y» → «Hamma xarajat joyida… Yana biror topshiriq bormi?» — the
 // closing «…bormi?» made every check think the bot asked back, so nothing was forced and nothing written
 const CLOSING_Q = /(?:^|[.!\n])[^.!?\n]*(yana|boshqa|biror|qanday (topshiriq|vazifa|yordam|ish)|yordam kerak|ещё|еще|что-нибудь|чем (ещё|еще)|могу (ещё|еще|помочь))[^.!?\n]*\?\s*$/i;
@@ -170,6 +184,10 @@ export function missingNote(miss: number[]) {
 }
 export function walletAsk(qText: string) {
   const q = normQ(qText);
+  // 29.12 (real chat): an agent told about a visit («filtr … 48000 dan olyapti ekan») and the check FORCED a wallet_add — the
+  // AI, not allowed to answer in words, invented «Benzin 150 000». A story about a client and a reminder about money are no
+  // wallet request, unless he says so himself (rasxod, kirim, hamyon, yozib qo'y …)
+  if (!W_SAID.test(q) && (ASK_REMIND.test(q) || visitStory(q))) return false;
   if (/\?\s*$/.test(q.trim()) || /(qancha|сколько|нечта|nechta|канча|қанча|отч[её]т|hisobot|итог|report|ko'?rsat|покажи)/i.test(q)) return false;
   return W_AMOUNT.test(q) && W_VERB.test(q);
 }
@@ -219,4 +237,34 @@ export function mathClaim(text: string, qText: string, results: string, used: st
   });
   if (!bad.length) return '';
   return `В ответе суммы, которых нет ни в одном результате функций (${bad.slice(0, 3).join(', ')}) — похоже, ты посчитал сам, а в уме легко ошибиться. Посчитай функцией calc (несколько строк — lines, итог код сложит сам) и ответь её числами.`;
+}
+
+// ── 29.12: «done» only when it is done ──
+// The check sends a false «qo'ydim» back once; the AI sometimes repeats it (25.12: «hamma mijozga Andijon shahar deb qo'shdim» —
+// nothing changed). If he asked to DO something, no function did anything and the answer still says «done» → the code says the truth
+const IMPER = /(yoz(ib|gin|vor)|qo'?sh(?!tepa)(ib|gin|vor)|o'?chir|eslat|yubor|o'?zgart|to'?g'?(ir|ri)la|ko'?chir|saqla|eslab qol|bekor|jo'?nat|ёзиб|йозиб|кошиб|қўшиб|ўчир|очир|эслат|эслаб|юбор|ювор|озгарт|ўзгарт|тогирла|тўғирла|тўғрила|кўчир|сакла|сақла|бекор|запиши|добавь|удали|исправь|перенеси|напомни|отправь|отмен|поставь|запомни|измени)/i;
+const CREATIVE = /(matn|tekst|текст|she'?r|xat\b|хат\b|письм|gapir|гапир|salom ayt|xabar yoz|сообщение напиши|напиши сообщение)/i;
+export function stillFake(qText: string, text: string, doneOk: string[], writes: Set<string>) {
+  const q = normQ(qText);
+  if (doneOk.length || text.length > 350 || /\?\s*$/.test(q.trim()) || !IMPER.test(q) || CREATIVE.test(q) || asksBack(text)) return false;
+  return !!actionClaim(text, [], writes);
+}
+export const honestNo = (qText: string) => langOf(qText) === 'ru'
+  ? 'Честно: я этого не сделал — в базе ничего не изменилось. Скажите ещё раз одной фразой, что сделать и для кого (или когда).'
+  : "Ochig'i, buni qila olmadim — bazada hech narsa o'zgarmadi. Bitta jumlada qayta aytib bering: nima qilay va kim uchun (yoki qachon)?";
+/** «каждый месяц 30-го напоминай …» is a schedule, not a fact to remember (19.11: saved as a rule, never reminded) */
+export const wantsSchedule = (qText: string) => { const q = normQ(qText); return ASK_EVERY.test(q) && ASK_REMIND.test(q) && !/\?\s*$/.test(q.trim()); };
+// the evening look back: what was asked or promised today and no function did. turns — oldest first
+export function missedToday(turns: { q: string; a: string; tools: string }[], writes: Set<string>): string[] {
+  const out: string[] = [], list = (t: string) => String(t || '').split(',').filter(Boolean);
+  turns.forEach((t, i) => {
+    const used = list(t.tools);
+    if (used.some(u => writes.has(u) || /^(wallet_|trip_|client_info_|report)/.test(u))) return;
+    if (!requestClaim(t.q, t.a, used) && !stillFake(t.q, t.a, used, writes)) return;
+    // he said it again and it was done in one of the next answers
+    const kin = ASK_REMIND.test(normQ(t.q)) ? /remind|routine|task/ : walletAsk(t.q) ? /^wallet_/ : /^(?!wallet_)/;
+    if (turns.slice(i + 1, i + 4).some(x => list(x.tools).some(u => writes.has(u) && kin.test(u)))) return;
+    const s = String(t.q).replace(/\s+/g, ' ').trim().slice(0, 140); if (s && !out.includes(s)) out.push(s);
+  });
+  return out.slice(0, 5);
 }

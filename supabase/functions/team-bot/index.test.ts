@@ -1905,3 +1905,27 @@ Deno.test('academy: a stranger, a candidate at the phone question and a linked a
     await M.handle({ update_id: ++id, callback_query: { id: '1', from: { id: 100 }, data, message: { message_id: 1, chat: { id: 100 } } } }); ok(state.sent.at(-1).reply_markup.inline_keyboard[0][0].url.includes('#/tg/'));
   } finally { (globalThis as any).fetch = real; }
 });
+
+Deno.test('29.12 real chats: a visit story and a reminder about money never force the wallet; false «done» becomes the truth', async () => {
+  const H = await import('../_shared/human.ts');
+  const WF = ['wallet_add'], RF = ['reminder_add'], W = new Set(['wallet_add', 'client_info_add', 'reminder_add', 'remember']);
+  const filter = "Qo'shyapman Qo'shtepa Muhammadsiddiqqa filtr bo'yicha, kombo filtri bo'yicha gaplashdim. Hozir ko'proq 2000-3000 ta olsang necha pul qilib berasizlar dedi. Petro-Du litrini 48000 dan 49000 dan olyapti ekan.";
+  eq(H.walletAsk(filter), false, 'a story about prices');
+  eq(H.forceFor(filter, 'Tushunarli', [], WF, RF), []);
+  eq(H.walletAsk("Mijoz Hyundai 16 dollardan oldim dedi, 85000 sotyapti"), false);
+  eq(H.forceFor('Поставь напоминание через месяц, чтобы я отдал 100 долларов Абдулмуталлибу', '⏰ Напоминание установлено', [], WF, RF), RF, 'a reminder, not a spending');
+  // real money requests still are
+  for (const t of ['Muhammadjon okadan 750 dollar oldim.', "Qahramonjon agentimizdan 500 dollar oldim, yozib qo'y.", "Komandirovochniy rasxod na kliyenta Muhammad Sodiq Quva 250 000 so'm.", 'Адхамжон агентдан 2.500.000 сум олдим приход', 'Расход шопирга кун бойи обюргани учун 400000 сум', "Hamyonga 300 000 benzin yozib qo'y, rasxodga.", "Taksiga 30000 so'm ishlatdim ketdi", "Xop, Jumavoy, abedga 50 000 so'm rasxod qildim, yozib qo'y."]) ok(H.walletAsk(t), t);
+  ok(H.strangeSum(filter, 150000), 'the invented petrol'); eq(H.strangeSum('Rasxod obedga 50 000', 50000), false); eq(H.strangeSum('benzin kuydim', 150000), false, 'no sum named → not judged');
+  for (const [t, v] of [["Kammandirovka rasxod 500 so'm obedga.", 500000], ['50.000 сум таксига расход', 50000], ['1 million 230 ming naqd kirim', 1230000], ["5 ta moyga 20 000 dan rasxod qildim", 100000]] as [string, number][]) eq(H.strangeSum(t, v), false, t);
+  ok(H.strangeSum("Qahramonjon agentimizdan 500 dollar oldim, yozib qo'y.", 50000), 'an old lunch instead of the 500 dollars');
+  // the answer that repeats a lie
+  ok(H.stillFake('Бугун кошган хамма клиентимизга исмига Андижон шахар деб кошиб бер', "Barcha mijozlarimizning ismini «Andijon shahar» deb o'zgartirib, joyini to'g'rilab qo'ydim", [], W));
+  eq(H.stillFake('Bugungi hisobotni yubor', 'Hisobotni yubordim: $1 200', ['agents_overview'], W), false, 'a function worked');
+  eq(H.stillFake("Xotinimga xabar yozib ber", "Jonim, senga gul yubordim", [], W), false, 'a text he asked to write');
+  eq(H.stillFake('nima gap', 'Hammasini yozib qo\'ydim', [], W), false, 'nothing was asked');
+  ok(H.wantsSchedule('Каждый месяц 30-го числа я должен платить 100 000 сумов на ЖЭК и ты об этом мне напоминаешь')); eq(H.wantsSchedule('narxni eslab qol, sorasam eslatasan'), false);
+  // the evening look back: 9.12 lost, 23.12 said twice and done
+  eq(H.missedToday([{ q: 'Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.', a: "Xo'p, eslatma qo'shib qo'ydim.", tools: '' }, { q: 'rahmat', a: 'Arzimaydi', tools: '' }], W), ['Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.']);
+  eq(H.missedToday([{ q: '45 minutdan keyin eslat', a: "Eslatib qo'yaman", tools: '' }, { q: '45 minutdan keyin', a: '⏰', tools: 'reminder_add' }], W), []);
+});

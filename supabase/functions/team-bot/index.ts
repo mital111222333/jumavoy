@@ -31,7 +31,7 @@ import * as SH from './shift.ts';
 import * as SHOP from './shop.ts';
 import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
 import * as RT from './routes.ts';
@@ -923,7 +923,7 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
   const [hist, mem, life] = await Promise.all([history(chatId), memoryOf(chatId), uidOf(chatId).then(lifeData).then(lifeBlock).catch(() => '')]);
   const contents: any[] = [...hist, { role: 'user', parts: userParts }], used: string[] = [], sys = systemPrompt(cab, mem) + life + langLine(langOf(qText));
   let requests = 0, text = '', checked = false, forced = false, forceNext: string[] = [], results = '';
-  const written: number[] = []; // sums wallet_add really wrote in this answer
+  const written: number[] = [], okUsed: string[] = []; // sums wallet_add really wrote in this answer; functions that worked
   try {
     for (let step = 0; step < 5 && !text; step++) {
       requests++;
@@ -943,15 +943,16 @@ export async function ask(chatId: number, cab: any, userParts: any[], qText: str
         if (!checked && t && PSEUDO_CALL.test(t)) { checked = true; contents.push({ role: 'user', parts: [{ text: 'ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ты написал вызов функции словами вместо настоящего вызова. Вызови нужную функцию по-настоящему и ответь по её данным; агенту не пиши о функциях.' }] }); continue; }
         const doubt = !checked && t ? teamCheck(t, used, qText, results) : '';
         if (doubt) { checked = true; contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не агент): ${doubt} Если всё верно — повтори ответ без изменений.` }] }); continue; }
-        text = t || 'Javob topa olmadim. Boshqacha soʻrab koʻring.'; break;
+        text = checked && stillFake(qText, t, okUsed, TEAM_WRITES) ? honestNo(qText) : t || 'Javob topa olmadim. Boshqacha soʻrab koʻring.'; break;
       }
       const responses = [];
       for (const p of calls) {
         const { name } = p.functionCall, args = { ...(p.functionCall.args || {}) }; used.push(name);
         if (PERSONAL.test(name)) await LOG.hide(chatId);
         let result: any;
-        try { result = TOOLS[name] ? await TOOLS[name].run(cab, args, { chatId }) : { error: 'нет такой функции' }; }
+        try { result = name === 'wallet_add' && (forced || walletAsk(qText)) && strangeSum(qText, n(args.amount)) ? { error: STRANGE_SUM } : TOOLS[name] ? await TOOLS[name].run(cab, args, { chatId }) : { error: 'нет такой функции' }; }
         catch (e) { result = { error: redact((e as Error).message) }; }
+        if (result && !result.error) okUsed.push(name);
         if (name === 'wallet_add' && result && !result.error) written.push(Number(args.amount) || 0);
         if (results.length < 60000) results += JSON.stringify(result ?? null).slice(0, 20000) + '\n';
         responses.push({ functionResponse: { name, response: { result } } });

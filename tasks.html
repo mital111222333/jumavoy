@@ -977,7 +977,7 @@ body.drag .fab{display:none}
   const monday = d => plus(d, -((D(d).getUTCDay() + 6) % 7));
   const monthEnd = m => S(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)));
   // a repeating reminder on a future day (its own card stays on its date)
-  const repeats = (t, d) => t.status !== 'done' && t.remind && t.remind.repeat && d >= today && d > tashDay(t.remind.at) && d !== t.due && (t.remind.repeat === 'daily' || (t.remind.repeat === 'weekly' && D(d).getUTCDay() === D(tashDay(t.remind.at)).getUTCDay()));
+  const repeats = (t, d) => t.status !== 'done' && t.remind && t.remind.repeat && d >= today && d > tashDay(t.remind.at) && d !== t.due && (t.remind.repeat === 'daily' || (t.remind.repeat === 'weekly' && D(d).getUTCDay() === D(tashDay(t.remind.at)).getUTCDay()) || (t.remind.repeat === 'monthly' && d.slice(8) === tashDay(t.remind.at).slice(8)));
   const remTime = t => t.remind && (!t.remind.sent || t.remind.repeat) ? hm(t.remind.at) : '';
   // the day a task stands on: its date, else the day of its reminder; the hour it has on that day (a sent reminder too)
   const dayOf = t => t.due || (t.remind ? tashDay(t.remind.at) : '');
@@ -1373,7 +1373,7 @@ body.drag .fab{display:none}
   function open(t) {
     editing = t;
     ef.title.value = t.title; ef.note.value = t.note || ''; ef.due.value = t.due || '';
-    $('#remRow').hidden = !FT.has('remind') || t.status === 'done'; ef.time.value = remTime(t); seg($('#segRp'), [['none', 'Один раз'], ['daily', 'Каждый день'], ['weekly', 'Каждую неделю']], (remTime(t) && t.remind.repeat) || 'none');
+    $('#remRow').hidden = !FT.has('remind') || t.status === 'done'; ef.time.value = remTime(t); seg($('#segRp'), [['none', 'Один раз'], ['daily', 'Каждый день'], ['weekly', 'Каждую неделю'], ['monthly', 'Каждый месяц']], (remTime(t) && t.remind.repeat) || 'none');
     $('#stRow').hidden = !tasks.some(x => x.id === t.id); // an old card from the archive: its parts are not on the phone
     ef.progress.value = t.progress || 0; $('#pv').textContent = (t.progress || 0) + '%';
     seg($('#segSt'), COLS.map(c => [c.k, c.short]), bucket(t)); seg($('#segPr'), PR, String(t.priority || 0));

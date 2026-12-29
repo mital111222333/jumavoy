@@ -3779,3 +3779,45 @@ D.test('25.12 real chat: an album = one answer, its brands go to the client; «�
   eq(DB.ai_messages.filter((r: any) => /^pjob:/.test(r.tools || '')).length, 0, 'closed');
   clean(); D.env.delete('ALBUM_MS'); GEM = () => say('ok');
 });
+
+D.test('29.12: a message to an agent goes through HIS JUMAVOY (team-bot), the CRM bot is not needed', async () => {
+  const keep = [DB.workspace_secrets, DB.team_users, DB.profiles, DB.team_messages];
+  DB.workspace_secrets = []; DB.team_messages = [];
+  DB.profiles = [{ id: 'p-adx', linko_name: 'Adxamjon Umarov', is_active: true, role: 'agent' }]; DB.team_users = [{ chat_id: 777, user_id: 'p-adx' }];
+  Deno.env.set('TEAM_TG_TOKEN', 'TEAMT');
+  try {
+    SENT.length = 0;
+    GEM = () => call0('message_agent', { agent: 'Адхамжон', text: 'Assalomu alaykum aka' }); await tgPost({ text: 'Адхамжон умаровга телеграм оркали смс жонат Ассалому алейкум ока' });
+    const dr = SENT.filter(s => s.body?.reply_markup).at(-1)!; assert(/его бот JUMAVOY/.test(dr.body.text), dr.body.text);
+    eq(SENT.filter(s => String(s.body?.chat_id) === '777').length, 0, 'nothing before he confirms');
+    await M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: upd++, callback_query: { id: 'cbT', from: { id: 111 }, data: dr.body.reply_markup.inline_keyboard[0][0].callback_data, message: { message_id: 9, text: 'x', chat: { id: 111 }, from: { id: 1 } } } }) }));
+    const got = SENT.filter(s => String(s.body?.chat_id) === '777');
+    eq(got.length, 1, 'the agent got it once'); eq(got[0].bot, 'botTEAMT'); assert(/Rahbaringizdan/.test(got[0].body.text) && /Assalomu/.test(got[0].body.text), got[0].body.text);
+    eq(DB.ai_outbox.at(-1)!.status, 'sent'); eq(DB.team_messages.length, 2, 'his JUMAVOY remembers it');
+  } finally { Deno.env.delete('TEAM_TG_TOKEN'); [DB.workspace_secrets, DB.team_users, DB.profiles, DB.team_messages] = keep as any; if (!keep[1]) delete DB.team_users; if (!keep[2]) delete DB.profiles; if (!keep[3]) delete DB.team_messages; }
+});
+
+D.test('29.12: monthly reminder — 30th → 28 February → 30 March; «каждый месяц напоминай» is a reminder, not only a rule', async () => {
+  const at = (iso: string) => new Date(Date.parse(iso) + 5 * 36e5).toISOString().slice(0, 16);
+  const f = M.nextRepeat('2027-01-30T04:00:00Z', 'monthly', 30, Date.parse('2027-01-30T04:00:05Z')); eq(at(f), '2027-02-28T09:00');
+  eq(at(M.nextRepeat(f, 'monthly', 30, Date.parse(f) + 5e3)), '2027-03-30T09:00');
+  eq(at(M.nextRepeat('2026-12-30T04:00:00Z', 'monthly', 30, Date.parse('2026-12-30T04:00:05Z'))), '2027-01-30T09:00');
+  eq(at(M.nextRepeat('2026-12-30T04:00:00Z', 'daily', null, Date.parse('2026-12-30T04:00:05Z'))), '2026-12-31T09:00');
+  eq(at(M.nextRepeat('2027-03-05T04:00:00Z', 'monthly', 30, Date.parse('2027-03-05T04:00:05Z'))), '2027-04-05T09:00', 'moved by hand to the 5th');
+  DB.ai_reminders = []; const reqs: any[] = [];
+  GEM = (b: any) => { reqs.push(b); return reqs.length === 1 ? call0('remember', { text: 'Каждый месяц 30-го ЖЭК 100 000', kind: 'rule', sphere: 'personal' }) : reqs.length === 2 ? call0('reminder_add', { at: '2099-01-30T09:00', text: 'ЖЭК 100 000', repeat: 'monthly', sphere: 'personal' }) : say('Каждый месяц 30-го напомню.'); };
+  await tgPost({ text: 'Каждый месяц 30-го числа я плачу 100 000 сумов за ЖЭК, напоминай мне об этом' });
+  eq(reqs[1]?.toolConfig?.functionCallingConfig?.mode, 'ANY', 'the reminder is forced');
+  eq(DB.ai_reminders.map((r: any) => [r.repeat, r.repeat_day]), [['monthly', 30]]);
+});
+
+D.test('29.12: a false «done» said twice → the truth; the evening check names what was not done', async () => {
+  GEM = () => say("Barcha mijozlarimizning ismini «Andijon shahar» deb o'zgartirib, joyini to'g'rilab qo'ydim, Said aka");
+  SENT.length = 0; await tgPost({ text: 'Бугун кошган хамма клиентимизга исмига Андижон шахар деб кошиб бер' });
+  assert(SENT.some(s => /qila olmadim/.test(String(s.body?.text))), 'the truth: ' + SENT.map(s => s.body?.text).join(' | ').slice(0, 300));
+  const keep = DB.ai_messages; const now = new Date().toISOString();
+  DB.ai_messages = [{ id: 1, chat_id: 111, role: 'user', text: "Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.", tools: null, created_at: now }, { id: 2, chat_id: 111, role: 'model', text: "Xo'p, eslatma qo'shib qo'ydim.", tools: null, created_at: now },
+    { id: 3, chat_id: 111, role: 'user', text: 'Rasxod obedga 50 000', tools: null, created_at: now }, { id: 4, chat_id: 111, role: 'model', text: "✍️ Yozib qo'ydim #1", tools: 'wallet_add', created_at: now }];
+  SENT.length = 0;
+  try { eq(await M.promiseCheck(111), 1); assert(/Mustang/.test(SENT.at(-1)!.body.text) && !/obed/.test(SENT.at(-1)!.body.text), SENT.at(-1)!.body.text); } finally { DB.ai_messages = keep; }
+});

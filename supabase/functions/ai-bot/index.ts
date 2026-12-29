@@ -30,7 +30,7 @@
 // «Verify JWT» у функции должен быть выключен (Telegram не присылает токен Supabase).
 
 // deno-lint-ignore-file no-explicit-any
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote } from '../_shared/human.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo, wantsSchedule, missedToday } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
@@ -949,10 +949,20 @@ async function crmBot(token: string, method: string, params: any) {
   if (!j.ok) throw new Error(/chat not found|blocked/i.test(j.description || '') ? 'агент не открыл чат с ботом CRM или заблокировал его' : j.description || `Telegram ${r.status}`);
   return j.result;
 }
+// 29.12: the CRM bot was never connected, so not one message reached an agent. The agents' own JUMAVOY (team-bot) has their chats:
+// it goes first, the CRM bot stays as the spare way
+async function teamChatOf(agent: string): Promise<{ token: string; chat: string } | null> {
+  const token = env('TEAM_TG_TOKEN').trim(); if (!token || !sbOn()) return null;
+  const [ppl, us] = await Promise.all([sb('profiles?role=eq.agent&select=id,linko_name,is_active'), sb('team_users?select=chat_id,user_id')]).catch(() => [[], []]);
+  const p = (ppl || []).find((x: any) => x.is_active !== false && normName(x.linko_name) === normName(agent)), u = p && (us || []).find((x: any) => x.user_id === p.id);
+  return u ? { token, chat: String(u.chat_id) } : null;
+}
+// what the leader wrote stays in the agent's talk, so his JUMAVOY understands the answer to it
+const teamTalk = (chat: string, text: string) => sb('team_messages', { method: 'POST', body: [{ chat_id: Number(chat), role: 'user', text: '(Rahbar xabar yubordi)', tools: null }, { chat_id: Number(chat), role: 'model', text, tools: 'owner_msg' }] }).catch(e => console.warn('team talk', redact((e as Error).message)));
 const agentChat = (db: any, agent: string) => String(db.tgChats?.[agent]?.id || '');
 async function draft(ctx: any, row: { kind: string; target: string; text: string; payload: any }) {
   const [d] = await sb('ai_outbox', { method: 'POST', prefer: 'return=representation', body: { chat_id: ctx.chatId, status: 'draft', ...row } });
-  const head = row.kind === 'agent_msg' ? `✉️ Черновик — сообщение для ${row.target} (уйдёт через бота CRM):`
+  const head = row.kind === 'agent_msg' ? `✉️ Черновик — сообщение для ${row.target} (уйдёт через ${row.payload?.team ? 'его бот JUMAVOY' : 'бота CRM'}):`
     : row.kind === 'oilbook' ? `🛢 OilBook — ${row.target}. Выполнить?` : `📋 Черновик — задание для ${row.target}:`;
   await tg('sendMessage', {
     chat_id: ctx.chatId, text: `${head}\n\n${row.text}`.slice(0, 4000), disable_web_page_preview: true,
@@ -1046,7 +1056,15 @@ async function sendDraft(row: any): Promise<string> {
     const until = r.paid_until || r.new_until;
     return `✅ Выполнено в OilBook · ${nowTime(new Date().toISOString())}${until ? ` · оплачено до ${obDate(until)}` : ''}${r.shop_id ? ` · точка создана (id ${r.shop_id})` : ''}`;
   }
-  const db = await needData(), token = await crmBotToken(db), at = nowTime(new Date().toISOString());
+  const db = await needData(), at = nowTime(new Date().toISOString()), team = await teamChatOf(row.target);
+  if (row.kind === 'agent_msg' && team) {
+    const text = `✉️ Rahbaringizdan xabar:\n\n${row.text}`;
+    await crmBot(team.token, 'sendMessage', { chat_id: team.chat, text, disable_web_page_preview: true });
+    await teamTalk(team.chat, text);
+    return `✅ Отправлено ${row.target} в его JUMAVOY · ${at}`;
+  }
+  const token = team?.token || await crmBotToken(db);
+  if (team) row = { ...row, payload: { ...row.payload, chat: team.chat } };
   if (row.kind === 'agent_msg') {
     if (!token) throw new Error('в CRM не подключён бот Telegram (Настройки → Telegram)');
     await crmBot(token, 'sendMessage', { chat_id: row.payload.chat, text: row.text, disable_web_page_preview: true });
@@ -1857,6 +1875,22 @@ async function callTwin(chatId: number, dueIso: string, any = false) {
   const rows = await sb(`ai_reminders?chat_id=eq.${chatId}&due_at=eq.${q(dueIso)}&sent_at=is.null&created_at=gte.${q(since)}&order=id.desc&limit=5&select=id,due_at,text,task_id,created_at`).catch(() => []);
   return (rows || []).find((r: any) => any || String(r.text) === CALL_TEXT) || null;
 }
+// 29.12: monthly reminders («каждый месяц 30-го»). repeat_day keeps the wanted day: the 30th comes on 28 February and then on 30 March again
+const REPEATS = ['daily', 'weekly', 'monthly'];
+const repDay = (repeat: any, due: string) => repeat === 'monthly' ? { repeat_day: localParts(new Date(due)).d } : {};
+export function nextRepeat(due: string, repeat: string, day?: number | null, now = Date.now()): string {
+  let next = Date.parse(due);
+  if (repeat === 'monthly') {
+    const L = localParts(new Date(due)), end = (y: number, mo: number) => new Date(Date.UTC(y, mo, 0)).getUTCDate(), two = (v: number) => String(v).padStart(2, '0'); let y = L.y, mo = L.mo;
+    // the date was moved by hand → the new day counts; on the last day of a short month the wanted day (30, 31) is kept
+    const want = n(day) > L.d && L.d === end(y, mo) ? n(day) : L.d;
+    do {
+      if (++mo > 12) { mo = 1; y++; }
+      next = localToUtc(`${y}-${two(mo)}-${two(Math.min(want, end(y, mo)))}T${L.time}`)!.getTime();
+    } while (next <= now);
+  } else { const step = (repeat === 'weekly' ? 7 : 1) * 864e5; while (next <= now) next += step; }
+  return new Date(next).toISOString();
+}
 export async function remindCreate(chatId: number, body: any) {
   let card: any = null;
   try { [card] = await sb('ai_tasks', { method: 'POST', prefer: 'return=representation', body: { chat_id: chatId, title: String(body.text).slice(0, 300), note: '', status: 'todo', priority: 0, due: localDate(body.due_at), sphere: body.sphere || 'work', progress: 0, started_at: null } }); }
@@ -2390,7 +2424,7 @@ export async function tasksOp(chatId: number, b: any): Promise<{ status: number;
     if (d) await appLog(chatId, `📋 изменил задачу ${name}`, d);
   } else if (b.op === 'remind') {
     const r = await taskRemind(chatId, was, b.at, b.repeat); if (r.error) return { status: 400, body: r };
-    await appLog(chatId, `📋 изменил задачу ${name}`, r.at ? `напоминание ${nowTime(r.at)}${b.repeat === 'daily' ? ', каждый день' : b.repeat === 'weekly' ? ', каждую неделю' : ''}` : 'убрал напоминание');
+    await appLog(chatId, `📋 изменил задачу ${name}`, r.at ? `напоминание ${nowTime(r.at)}${b.repeat === 'daily' ? ', каждый день' : b.repeat === 'weekly' ? ', каждую неделю' : b.repeat === 'monthly' ? ', каждый месяц' : ''}` : 'убрал напоминание');
   } else if (b.op === 'reschedule') { // «просроченные → на сегодня» in one tap
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.due || '')) || !Array.isArray(b.ids)) return { status: 400, body: { error: 'Не понял дату' } };
     const ids = ([...new Set(b.ids.map(n))] as number[]).filter(Boolean).slice(0, 100), moved: any[] = [];
@@ -2434,7 +2468,7 @@ async function taskRemind(chatId: number, t: any, at: any, repeat: any): Promise
   if (!at) { await sb(old, { method: 'DELETE' }); lifeForget(chatId); pinSoon(chatId); return { at: null }; }
   const d = localToUtc(String(at)); if (!d) return { error: 'Не понял время напоминания' };
   if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${nowTime(d.toISOString())}) — выберите другое` };
-  const [row] = await sb('ai_reminders', { method: 'POST', prefer: 'return=representation', body: { chat_id: chatId, task_id: t.id, due_at: d.toISOString(), text: String(t.title).slice(0, 300), repeat: ['daily', 'weekly'].includes(repeat) ? repeat : null, sphere: t.sphere || 'work' } });
+  const [row] = await sb('ai_reminders', { method: 'POST', prefer: 'return=representation', body: { chat_id: chatId, task_id: t.id, due_at: d.toISOString(), text: String(t.title).slice(0, 300), repeat: REPEATS.includes(repeat) ? repeat : null, ...repDay(repeat, d.toISOString()), sphere: t.sphere || 'work' } });
   await sb(`${old}&id=lt.${row.id}`, { method: 'DELETE' });
   await taskPatch(chatId, t.id, { due: localDate(d.toISOString()) });
   return { at: d.toISOString() };
@@ -3149,7 +3183,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     params: { agent: { type: 'string' }, text: { type: 'string', description: 'текст сообщения агенту' }, attach_debts: { type: 'boolean' }, limit: { type: 'number', description: 'сколько должников приложить, по умолчанию 15' } },
     async run(db, a, ctx) {
       const g = resolveAgent(db, a.agent); if (!g.name) return g;
-      const chat = agentChat(db, g.name);
+      const team = await teamChatOf(g.name), chat = team?.chat || agentChat(db, g.name);
       if (!chat) return { error: `У ${g.name} нет чата с ботом CRM — агент должен открыть бота CRM, а вы подключить его в CRM: Настройки → Telegram` };
       let text = String(a.text || '').trim();
       if (a.attach_debts) {
@@ -3159,7 +3193,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
           + (list.length > k ? `\n…и ещё ${list.length - k}` : '') + `\n(данные LINKO на ${db.meta.linko_updated})`;
       }
       if (!text) return { error: 'Что написать агенту?' };
-      const d = await draft(ctx, { kind: 'agent_msg', target: g.name, text, payload: { chat } });
+      const d = await draft(ctx, { kind: 'agent_msg', target: g.name, text, payload: { chat, ...(team ? { team: true } : {}) } });
       return { draft: d.id, agent: g.name };
     },
   },
@@ -3706,7 +3740,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
   },
   reminder_add: {
     desc: 'Поставить напоминание («напомни завтра в 10 позвонить X», «каждый день в 9 напоминай про сбор»). «Позвони мне в 15:00 / через час», «soat 3 da qo\'ng\'iroq qil», «menga qo\'ng\'iroq qilib eslat» — это тоже напоминание: приложение JUMAVOY на телефоне само позвонит в это время. Время — местное (Ташкент). Если к сообщению приложено фото/файл — оно придёт вместе с напоминанием.',
-    params: { at: { type: 'string', description: 'YYYY-MM-DDTHH:MM, местное время. «утром» = 09:00, «днём» = 14:00, «вечером» = 18:00' }, text: { type: 'string', description: 'о чём напомнить' }, repeat: { type: 'string', enum: ['none', 'daily', 'weekly'] }, sphere: SPHERE_PARAM },
+    params: { at: { type: 'string', description: 'YYYY-MM-DDTHH:MM, местное время. «утром» = 09:00, «днём» = 14:00, «вечером» = 18:00' }, text: { type: 'string', description: 'о чём напомнить' }, repeat: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'], description: 'monthly — «каждый месяц 30-го», «har oy 30-sanada»: at = ближайшее такое число' }, sphere: SPHERE_PARAM },
     async run(_db, a, ctx) {
       // 23.12 (real chat): «45 минутан кейн эслатиб ювор» came with an unreadable `at` and he was asked for the time he had
       // just said → minutes in his own words are enough by themselves
@@ -3720,7 +3754,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (rel != null && rel > 0 && Math.abs(d.getTime() - (Date.now() + rel * 60e3)) > 60e3) d = new Date(Math.ceil((Date.now() + rel * 60e3) / 60e3) * 60e3);
       if (d.getTime() < Date.now() - 60e3) return { error: `Это время уже прошло (${nowTime(d.toISOString())})` };
       const text = String(a.text || '').trim().slice(0, 1000); if (!text) return { error: 'О чём напомнить?' };
-      const repeat = ['daily', 'weekly'].includes(a.repeat) ? a.repeat : null;
+      const repeat = REPEATS.includes(a.repeat) ? a.repeat : null;
       const file = ctx.media ? { file_id: ctx.media.file_id, file_kind: /^image\//.test(ctx.media.mime || '') ? 'photo' : 'document' } : {};
       // «позвони через 3 минуты и напомни о X» (12.12): the AI made the call (phone_action) and then this reminder for the
       // same minute — one reminder, by call, with his text, not two
@@ -3732,7 +3766,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
         KB.set(ctx.chatId, remindKeyboard(twin.id));
         return { id: twin.id, at: nowTime(twin.due_at), text: t2, card: twin.task_id || undefined, merged: true, phone: await phoneRings(ctx.chatId, Date.parse(twin.due_at)) };
       }
-      const row = await remindCreate(ctx.chatId, { due_at: d.toISOString(), text, repeat, sphere: sphereOf(a.sphere), ...file });
+      const row = await remindCreate(ctx.chatId, { due_at: d.toISOString(), text, repeat, ...repDay(repeat, d.toISOString()), sphere: sphereOf(a.sphere), ...file });
       KB.set(ctx.chatId, remindKeyboard(row.id));
       return { id: row.id, at: nowTime(row.due_at), text, repeat: repeat || undefined, with_file: !!ctx.media || undefined, sphere: sphereOf(a.sphere), card: row.task_id || undefined, phone: await phoneRings(ctx.chatId, Date.parse(row.due_at)) };
     },
@@ -6573,7 +6607,7 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
     if (!r.found) return `${head}\n«${r.product}» saqlangan prayslarning hech birida topilmadi.${r.brands?.length ? `\nPraysda bor: ${r.brands.join(', ')}.` : ''}${r.files?.length ? `\nSaqlangan prayslar: ${r.files.join(', ')}.` : ''}\nBoshqa praysda bo'lsa — faylni izohsiz yoki «saqla» deb yuboring, yoki nomini aniqroq yozing (brend, yopishqoqlik, hajm).`;
     return head + (r.not_in_price?.length ? `\n⚠️ Aynan «${r.product}» praysda yo'q («${r.not_in_price.join(', ')}» so'zi yo'q). O'xshashlari:` : '') + '\n' + lines(r.rows, (x: any) => `• ${x.name} — donasi ${m2(x.piece)}${x.liter ? ` (litri ${m2(x.liter)})` : ''}${x.box ? `, karobkada ${num(x.box)} dona = ${m2(x.box_price)}` : ''}`, 40);
   },
-  reminder_add: r => `⏰ Eslatib qo'yaman: ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', har kuni' : ', har hafta') : ''} — ${r.text} (#${r.id})${r.with_file ? ' — rasm ham birga keladi' : ''}${r.card ? "\n📋 Doskaga kartochka qo'shildi — holatini pastdagi tugmalar bilan o'zgartirasiz" : ''}${r.phone === 'call' ? "\n📞 Shu vaqtda JUMAVOY ilova orqali qo'ng'iroq qilib, ovoz bilan aytadi" : r.phone === 'off' ? "\n📵 Qo'ng'iroq bo'lmaydi: JUMAVOY ilovasi ulanmagan — ilovani bir marta oching, keyin har bir eslatmada qo'ng'iroq qilaman. Hozircha Telegramga yozaman" : r.phone === 'maybe' ? "\n📞 15 daqiqadan kam qoldi: ilova yangilanib ulgursa qo'ng'iroq qilaman (tezroq — ilovani oching); Telegramga baribir yozaman" : ''}`,
+  reminder_add: r => `⏰ Eslatib qo'yaman: ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', har kuni' : r.repeat === 'monthly' ? ', har oy' : ', har hafta') : ''} — ${r.text} (#${r.id})${r.with_file ? ' — rasm ham birga keladi' : ''}${r.card ? "\n📋 Doskaga kartochka qo'shildi — holatini pastdagi tugmalar bilan o'zgartirasiz" : ''}${r.phone === 'call' ? "\n📞 Shu vaqtda JUMAVOY ilova orqali qo'ng'iroq qilib, ovoz bilan aytadi" : r.phone === 'off' ? "\n📵 Qo'ng'iroq bo'lmaydi: JUMAVOY ilovasi ulanmagan — ilovani bir marta oching, keyin har bir eslatmada qo'ng'iroq qilaman. Hozircha Telegramga yozaman" : r.phone === 'maybe' ? "\n📞 15 daqiqadan kam qoldi: ilova yangilanib ulgursa qo'ng'iroq qilaman (tezroq — ilovani oching); Telegramga baribir yozaman" : ''}`,
   reminder_list: r => !r.count ? "⏰ Eslatma yo'q." : `⏰ Eslatmalar (${r.count}):\n` + r.rows.map((x: any) => `#${x.id} ${x.status === 'doing' ? '▶️ ' : x.status === 'done' ? '✅ ' : ''}${x.at}${x.repeat ? ' 🔁' : ''} — ${x.text}`).join('\n') + '\nBekor qilish: /cancel raqam',
   reminder_cancel: r => `✅ #${r.cancelled} eslatma bekor qilindi: ${r.text}`,
   reminder_set: r => r.error ? '⚠️ ' + r.error : r.moved_to ? `🔁 #${r.id} eslatmani ${r.moved_to} ga ko'chirdim (${r.was} edi): ${r.text}` : `${r.status === 'done' ? '✅ Bajarildi' : r.status === 'doing' ? '▶️ Jarayonda' : '⬜ Bajarilmagan'}: #${r.id} eslatma — ${r.text}`,
@@ -6825,7 +6859,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
       : '🧠 Факты:\n' + r.facts.map(fact).join('\n');
     return [r.rules.length ? '📐 Правила:\n' + r.rules.map((x: any) => `#${x.id}${sphTag(x.sphere)} ${x.text}`).join('\n') : '', r.facts.length ? facts : '', r.lessons ? `📘 Уроки из наших разговоров: ${r.lessons} — /saboq` : '', 'Удалить: /forget номер'].filter(Boolean).join('\n\n');
   },
-  reminder_add: r => `⏰ Напомню ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', каждый день' : ', каждую неделю') : ''}: ${r.text} (#${r.id})${r.with_file ? ' — фото придёт вместе с напоминанием' : ''}${r.card ? '\n📋 Карточка на доске — статус можно менять кнопками ниже' : ''}${r.phone === 'call' ? '\n📞 В это время JUMAVOY позвонит через приложение и скажет текст голосом' : r.phone === 'off' ? '\n📵 Звонка не будет: приложение JUMAVOY не на связи — откройте его один раз, и дальше каждое напоминание будет звонком. Пока напишу в Telegram' : r.phone === 'maybe' ? '\n📞 Это меньше чем через 15 минут: позвоню, если приложение успеет обновиться (быстрее — открыть его); в Telegram напишу в любом случае' : ''}`,
+  reminder_add: r => `⏰ Напомню ${r.at}${r.repeat ? (r.repeat === 'daily' ? ', каждый день' : r.repeat === 'monthly' ? ', каждый месяц' : ', каждую неделю') : ''}: ${r.text} (#${r.id})${r.with_file ? ' — фото придёт вместе с напоминанием' : ''}${r.card ? '\n📋 Карточка на доске — статус можно менять кнопками ниже' : ''}${r.phone === 'call' ? '\n📞 В это время JUMAVOY позвонит через приложение и скажет текст голосом' : r.phone === 'off' ? '\n📵 Звонка не будет: приложение JUMAVOY не на связи — откройте его один раз, и дальше каждое напоминание будет звонком. Пока напишу в Telegram' : r.phone === 'maybe' ? '\n📞 Это меньше чем через 15 минут: позвоню, если приложение успеет обновиться (быстрее — открыть его); в Telegram напишу в любом случае' : ''}`,
   reminder_list: r => !r.count ? '⏰ Напоминаний нет.' : `⏰ Напоминания (${r.count}):\n` + r.rows.map((x: any) => `#${x.id} ${x.status === 'doing' ? '▶️ ' : x.status === 'done' ? '✅ ' : ''}${x.at}${x.repeat ? ' 🔁' : ''}${sphTag(x.sphere)} — ${x.text}`).join('\n') + '\nОтменить: /cancel номер',
   reminder_set: r => r.error ? '⚠️ ' + r.error : r.moved_to ? `🔁 Перенёс напоминание #${r.id} на ${r.moved_to} (было ${r.was}): ${r.text}` : `${r.status === 'done' ? '✅ Выполнено' : r.status === 'doing' ? '▶️ В процессе' : '⬜ К выполнению'}: напоминание #${r.id} — ${r.text}`,
   personal_debt_add: r => [`✍️ Записал #${r.saved}${sphTag(r.sphere)}: ${r.person} — ${ACT_RU[r.action]} ${money(r.amount, r.currency)}${r.note ? ` («${r.note}»)` : ''}${r.due ? `, срок ${dm(r.due)}` : ''}`,
@@ -8070,7 +8104,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const model = !media?.shelf && (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
   const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
   const used: string[] = [], sys = systemPrompt(db, mem, skills, `${qText} ${prevQ}`) + conv + life + HUMAN_RULES + BR.lessonsBlock(BR.pickLessons(brain, qText)) + langLine(lang) + nowAnchor(), files: string[] = [];
-  const written: number[] = []; // sums wallet_add really wrote in this answer — checked against the sums he named
+  const written: number[] = [], okUsed: string[] = []; // sums wallet_add really wrote in this answer — checked against the sums he named
   const wantXls = EXCEL_Q.test(qText);
   // 25.12: «Ziyodillo Motorist эмас, Нурилло … тогирлаб кой» → «To'g'riladim» twice, and nothing was moved
   const ciL = fix || CI_WRONG.test(qText.replace(/[ʻ’‘`]/g, "'")) ? await ciLast(chatId) : null, ciWrong = !!ciL && Date.now() - n(ciL.at) < 6 * 3600e3
@@ -8128,6 +8162,7 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
         contents.push({ role: 'user', parts: [{ text: `ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): ${doubt} Если всё верно и числа взяты из сообщения пользователя — повтори ответ без изменений. Отвечай пользователю на ЕГО сообщение: ни слова об этой проверке, функциях и правилах.` }] });
         continue;
       }
+      if (checked && stillFake(qText, text, okUsed, WRITES)) text = honestNo(qText);
       text = fixRelDay(humanize(text)) || 'Не нашёл, что ответить. Переформулируйте, пожалуйста.';
       // a long report the AI wrote from a function's data → that data as Excel + the head of the text (owner's wish)
       let full = '';
@@ -8153,9 +8188,11 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
         if (!tdb && TOOLS[name] && needsCrm(name) && db?._lazy) { progress?.('Загружаю данные CRM'); db = await db._lazy; }
         result = !TOOLS[name] ? { error: 'нет такой функции' }
           : db.meta.data_error && !NO_CRM.has(name) ? { error: db.meta.data_error } // no CRM data → say so, never answer with zeros
+          : name === 'wallet_add' && !media && (forced || walletAsk(qText)) && strangeSum(qText, n(args.amount)) ? { error: STRANGE_SUM, retry: true }
           : await TOOLS[name].run(tdb || db, args, { chatId, media, app, actions, qText, lastBot, prevQ });
       } catch (e) { result = { error: redact((e as Error).message) }; }
       trace.push({ tool: name, ms: Date.now() - tf });
+      if (result && !result.error) okUsed.push(name);
       if (results.length < 60000) results += JSON.stringify(result ?? null).slice(0, 20000) + '\n';
       // Excel: the file is made by the code from the function's own result — the same numbers as in the answer
       if (xls && result && !result.error && !result.retry && !files.length) {
@@ -8170,6 +8207,12 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
       if (result?.next) decl = addTools(decl, String(result.next).split(/[,\s]+/));
       if (name === 'skill_use' || name === 'bot_help') decl = declarations; // a skill's steps may need any function
       responses.push({ functionResponse: { name, response: { result } } });
+    }
+    // 29.12: «каждый месяц 30-го напоминай про ЖЭК» was only REMEMBERED as a rule — no reminder ever came → the schedule is made too
+    if (!forced && done.length && done.every(c => c.name === 'remember') && wantsSchedule(qText)) {
+      forced = checked = true; forceNext = ['reminder_add', 'routine_add']; decl = addTools(decl, forceNext);
+      contents.push({ role: 'user', parts: [...responses, { text: 'ПРОВЕРКА ПЕРЕД ОТВЕТОМ (это пишет бот, не пользователь): он просит напоминать РЕГУЛЯРНО, а ты только запомнил — само напоминание не придёт. Создай его: reminder_add с repeat (daily / weekly / monthly) и ближайшей датой; без часа — 09:00.' }] });
+      continue;
     }
     // 12.12: «Qahramonjondan 500 dollar oldim, yozib qo'y» → wallet_add wrote an OLD lunch from the history, the $500 was
     // lost, and the template said «Yozib qo'ydim» → a sum he named and no wallet_add wrote = one more FORCED wallet_add
@@ -8967,6 +9010,16 @@ export async function walletFixOnce(from = '2026-11-23', to = '2026-11-25', name
   await kvPut(key, { fixed, at: new Date().toISOString() });
   return fixed;
 }
+export async function promiseCheck(chatId: number): Promise<number> {
+  const since = localToUtc(`${todayStr()}T00:00`)!.toISOString();
+  const rows = await sb(`ai_messages?chat_id=eq.${chatId}&created_at=gte.${q(since)}&order=id&limit=400&select=role,text,tools`).catch(() => []);
+  const turns: { q: string; a: string; tools: string }[] = [];
+  for (let i = 0; i + 1 < (rows || []).length; i++) if (rows[i].role === 'user' && rows[i + 1].role === 'model') turns.push({ q: String(rows[i].text || ''), a: String(rows[i + 1].text || ''), tools: String(rows[i + 1].tools || '') });
+  const miss = missedToday(turns, WRITES); if (!miss.length) return 0;
+  const txt = `🔎 Bugungi va'dalarimni tekshirdim. ${miss.length > 1 ? 'Bular bajarilmay qolibdi' : 'Bu bajarilmay qolibdi'}:\n${miss.map((x, i) => `${i + 1}) ${x}`).join('\n')}\n\nQaysi birini hozir qilay? Raqamini yozing.`;
+  await say(chatId, txt); await remember(chatId, "(JUMAVOY o'zi yozdi)", txt, 'care').catch(() => {});
+  return miss.length;
+}
 async function tick() {
   const res: Record<string, any> = { reminders: 0 };
   await ensureWebhook().catch(e => console.warn('webhook', e));
@@ -8988,7 +9041,7 @@ async function tick() {
   const due = await sb(`ai_reminders?sent_at=is.null&due_at=lte.${q(nowIso)}&order=due_at&limit=25`);
   for (const r of due) {
     let patch: any = { sent_at: nowIso };
-    if (r.repeat) { const step = (r.repeat === 'weekly' ? 7 : 1) * 864e5; let next = Date.parse(r.due_at); while (next <= Date.now()) next += step; patch = { due_at: new Date(next).toISOString() }; }
+    if (r.repeat) patch = { due_at: nextRepeat(r.due_at, r.repeat, r.repeat_day) };
     const claimed = await sb(`ai_reminders?id=eq.${r.id}&sent_at=is.null&due_at=eq.${q(r.due_at)}`, { method: 'PATCH', body: patch, prefer: 'return=representation' });
     if (!claimed?.length) continue;
     // its card: a one-time reminder already marked done on the board is not needed; a repeating one opens its card again
@@ -9052,6 +9105,8 @@ async function tick() {
   const watchKeys = rcfg ? [...bdue.values()].filter(x => x.name === 'watch') : [];
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   if (rcfg) await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
+  // 🔎 29.12: 21:00 — what he asked today and no function did. Silent when everything is done
+  if (L.h === 21 && await once(`promises:${L.date}`)) for (const c of chats) await promiseCheck(c).then(k => { if (k) res.promises = k; }).catch(e => console.warn('promises', redact((e as Error).message)));
   // 📵 the app that rings for reminders went quiet — told once a day at 10:00
   if (L.h === 10 && await once(`callswatch:${L.date}`)) for (const c of chats) await callsWatch(c).catch(e => console.warn('calls watch', redact((e as Error).message)));
   // 🤝 a word from the talk (careNote): once a working day at CARE_HOUR, not on his day off, not in quiet hours

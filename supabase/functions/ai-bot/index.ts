@@ -20,7 +20,7 @@
 //                  добавляет свой бесплатный дневной лимит; кончился у одного — бот сам берёт следующий
 //   GH_TOKEN       GitHub-токен с правом ЧТЕНИЯ репозитория mitalcrm-data
 //   необязательные: GEMINI_MODEL (по умолчанию gemini-3.1-flash-lite — самые большие бесплатные лимиты), GH_OWNER, GH_REPO,
-//   TZ_NAME (Asia/Tashkent), MORNING_AT (9), EVENING_HOUR (19), ALERT_HOUR (11), QUIET_DAYS (Sun — без рассылок),
+//   TZ_NAME (Asia/Tashkent), MORNING_TIME (08:45), EVENING_HOUR (19), ALERT_HOUR (11), QUIET_DAYS (Sun — без рассылок),
 //   TAVILY_API_KEY (поиск в интернете, если у ключа Gemini нет бесплатного Google Search), GEMINI_SEARCH_MODEL
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET — Google Календарь, Gmail (чтение), Контакты через /google (README, раздел «Google»)
 //   NEWS_RSS — свои ленты новостей через запятую (по умолчанию spot.uz, gazeta.uz, kun.uz)
@@ -33,6 +33,7 @@
 import * as RC from './recon.ts';
 import * as LD from './leads.ts';
 import * as SF from './safe.ts';
+import * as MB from './brief.ts';
 import * as PM from '../_shared/promise.ts';
 import { canonPlaces, sameWords, heardLike, heardOne, cityWord, routeOf, routeFit } from '../_shared/names.ts';
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo, wantsSchedule, missedToday, shortNote, askAmounts } from '../_shared/human.ts';
@@ -1038,6 +1039,7 @@ async function onButton(q: any) {
   if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
   if (/^wn:(ok|no):\d+$/.test(String(q.data || '')) && chatId) return wantButton(q, chatId, answer);
   if (/^ld:(talk|later):\d+$/.test(String(q.data || '')) && chatId) return leadButton(q, chatId, answer);
+  if (/^mb:(rep:\d{4}-\d\d-\d\d|leads)$/.test(String(q.data || '')) && chatId) return morningButton(q, chatId, answer);
   if (/^sf:(s|del|yes|no|hide|p|add|clean):?\d*$/.test(String(q.data || '')) && chatId) return safeButton(q, chatId, answer);
   if (/^rc:(rep|undo|end)$/.test(String(q.data || '')) && chatId) return reconButton(q, chatId, answer);
   if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
@@ -1393,24 +1395,20 @@ export function dayPlanKeyboard(rows: any[], today = todayStr()) {
 }
 async function dayPlan(chatId: number, db?: any) {
   const rows = await taskRows(chatId).catch(e => { console.warn('plan tasks', (e as Error).message); return []; });
+  const x = (await kvGet(`mp:${chatId}`).catch(() => null))?.v; // this morning's brief: only the tasks and the reminders in it are redrawn
+  if (x?.date === todayStr() && x.v === 2) return morningPlan(chatId, x, rows);
   const d = db || DBC?.db || await loadDB().catch(() => null);
   let collect: any = null;
   try { if (d && !d.meta?.data_error) collect = TOOLS.collect_today.run(d, { limit: 6 }, { chatId }); } catch (e) { console.warn('pin collect', (e as Error).message); }
-  const x = (await kvGet(`mp:${chatId}`).catch(() => null))?.v; // the rest of this morning's message (see morningExtras)
-  return { text: (x?.date === todayStr() ? morningText(rows, collect, x) : dayPlanText(rows, collect)).slice(0, 4000), reply_markup: dayPlanKeyboard(rows) };
+  return { text: dayPlanText(rows, collect).slice(0, 4000), reply_markup: dayPlanKeyboard(rows) };
 }
-// 18.12: the morning is ONE message — the short plan with its buttons, pinned. Tasks and the collection are redrawn after a change,
-// the rest (weather, promises, the plan, the calendar) is kept as it was in the morning
-export function morningText(rows: any[], collect: any, x: { top?: string; rest?: string }, L = localParts()) {
-  const today = L.date, { open, done, rest } = dayTasks(rows, today), total = open.length + done.length;
-  const out = [`☀️ План на ${dm(today)}, ${WD_RU[L.wd] || ''}`]; if (x.top) out.push(x.top);
-  const line = (t: any) => `${t.status === 'doing' ? '▶️' : '⬜'} ${t.title}${t.remind && !t.remind.sent ? ` · ⏰ ${nowTime(t.remind.at).slice(-5)}` : ''}${t.due && t.due < today ? ` · ⚠️ срок был ${dm(t.due)}` : ''}`;
-  if (total) out.push(`📋 Задачи на сегодня: ${done.length} из ${total} готово\n` + lines(open, line, PIN_MAX) + (done.length ? `${open.length ? '\n' : ''}${done.slice(0, 4).map((t: any) => `✅ ${t.title}`).join('\n')}` : ''));
-  else out.push(`📋 Задач на сегодня нет${rest ? `, на доске ещё ${rest}` : ''}`);
-  if (collect && !collect.error && collect.count) out.push(`📞 Дожать: срок сегодня ${$(collect.due_today_total)}, просрочка ${$(collect.overdue_total)}\n`
-    + lines(collect.rows, (r: any) => `• ${r.client} · ${first(r.agent)} — ${$(r.due_today + r.overdue)}`, 5));
-  if (x.rest) out.push(x.rest);
-  return out.join('\n\n');
+async function morningPlan(chatId: number, x: MB.Stored, rows: any[]) {
+  const today = todayStr(), rem = (await remindersToday(chatId)).map((r: any) => ({ t: nowTime(r.due_at).slice(-5), text: String(r.text) })), t = dayTasks(rows, today);
+  const open = t.open.filter(y => !rem.some((z: any) => z.text === y.title)); // a reminder has its own card on the board: one line, not two
+  const kb: any[] = open.slice(0, MB.TASKS_MAX).map(y => [{ text: `${y.status === 'doing' ? '▶️' : '⬜'} ${short(y.title, 32)}`, callback_data: `dp:done:${y.id}` }]);
+  kb.push([{ text: '📋 Doska', web_app: { url: tasksUrl() } }, walletButton(), { text: '🔄', callback_data: 'dp:ref:0' }]);
+  const more = [...(x.repDay ? [{ text: '📄 Jamoa hisoboti', callback_data: `mb:rep:${x.repDay}` }] : []), ...(x.leads ? [{ text: `🤝 Yangi mijozlar (${x.leads})`, callback_data: 'mb:leads' }] : [])]; if (more.length) kb.push(more);
+  return { text: MB.render(x, { ...t, open }, rem), reply_markup: { inline_keyboard: kb } };
 }
 async function pinOf(chatId: number, date = todayStr()): Promise<number> {
   const r = await sb(`ai_events?key=like.${q(`pin:${chatId}:${date}:*`)}&select=key&order=created_at.desc&limit=1`).catch(() => []);
@@ -4242,7 +4240,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
     },
   },
   agent_day_file: {
-    desc: 'HTML-ФАЙЛ: ПОЛНЫЙ ОТЧЁТ ПО АГЕНТАМ ЗА ДЕНЬ (как приходит в 9:00): у кого из клиентов был, по маршруту и вне его, минуты по GPS, о чём говорил, заказы, оплаты и возвраты из LINKO со сверкой с CRM, к кому не заехал. Вызывай на «пришли отчёт за вчера / за 15.12», «kechagi hisobotni yubor», «HTML отчёт». Файл уходит в чат сам.',
+    desc: 'HTML-ФАЙЛ: ПОЛНЫЙ ОТЧЁТ ПО АГЕНТАМ ЗА ДЕНЬ (как под утренним брифингом): у кого из клиентов был, по маршруту и вне его, минуты по GPS, о чём говорил, заказы, оплаты и возвраты из LINKO со сверкой с CRM, к кому не заехал. Вызывай на «пришли отчёт за вчера / за 15.12», «kechagi hisobotni yubor», «HTML отчёт». Файл уходит в чат сам.',
     params: { day: { type: 'string', description: 'YYYY-MM-DD, по умолчанию вчера' } },
     async run(_db, a, ctx) {
       const t = todayStr(), day = /^\d{4}-\d{2}-\d{2}$/.test(String(a.day || '')) ? a.day : addDays(t, -1);
@@ -6353,8 +6351,9 @@ const daysText = (d: number[]) => !d.length || d.length === 7 ? 'har kuni' : d.j
 export const BUILTIN: Record<string, { label: string; def: () => string[]; grace: number; quiet: boolean; days?: number[]; off?: boolean }> = {
   // 18.12 (owner: «убери лишнее»): one message at 9:00 + the report file; noorders, watch, idea and content are OFF until he
   // asks for them («… ni yoq»). MORNING_AT is a new name on purpose: an old MORNING_HOUR=8 secret must not bring 8:00 back
-  morning: { label: '🌅 Ertalabki reja', def: () => [hh(CFG.hour('MORNING_AT', 9))], grace: 180, quiet: false },
-  report: { label: '📄 Kechagi hisobot (HTML fayl)', def: () => [hh(CFG.hour('MORNING_AT', 9))], grace: 180, quiet: false },
+  // 30.12 (owner): one brief at 8:45, every day; the report file is a button under it (its own message is off until he asks)
+  morning: { label: '☀️ Ertalabki brifing (matn va ovoz)', def: () => [env('MORNING_TIME', '08:45')], grace: 180, quiet: false, days: [1, 2, 3, 4, 5, 6, 7] },
+  report: { label: '📄 Kechagi hisobot (HTML fayl) alohida', def: () => ['09:00'], grace: 180, quiet: false, off: true },
   noorders: { label: '🚨 Buyurtmasiz agentlar', def: () => [hh(CFG.hour('ALERT_HOUR', 11))], grace: 90, quiet: true, off: true },
   watch: { label: '🔔 Birinchi yozaman (muhim voqealar)', def: () => PX_HOURS.map(hh), grace: 60, quiet: true, off: true },
   idea: { label: '💡 Kun g\'oyasi', def: () => [hh(CFG.hour('IDEA_HOUR', 13))], grace: 120, quiet: true, off: true },
@@ -8926,23 +8925,105 @@ async function morningBrief(db: any, chatId: number, world?: World) {
   if (w.news?.length) out.push('📰 Новости:\n' + lines(w.news, (x: any) => `• ${x.title} (${x.source})`, 5) + '\nЕщё: /news');
   return out.join('\n\n');
 }
-// what the short morning message says besides the tasks and the collection (/brief still gives everything)
-export async function morningExtras(db: any, chatId: number) {
-  const w = await morningWorld(chatId), out: string[] = [];
-  const pr = promisesState(db);
-  if (pr.today.length) out.push('🤝 Обещали оплатить сегодня:\n' + lines(pr.today, (p: any) => `• ${p.client} · ${first(p.agent)} — ${$(p.promised)}`, 5));
-  if (pr.broken.length) out.push('❌ Не сдержали обещание:\n' + lines(pr.broken, (p: any) => `• ${p.client} · ${first(p.agent)} — ${$(p.promised)} на ${dm(p.date)}`, 3));
-  const fc = TOOLS.plan_forecast.run(db, {}, { chatId }), wp = (fc.rows || []).filter((x: any) => x.plan);
-  if (wp.length) out.push(`📈 План периода, осталось ${fc.work_days_left} раб. дн.: ` + wp.map((x: any) => `${first(x.agent)} ${x.done_pct}%`).join(' · '));
-  const g = w.google; if (g && !g.error) { const t = worldGoogle({ ...w, google: { ...g, mail: [] } } as World); if (t) out.push(t); }
-  const pers = await personalBrief(chatId).catch(() => ''); if (pers) out.push(pers);
-  const titles = new Set((await taskRows(chatId).catch(() => [])).map((t: any) => t.title));
-  const rem = (await remindersToday(chatId).catch(() => [])).filter((r: any) => !titles.has(r.text));
-  if (rem.length) out.push('⏰ Напоминания:\n' + rem.map((r: any) => `• ${nowTime(r.due_at).slice(-5)} — ${r.text}`).join('\n'));
-  const x = { date: todayStr(), top: worldTop(w), rest: out.join('\n\n') };
-  await kvPut(`mp:${chatId}`, x, (await kvGet(`mp:${chatId}`).catch(() => null))?.id || 0);
+// ───────────── ☀️ 30.12: the morning brief at 8:45 (brief.ts) ─────────────
+// A run of the function has ~2 s of CPU. The CRM grew, and from 25.12 the old plan died at 9:00 without a word. Now three runs, each a request
+// of its own: «rep» (yesterday, agent by agent), «facts» (the CRM in numbers), «brief» (weather, tasks, one AI request, the message) — and the voice.
+const SKY_UZ: [RegExp, string][] = [[/гроз/, 'momaqaldiroq'], [/снег|снеж/, 'qor'], [/лив|дожд|морос/, 'yomgʻir'], [/туман|измороз/, 'tuman'], [/малооблач/, 'biroz bulutli'], [/облач|пасмур/, 'bulutli'], [/ясно/, 'ochiq']];
+async function morningWeather(trip: boolean) {
+  const l = await weatherFor(trip ? HOME_CITIES : [{ name: 'Toshkent', lat: 41.2995, lon: 69.2401 }, ...HOME_CITIES], 1), d = l.map((c: any) => c.days?.[0]).filter(Boolean); if (d.length !== l.length) return '';
+  const one = (x: any[], name: string) => `${name} ${deg(Math.min(...x.map(y => n(y.min))))}…${deg(Math.max(...x.map(y => n(y.max))))}, ${(SKY_UZ.find(([re]) => re.test(String(x[0].sky))) || [, ''])[1]}`.replace(/, $/, '');
+  return trip ? one(d, 'vodiyda') : `${one([d[0]], 'Toshkent')}, ${one(d.slice(1), 'vodiyda')}`;
+}
+export async function morningRep() {
+  const days = reportDays(todayStr()).reverse(); // Monday: Sunday if somebody worked, else Saturday
+  for (const day of days) {
+    const r = await agentReport(day, true), rows = r.agents.map(a => ({ a: a.agent, visited: a.totals.visited, said: a.totals.said, orders: a.totals.orders, paid: a.totals.paid, paid_uzs: a.totals.paid_uzs }));
+    if (r.agents.some(a => a.check.stale)) await once(`repstale:${day}`);
+    if (days.length > 1 && day === days[0] && !rows.some(x => x.visited || x.orders || x.paid)) continue;
+    await kvSetKey('mb:rep', { date: todayStr(), day, rows }); return rows.length;
+  }
+  return 0;
+}
+export async function morningFacts(db: any, chatId: number) {
+  const t = todayStr(), own = ciOwner(db), c: any = TOOLS.collect_today.run(db, { limit: 4 }, { chatId }), fc: any = TOOLS.plan_forecast.run(db, {}, { chatId }), leads = await leadRows(chatId).catch(() => []);
+  const won = await leadWon(chatId, db, leads).catch(() => []), pb = await payBook().catch(() => []), pr = promisesState(db), wants = await sb(`client_wants?status=eq.new${own ? `&owner_id=eq.${own}` : ''}&select=client,product,agent&order=id.desc&limit=100`).catch(() => []);
+  const promises = pb.filter(p => p.state === 'today' || p.state === 'late').sort((a, b) => a.state === b.state ? 0 : a.state === 'today' ? -1 : 1).slice(0, 8).map(p => ({ client: p.client, agent: p.agent, sum: p.amount == null ? '' : MB.sum(p.amount, p.currency), debt: p.debt == null ? null : Math.round(n(p.debt)), state: p.state as string, date: p.date, tries: p.tries }));
+  for (const [l, state] of [[pr.today, 'today'], [pr.broken, 'late']] as [any[], string][]) for (const p of l.slice(0, 4)) if (!promises.some(x => norm(x.client) === norm(p.client))) promises.push({ client: p.client, agent: p.agent, sum: MB.usd(p.promised), debt: null, state, date: p.date, tries: 1 });
+  const w = (wants || [])[0], plan = (fc.rows || []).filter((x: any) => x.plan);
+  const f = { date: t, collect: c.count ? { count: c.count, due: Math.round(n(c.due_today_total)), late: Math.round(n(c.overdue_total)), rows: c.rows.map((r: any) => ({ client: r.client, agent: r.agent || '', sum: Math.round(n(r.due_today) + n(r.overdue)) })) } : null, promises,
+    plan: plan.length ? { left: fc.work_days_left, passedPct: Math.round(n(fc.work_days_passed) / Math.max(1, n(fc.work_days_total)) * 100), rows: plan.map((x: any) => ({ a: x.agent, pct: x.done_pct })) } : null,
+    stopped: stoppedClients(db).slice(0, 2).map((x: any) => ({ client: x.client, agent: x.agent, days: x.days_without_order })), wants: { count: (wants || []).length, top: w ? `${w.client} (${first(w.agent)}): ${short(String(w.product), 60)}` : undefined }, leads: { won: won.map(x => x.client) } };
+  await kvSetKey(`mb:f:${chatId}`, f); return f;
+}
+const NO_FACTS = { collect: null, promises: [], plan: null, stopped: [], wants: { count: 0 }, leads: { won: [] } };
+export async function dayBrief(chatId: number) {
+  const t = todayStr(), y = addDays(t, -1), F: any = (await kvGet(`mb:f:${chatId}`).catch(() => null))?.v, R: any = (await kvGet('mb:rep').catch(() => null))?.v, crm = F?.date === t ? F : NO_FACTS;
+  const life = await lifeData(chatId, true).catch(() => null), trip = life?.trip?.totals?.UZS ? { title: life.trip.title, left: Math.round(n(life.trip.totals.UZS.balance)), pace: Math.round(n(life.trip.pace?.UZS)) } : null;
+  const ok = <T,>(p: Promise<T>, d: T) => Promise.race([p, new Promise<T>(r => setTimeout(() => r(d), 9000))]).catch(e => { console.warn('brief part', redact((e as Error).message)); return d; });
+  const [rows, rem, weather, g, leads, spent, ledger, seen, talk] = await Promise.all([taskRows(chatId).catch(() => []), remindersToday(chatId), ok(morningWeather(!!life?.trip), ''), ok(googleBrief(chatId) as Promise<any>, null), leadRows(chatId).catch(() => []),
+    sb(`ai_wallet?chat_id=eq.${chatId}&day=eq.${y}&kind=eq.expense&select=amount,currency`).catch(() => []), ledgerOf(chatId).catch(() => []), kvGet(`calls_seen:${chatId}`).catch(() => null), ok(convContext(chatId, ''), '')]);
+  const by = new Map<string, number>(); for (const r of spent || []) by.set(r.currency, (by.get(r.currency) || 0) + n(r.amount));
+  const at = n(seen?.v?.at), sun = MB.isSunday(t);
+  const f: MB.Facts = { ...crm, date: t, rep: R?.date === t ? { day: R.day, rows: R.rows } : null, tasks: dayTasks(rows, t).open.filter((x: any) => !rem.some((r: any) => r.text === x.title)).map((x: any) => ({ title: x.title, due: x.due, status: x.status, progress: n(x.progress), priority: n(x.priority) })),
+    rem: rem.map((r: any) => ({ t: nowTime(r.due_at).slice(-5), text: String(r.text) })), leads: { won: crm.leads.won, due: sun ? [] : LD.due(leads, t).map(x => x.client) }, spent: [...by].map(([cur, sum]) => ({ cur, sum })), trip, weather,
+    events: (g?.events || []).map((e: any) => `${e.all_day ? 'kun boʻyi' : e.time} ${e.title}${e.location ? `, ${e.location}` : ''}`), birthdays: (g?.birthdays || []).map((b: any) => `${b.name}: ${b.when === 'today' ? 'bugun' : 'ertaga'} tugʻilgan kuni`),
+    debts: ledgerBalances(ledger).filter(b => b.due && b.due <= addDays(t, 1)).map((b: any) => b.sum < 0 ? `${b.person}ga ${moneyUz(-b.sum, b.currency)} qaytarish muddati ${dm(b.due)}` : `${b.person} sizga ${moneyUz(b.sum, b.currency)} qaytarishi kerak, muddati ${dm(b.due)}`), phoneOff: !!at && rem.length > 0 && Date.now() - at > 3 * 3600e3 };
+  const c = MB.candidates(f), txt = JSON.stringify({ ...f, sana: MB.dayUz(t), nomzodlar: c.map(x => x.text) });
+  const raw = await Promise.race([gemini({ contents: [{ role: 'user', parts: [{ text: MB.prompt(f, c, talk, txt) }] }], generationConfig: { temperature: 0.7, responseMimeType: 'application/json' } }, smartOn() ? smartModel() : CFG.model()), new Promise<any>(r => setTimeout(() => r(null), 45e3))])
+    .then((d: any) => (d?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('')).catch(e => { console.warn('brief ai', redact((e as Error).message)); return ''; });
+  const said = MB.parseSaid(fixScripts(raw), txt, c), x = MB.store(f, said);
+  await kvSetKey(`mp:${chatId}`, x);
+  if (!await pinDayPlan(chatId, undefined, false)) throw new Error('ertalabki brifing yuborilmadi');
+  await once(`morning:${t}`); // first of all: it is sent
+  console.log('morning brief', 'crm', F?.date === t, 'team', !!f.rep, 'ai', !!said.hello, 'own voice', !!said.voice, 'candidates', c.length);
+  if (await voiceMode(chatId) !== 'off') { const v = said.voice || MB.voiceOf(x, f.rem); if (!await voiceApart(chatId, v)) await sayVoice(chatId, v).catch(e => console.warn('brief voice', redact((e as Error).message))); }
+  await remember(chatId, '(ertalabki brifing, JUMAVOY o\'zi yozdi)', MB.render(x, { ...dayTasks(rows, t) }, f.rem), 'brief').catch(() => {}); // «birinchisini qil» — he may answer it
   return x;
 }
+async function morningTick(L: any, cfg: RtCfg, chats: number[]): Promise<string> {
+  const b = builtinOf(cfg, 'morning'); if (!b.on || !b.days.includes(isoWd(L.date)) || !b.times[0]) return '';
+  const at = minutesOf(L.time) - minutesOf(b.times[0]); if (at < -12 || at > BUILTIN.morning.grace) return '';
+  if ((await sb(`ai_events?key=eq.${q(`morning:${L.date}`)}&select=key`))?.length) return '';
+  const [rep, facts] = await Promise.all([kvGet('mb:rep').catch(() => null), kvGet(`mb:f:${chats[0]}`).catch(() => null)]);
+  const st = MB.stepAt(at, { rep: rep?.v?.date === L.date, facts: facts?.v?.date === L.date }); if (!st) return '';
+  // a run stopped by the server is tried again: the report and the numbers every 2 minutes, the brief every 5
+  if (!await once(`mbstep:${L.date}:${b.times[0]}:${st}:${Math.floor((at + 20) / (st === 'brief' ? 5 : 2))}`)) return '';
+  await heavy(st, { chats }); return st;
+}
+async function morningButton(q0: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, act, day] = String(q0.data).split(':');
+  if (act === 'leads') { await answer(); return await leadMorning(chatId, DBC?.db) || await say(chatId, '🤝 Bugun qoʻngʻiroq qilinadigan yangi mijoz qolmadi.'); }
+  if (!await once(`mbfile:${chatId}:${day}:${Math.floor(Date.now() / 60e3)}`)) return answer('Tayyorlayapman…');
+  await answer('📄 Tayyorlayapman, yarim daqiqa…'); return heavy('repfile', { chats: [chatId], day });
+}
+// ── heavy work in a request of its own (fresh CPU): the steps of the brief, the evening, the week ──
+async function heavy(name: string, b: any) { if (!await selfPost('slot', { name, ...b }, true)) await slotRun({ name, ...b }); }
+export async function slotRun(b: any) {
+  const chats = (b.chats || []).map(Number).filter((c: number) => CFG.allowed().includes(String(c))), key = String(b.key || ''), t0 = Date.now();
+  try {
+    if (b.name === 'rep') await morningRep();
+    else if (b.name === 'brief') for (const c of chats) await dayBrief(c);
+    else if (b.name === 'repfile') { try { const r = await agentReport(String(b.day)); for (const c of chats) await sendAgentReport(c, r); } catch (e) { for (const c of chats) await say(c, `📄 Hisobot yigʻilmadi: ${redact((e as Error).message)}`); throw e; } }
+    else {
+      const db: any = await loadDB(true);
+      if (db.meta.data_error) { if (b.name !== 'facts' && await once(`dataerr:${todayStr()}`)) for (const c of chats) await say(c, '⚠️ ' + db.meta.data_error); throw new Error(db.meta.data_error); }
+      for (const c of chats) { if (b.name === 'facts') await morningFacts(db, c); else if (HEAVY[b.name]) await HEAVY[b.name](db, c); }
+    }
+    if (key) await once(`ok:${key}`);
+    console.log('slot', b.name, Date.now() - t0, 'ms');
+  } catch (e) { if (key) await unonce(key); console.warn('slot', b.name, redact((e as Error).message)); if (!(globalThis as any).EdgeRuntime?.waitUntil && key) throw e; }
+}
+const HEAVY: Record<string, (db: any, c: number) => Promise<any>> = {
+  // 30.12: one message at 19:00 — who collected what, who has a problem, what he has to decide (with buttons)
+  evening: async (db, c) => {
+    const p = await teamPulse(db).catch(e => { console.warn('pulse', redact((e as Error).message)); return null; }), cg = await collectBrief(db, c).catch(() => '');
+    const kb = [...(p?.kb || []), ...(cg ? collectKeyboard().inline_keyboard : [])]; if (kb.length) KB.set(c, { inline_keyboard: kb });
+    await say(c, [p?.text || eveningBrief(db), cg].filter(Boolean).join('\n\n'));
+  },
+  learn: async (_db, c) => { await convTick(c).catch(() => 0); await learnFromChat(c); MEM.delete(c); }, // 18.12: learns without a message; what was learned — /memory, /learn
+  week: (db, c) => weekSend(db, c),
+  export: (db, c) => sendExport(db, c), // the weekly fresh source for NotebookLM: Monday evening, not in the morning
+};
 
 // ───────────── 18.12 (owner): every day at 9:00 — the HTML report about yesterday, agent by agent (_shared/agentday.ts) ─────────────
 const localHm = (iso: string) => localParts(new Date(iso)).time;
@@ -9607,7 +9688,10 @@ async function tick() {
     const key = `${name}:${L.date}`;
     if (rcfg) { if (!bdue.has(key)) return; }
     else if (L.h !== hour || CFG.quiet().includes(L.wd)) return; // settings unreadable: the old fixed hours
-    if (!await once(key)) return;
+    const late = rcfg ? n(bdue.get(key)?.late) : 0;
+    // 29.12 the 19:00 message was stopped by the server half way («CPU Time exceeded») and nobody knew: no «ok» after 6 minutes → once more
+    if (!await once(key) && !(HEAVY[name] && late >= 6 && late <= 12 && !(await sb(`ai_events?key=eq.${q(`ok:${key}`)}&select=key`).catch(() => [1]))?.length && await once(`again:${key}`))) return;
+    if (HEAVY[name]) { await heavy(name, { chats, key }); res[name] = 'sent'; return; }
     if (rcfg && bdue.get(key)!.late > 20) console.log('routine late', key, bdue.get(key)!.late, 'min');
     try {
       db = db || await loadDB(true);
@@ -9618,38 +9702,25 @@ async function tick() {
       for (const c of chats) await fn(db, c); res[name] = 'sent';
     } catch (e) { await unonce(key); throw e; }
   };
-  await slot('morning', CFG.hour('MORNING_AT', 9), async (db, c) => {
-    await morningExtras(db, c).catch(e => console.warn('morning', redact((e as Error).message)));
-    if (!await pinDayPlan(c, db, false)) throw new Error('утренний план не отправился');
-    if (L.wd === 'Mon') await sendExport(db, c).catch(e => console.warn('export', e.message)); // weekly fresh source for NotebookLM
-  });
+  if (rcfg) await morningTick(L, rcfg, chats).then(st => { if (st) res.morning = st === 'brief' ? 'sent' : st; }).catch(e => console.warn('morning', redact((e as Error).message)));
   // not in the same run as the morning plan: the server gives a run about 2 s of CPU — the file goes a minute later
   await agentReportTick(res.morning ? undefined : bdue.get(`report:${L.date}`), L.date, chats).then(k => { if (k) res.report = k; }).catch(e => console.warn('agent report', redact((e as Error).message)));
   await agentRecheck(L, chats).catch(e => console.warn('recheck', redact((e as Error).message)));
   if (rcfg) await slot('noorders', CFG.hour('ALERT_HOUR', 11), async (db, c) => { const t = noOrdersAlert(db); if (t) await say(c, t); });
-  // 30.12: one message at 19:00 — who collected what, who has a problem, what he has to decide (with buttons)
-  await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => {
-    const p = await teamPulse(db).catch(e => { console.warn('pulse', redact((e as Error).message)); return null; }), cg = await collectBrief(db, c).catch(() => '');
-    const kb = [...(p?.kb || []), ...(cg ? collectKeyboard().inline_keyboard : [])]; if (kb.length) KB.set(c, { inline_keyboard: kb });
-    await say(c, [p?.text || eveningBrief(db), cg].filter(Boolean).join('\n\n'));
-  });
-  await slot('learn', CFG.hour('LEARN_HOUR', 22), async (_db, c) => {
-    await convTick(c).catch(() => 0);
-    await learnFromChat(c); MEM.delete(c); // 18.12: learns without a message; what was learned — /memory, /learn
-  });
+  const none = async () => {}; // the work itself is in HEAVY
+  await slot('evening', CFG.hour('EVENING_HOUR', 19), none);
+  await slot('learn', CFG.hour('LEARN_HOUR', 22), none);
+  if (L.wd === 'Mon' && L.h === 20 && await once(`export:${L.date}`)) await heavy('export', { chats });
   const watchKeys = rcfg ? [...bdue.values()].filter(x => x.name === 'watch') : [];
   for (const w of watchKeys) await slot(w.key.split(':')[0], w.hour, async (db, c) => { await proactiveRun(db, c, w.hour); });
   if (rcfg) await slot('idea', CFG.hour('IDEA_HOUR', 13), async (db, c) => { await ideaOfDay(db, c); });
   // 🔎 29.12: 21:00 — what he asked today and no function did. Silent when everything is done
   if (L.h === 21 && await once(`promises:${L.date}`)) for (const c of chats) await promiseCheck(c).then(k => { if (k) res.promises = k; }).catch(e => console.warn('promises', redact((e as Error).message)));
-  // 🤝 30.12: the new clients whose day has come — 10:00, not on Sunday
-  if (L.h === 10 && L.wd !== 'Sun' && !CFG.quiet().includes(L.wd) && await once(`leads:${L.date}`)) for (const c of chats) await leadMorning(c, db || DBC?.db).then(k => { if (k) res.leads = k; }).catch(e => console.warn('leads', redact((e as Error).message)));
-  // 📵 the app that rings for reminders went quiet — told once a day at 10:00
-  if (L.h === 10 && await once(`callswatch:${L.date}`)) for (const c of chats) await callsWatch(c).catch(e => console.warn('calls watch', redact((e as Error).message)));
+  // the new clients whose day has come and the silent phone app are in the brief now (30.12: one message in the morning)
   // 🤝 a word from the talk (careNote): once a working day at CARE_HOUR, not on his day off, not in quiet hours
   if (L.h === CFG.hour('CARE_HOUR', 17) && L.wd !== 'Sun' && !CFG.quiet().includes(L.wd) && await once(`care:${L.date}`))
     for (const c of chats) await careNote(c).then(x => { if (x) res.care = 1; }).catch(e => console.warn('care', redact((e as Error).message)));
-  if (rcfg || L.wd === 'Sat') await slot('week', 18, async (db, c) => { await weekSend(db, c); });
+  if (rcfg || L.wd === 'Sat') await slot('week', 18, none);
   if (rcfg) await slot('content', 11, async (db, c) => { await contentSend(db, c); });
   // 👔 finished interviews / internships → a card for the owner (any time; the candidate waits)
   await hireTickOwner(chats).then(k => { if (k) res.hiring = k; }).catch(e => console.warn('hiring', (e as Error).message));
@@ -10175,7 +10246,7 @@ const HELP = `Я ${CFG.name} — ваш личный AI-помощник: раб
 /limits — сколько осталось запросов Gemini
 /voice — голосовые ответы (авто / всегда / выкл)
 /data — свежесть данных · /new — начать разговор заново
-Каждый день в ${CFG.hour('MORNING_AT', 9)}:00 присылаю короткий план и файл с отчётом по агентам за вчера, в ${CFG.hour('EVENING_HOUR', 19)}:00 — итог дня.`;
+Каждый день: 8:45 — брифинг (текст и голос), ${CFG.hour('EVENING_HOUR', 19)}:00 — итог дня.`;
 
 const COMMANDS = [['safe', '🔐 Seyf: parollar, kartalar, PINFL (shifrlangan)'], ['xotira', 'Suhbat xotirasi: bugun, kecha, ochiq mavzular'], ['rutin', 'Rutinalar: brif vaqti, tinch soatlar, o\'z rutinalarim'], ['fon', 'Fon vazifalar: uzoq tadqiqot holati'], ['brief', 'Утренний план'], ['today', 'Кого дожимать сегодня'], ['dolg', 'Должники'], ['agents', 'Итоги агентов за период'], ['plan', 'Прогноз выполнения плана'],
   ['tasks', 'Задачи: канбан-доска с кнопками'], ['task', 'Новая задача: /task текст'], ['k', 'Карточка клиента: /k имя'], ['baza', 'База клиентов в Excel / /baza имя'], ['promise', 'Обещания оплат'], ['stop', 'Кто перестал брать'], ['sleep', 'Кто давно не брал'], ['sklad', 'Склад: что заканчивается / /sklad товар'], ['oil', 'OilBook: сводка / /oil точка'],
@@ -10632,6 +10703,13 @@ async function serve(req: Request) {
   if (url.searchParams.has('cron')) {
     if (!CFG.secret() || req.headers.get('x-mital-cron') !== CFG.secret()) return new Response('forbidden', { status: 403 });
     const job = tick().then(r => console.log('tick', JSON.stringify(r))).catch(e => console.error('tick', e));
+    if (rt?.waitUntil) rt.waitUntil(job); else await job;
+    return json({ ok: true });
+  }
+  // heavy work of the schedule, apart from the minute that started it (see heavy)
+  if (url.searchParams.has('slot')) {
+    if (!CFG.secret() || req.headers.get('x-mital-cron') !== CFG.secret()) return new Response('forbidden', { status: 403 });
+    const b: any = await req.json().catch(() => ({})), job = slotRun(b).then(() => usageSettled());
     if (rt?.waitUntil) rt.waitUntil(job); else await job;
     return json({ ok: true });
   }

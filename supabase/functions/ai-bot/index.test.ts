@@ -348,12 +348,12 @@ D.test('telegram flow: access, commands, memory, reminders, notebook, NotebookLM
 
   // cron tick: both reminders fire once, the daily one moves to tomorrow; the morning brief fires once in its hour
   const hourNow = +new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
-  D.env.set('MORNING_AT', String(hourNow)); TG_IDS = true; D.env.set('EVENING_HOUR', String((hourNow + 1) % 24)); D.env.set('ALERT_HOUR', String((hourNow + 2) % 24));
+  D.env.set('MORNING_TIME', new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() - 5 * 60e3))); TG_IDS = true; D.env.set('EVENING_HOUR', String((hourNow + 1) % 24)); D.env.set('ALERT_HOUR', String((hourNow + 2) % 24));
   const r1 = await M.tick();
   eq(r1.reminders, 2, 'both reminders sent'); eq(r1.morning, 'sent', 'morning brief sent');
   const r2 = await M.tick();
   TG_IDS = false;
-  assert(sentTexts().filter(t => t.startsWith('☀️ План на')).length === 1 && !sentTexts().some(t => /BUGUN ·/.test(t)), 'the morning is one message');
+  assert(sentTexts().filter(t => t.startsWith('☀️ Assalomu alaykum')).length === 1 && !sentTexts().some(t => /BUGUN ·/.test(t)), 'the morning is one message');
   assert(SENT.some(s => s.method === 'pinChatMessage'), 'and it is pinned');
   eq(r2.reminders, 0, 'not sent twice'); eq(r2.morning, undefined, 'brief not sent twice');
   const daily = DB.ai_reminders.find(r => r.repeat === 'daily');
@@ -2441,7 +2441,7 @@ D.test('25.11 ideas from Mark LVII: routines (time in words, quiet hours, late c
   assert(/R1/.test(c1.text) && /R2/.test(c2.text) && /R3/.test(c3.text), 'own routines numbered: ' + c1.text);
   assert((await M.TOOLS.routine_add.run(null, { what: 'do', text: 'x', type: 'weekly', time: '17:00' }, ctx)).error, 'weekly without days → asks which days');
   const list = (await M.TOOLS.routine_list.run(null, {}, ctx)).text;
-  assert(/Ertalabki reja — 08:30/.test(list) && /⏸ 💡/.test(list) && /R2 ⚙️ bajaradi/.test(list) && /Tinch soatlar: 23:00–07:00/.test(list), 'routine list: ' + list);
+  assert(/Ertalabki brifing \(matn va ovoz\) — 08:30/.test(list) && /⏸ 💡/.test(list) && /R2 ⚙️ bajaradi/.test(list) && /Tinch soatlar: 23:00–07:00/.test(list), 'routine list: ' + list);
   const row = DB.ai_messages.find(r => r.chat_id === -1 && r.tools === 'rt:cfg'); assert(row, 'settings kept in the kv rows');
   // the routines are due: R1 2 min ago (say), R2 10 min ago (do — runs the instruction with the tools), R3 3 hours ago (too late)
   const st = JSON.parse(row.text), ago = (m: number) => new Date(Date.now() - m * 60e3).toISOString();
@@ -3415,9 +3415,9 @@ D.test('18.12 report: the HTML works without scripts and escapes everything', ()
 });
 D.test('18.12 at 9:00: the file comes once; Monday tells about Saturday; the extra messages are off by default', async () => {
   eq(M.reportDays('2026-12-18'), ['2026-12-17'], 'Friday → Thursday'); eq(M.reportDays('2026-12-21'), ['2026-12-19', '2026-12-20'], 'Monday → Saturday and Sunday');
-  for (const k of ['MORNING_AT', 'EVENING_HOUR', 'ALERT_HOUR']) D.env.delete(k);
+  for (const k of ['MORNING_TIME', 'EVENING_HOUR', 'ALERT_HOUR']) D.env.delete(k);
   const due = (time: string) => M.builtinDue({ builtin: {}, quiet: null, custom: [], seq: 0 }, { date: '2026-12-18', time }).map((x: any) => x.name);
-  eq(due('08:30'), [], 'nothing at 8:00'); eq(due('09:01'), ['morning', 'report'], 'the plan and the report');
+  eq(due('08:30'), [], 'nothing at 8:00'); eq(due('08:46'), ['morning'], 'one brief at 8:45, the report is a button under it');
   for (const t of ['10:05', '11:05', '12:05', '13:05', '14:05', '16:05', '18:05']) eq(due(t).filter((x: string) => !['morning', 'report'].includes(x)), [], 'silence at ' + t);
   eq(due('19:01'), ['evening'], 'the evening stays');
   (fast as any).from = ago(60); DB.field_days = []; DB.team_visit_reports = []; DB.agent_cabinets = [];
@@ -3992,4 +3992,40 @@ D.test('30.12 🔐 the safe: a secret never reaches the AI or the history; the t
     assert(!/Aa11bb22|Cc33dd44|Ee55ff66|Kk99ll00|5555 6666|30101900000001|9860 ?0000/.test(left), 'plain copies are gone'); assert(/Любит чай/.test(left) && /salom/.test(left) && /Said aka/.test(left), 'the rest stays'); eq([DB.ai_notebook.length, DB.safe_items.length], [0, 7]);
     JSON.parse(DB.ai_messages.find((m: any) => m.id === 3).text);
   } finally { TG_IDS = false; DB.ai_messages = keepM; DB.ai_memory = keepMem; DB.ai_notebook = keepNb; delete DB.safe_items; }
+});
+
+D.test('30.12 ☀️ the morning brief: three true things, one short message, no invented number; the steps; Sunday is calm', async () => {
+  const B = await import('./brief.ts');
+  const f: any = { date: '2026-12-30', rep: { day: '2026-12-29', rows: [{ a: 'Adhamjon U', visited: 15, said: 10, orders: 1200, paid: 800, paid_uzs: 0 }, { a: 'Usmon K', visited: 9, said: 0, orders: 300, paid: 0, paid_uzs: 0 }, { a: "Xamroxo'ja S", visited: 1, said: 1, orders: 0, paid: 0, paid_uzs: 0 }] },
+    tasks: [{ title: 'Фаргонада 20 та клиент остаткаси', due: '2026-12-29', status: 'todo', progress: 0, priority: 0 }, { title: 'Katta mijozlar', status: 'todo', progress: 0 }], rem: [{ t: '09:00', text: 'ЖЭК учун 100 000 сўм' }],
+    collect: { count: 9, due: 4200, late: 17300, rows: [{ client: 'Fozilxon', agent: 'Usmon K', sum: 5100 }, { client: 'Nurillo', agent: 'Adhamjon U', sum: 900 }] }, promises: [{ client: 'Jasur', agent: 'Usmon K', sum: '$500', debt: 1500, state: 'today', date: '2026-12-30', tries: 2 }],
+    plan: { left: 12, passedPct: 50, rows: [{ a: 'Usmon K', pct: 20 }] }, stopped: [{ client: 'Akmal', agent: 'Usmon K', days: 40 }], wants: { count: 2, top: 'Olim: ATF' }, leads: { due: ['Andijon Sherbek'], won: ['Andijon Orif'] }, spent: [{ cur: 'UZS', sum: 460000 }], trip: { title: 'x', left: 540000, pace: 230000 }, events: [], birthdays: [], debts: [], weather: 'vodiyda -5°…+2°, bulutli' };
+  const c = B.candidates(f), txt = JSON.stringify({ ...f, n: c.map(x => x.text) }), p3 = B.pick(c); eq(p3.length, 3); assert(/Jasur/.test(p3[0]) && /Фаргонада/.test(p3[1]) && /Fozilxon/.test(p3[2]), JSON.stringify(p3));
+  eq([B.numsOk('Fozilxondan $5 100 undiring, 09:00', txt), B.numsOk('Fozilxondan 5200 dollar', txt), B.numsOk('kecha 460 000 soʻm', txt)], [true, false, true]);
+  // an invented sum is thrown out and the code's own sentence takes its place
+  const s = B.parseSaid(JSON.stringify({ hello: 'Bugun sovuq, issiqroq kiyining.', tips: ['Jasur bugun $500 toʻlashi kerak, Usmonga ayting, ertalab qoʻngʻiroq qilsin.', 'Fozilxondan $9 999 undiring, eng katta summa shu.'], voice: 'Salom' }), txt, c);
+  eq([s.tips.length, s.voice, s.hello], [3, '', 'Bugun sovuq, issiqroq kiyining.']); assert(!/9 999/.test(s.tips.join()) && /Usmonga ayting/.test(s.tips[0]) && s.tips.filter(x => /Jasur/.test(x)).length === 1, JSON.stringify(s.tips));
+  const x = B.store(f, s), m = B.render(x, { open: f.tasks, done: [], rest: 0 }, f.rem); assert(m.length < 1500 && m.split('\n').length < 34, m.length + '\n' + m);
+  for (const w of ['30-dekabr, chorshanba', '🎯', '⏰ 09:00 ЖЭК', '⚠️ 29.12', 'bugun $4 200 · kechikkan $17 300', '25 tashrif · savdo $1 500 · yigʻildi $800', '⭐ Adhamjon', '460 000 soʻm', '540 000 soʻm', 'Andijon Orif']) assert(m.includes(w), w + '\n' + m);
+  assert(!/undefined|NaN|null/.test(m), m); const v = B.voiceOf(x, f.rem); assert(!/[$•🎯]/u.test(v) && /500 dollar/.test(v) && v.length < 900, v);
+  assert(B.parseSaid('', txt, c).tips.length === 3, 'the AI is silent → the code speaks');
+  const sun = B.candidates({ ...f, date: '2026-12-27' }); assert(!sun.some(y => ['promise', 'team', 'collect', 'plan'].includes(y.kind)), 'no work pressure on Sunday');
+  eq([B.stepAt(-13, { rep: false, facts: false }), B.stepAt(-11, { rep: false, facts: false }), B.stepAt(-8, { rep: true, facts: false }), B.stepAt(-4, { rep: false, facts: false }), B.stepAt(-3, { rep: true, facts: true }), B.stepAt(0, { rep: true, facts: true }), B.stepAt(1, { rep: false, facts: false }), B.stepAt(4, { rep: false, facts: false })], [null, 'rep', null, 'facts', null, 'brief', 'facts', 'brief']);
+});
+D.test('30.12 ☀️ the brief live: the CRM in numbers, the AI, one pinned message with buttons and the voice; a task done redraws it; a stopped evening goes once more', async () => {
+  const real = await M.loadDB(true), t = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10), keep = [DB.ai_tasks, DB.ai_events, DB.client_leads]; DB.client_leads = [];
+  DB.ai_tasks = [{ id: 901, chat_id: 111, title: 'Ostatka olish', status: 'todo', due: '2026-01-05', steps: [], sphere: 'work' }]; DB.ai_events = DB.ai_events.filter((e: any) => !/^(pin|morning):/.test(e.key)); TG_IDS = true; SENT.length = 0;
+  try {
+    const f = await M.morningFacts(real, 111); eq(f.date, t); let asked = '';
+    GEM = (b: any) => { asked ||= JSON.stringify(b); return say(JSON.stringify({ hello: 'Bugun yaxshi kun.', tips: ['Ostatka olish ishini bugun yoping, muddati oʻtgan.'], voice: '' })); };
+    await M.dayBrief(111); assert(/КАНДИДАТЫ/.test(asked) && /Ostatka olish/.test(asked), 'asked');
+    const b = SENT.filter(x => x.method === 'sendMessage' && /Assalomu alaykum/.test(x.body.text)); eq(b.length, 1); assert(/Ostatka olish ishini bugun yoping/.test(b[0].body.text) && /dp:done:901/.test(JSON.stringify(b[0].body.reply_markup)), JSON.stringify(b[0].body));
+    assert(SENT.some(x => x.method === 'pinChatMessage') && SENT.some(x => x.body.action === 'record_voice'), SENT.map(x => x.method).join()); assert(DB.ai_events.some((e: any) => e.key === 'morning:' + t), 'marked as sent');
+    DB.ai_tasks[0].status = 'done'; DB.ai_tasks[0].done_at = new Date().toISOString(); SENT.length = 0; await M.pinRefresh(111); const e = SENT.find(x => x.method === 'editMessageText')!.body.text; assert(/✅ Ostatka olish/.test(e) && /1\/1 bajarildi/.test(e) && /Bugun yaxshi kun/.test(e), e);
+    // the evening was claimed 7 minutes ago and never said «ok» (killed by the server) → once more, not twice
+    const hm = (k: number) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() - k * 60e3)), old = DB.ai_messages.filter((m: any) => m.tools === 'rt:cfg');
+    DB.ai_messages = DB.ai_messages.filter((m: any) => m.tools !== 'rt:cfg'); await M.kvPut('rt:cfg', { builtin: { evening: { times: [hm(7)], days: [1, 2, 3, 4, 5, 6, 7] }, morning: { on: false } }, custom: [], seq: 0 });
+    DB.ai_events = DB.ai_events.filter((x: any) => !/^(ok:|again:)?evening:/.test(x.key)); DB.ai_events.push({ key: 'evening:' + t }); GEM = () => say('ok');
+    eq([(await M.tick()).evening, (await M.tick()).evening], ['sent', undefined]); DB.ai_messages = [...DB.ai_messages.filter((m: any) => m.tools !== 'rt:cfg'), ...old]; await M.rtLoad(true);
+  } finally { TG_IDS = false; [DB.ai_tasks, DB.ai_events, DB.client_leads] = keep as any; if (!keep[2]) delete DB.client_leads; DB.ai_messages = DB.ai_messages.filter((m: any) => !/^(mp|mb):/.test(String(m.tools))); }
 });

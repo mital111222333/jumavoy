@@ -36,7 +36,7 @@ export const sheets = (s: Recon, left: { client: string; agent: string; debt: nu
     ...s.rows.map((r, i) => [i + 1, r.client, r.agent, r.said, r.cur, r.usd, r.linko ?? '', r.diff ?? '', r.linko == null ? 'нет в LINKO' : r.ok ? 'сходится' : 'расхождение', r.hint, r.note, r.at])] },
   { name: 'Не проверены', rows: [['Клиент', 'Агент', 'Долг по LINKO, $'], ...left.map(c => [c.client, c.agent, c.debt])] }].filter(x => x.rows.length > 1);
 
-const MONEYISH = /(oldim|oldi\b|berdi|berdim|to'?la[dgy]|тўла|взял|дал|заплат|отдал|rasxod|расход|xarajat|kirim|приход|hamyon|yozib qo'?y|zakaz|buyurtma|заказ|eslat|напомн|narx|нарх|цена|chegirma|skidka|komandirov|taksi|obed|ujin|otel|benzin)/i;
+const MONEYISH = /(oldim|oldi\b|berdi|berdim|beradi|va.?da|обеща|отдаст|yanvar|январ|fevral|феврал|dekabr|декабр|to'?la[dgy]|тўла|взял|дал|заплат|отдал|rasxod|расход|xarajat|kirim|приход|hamyon|yozib qo'?y|zakaz|buyurtma|заказ|eslat|напомн|narx|нарх|цена|chegirma|skidka|komandirov|taksi|obed|ujin|otel|benzin)/i;
 const NODEBT = /(qarz\S*\s+(yo'?q|қолмаган|qolmagan)|долга нет|нет долга|ничего не должен|nol\b|ноль)/i;
 /** while a сверка is on: «name + sum» is a client's word about his debt, not money for the wallet */
 export function looksSaid(q: string, amounts: number[]) {

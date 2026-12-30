@@ -115,7 +115,7 @@ function reset() {
     if (st.some((r: any) => r.visit_id === body.visit_id)) return J([], 201); // unique visit_id + ignore-duplicates
     const row = { id: (state.seq = (state.seq || 0) + 1), status: 'asked', transcript: '', data: {}, data_len: 0, followups: 0, asked_at: new Date().toISOString(), ...body }; st.push(row); return J([row], 201);
   }
-  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates', 'team_shifts', 'client_prices', 'team_chat_log'].includes(tbl)) {
+  if (['team_tasks', 'team_wallet', 'team_reports', 'ai_client_info', 'team_visit_reports', 'field_visits', 'team_client_notes', 'kb_pending', 'competitor_info', 'team_day_plans', 'team_day_reports', 'team_coach', 'team_candidates', 'team_shifts', 'client_prices', 'team_chat_log', 'pay_promises', 'pay_promise_state'].includes(tbl)) {
     const st = (state[tbl] ||= []), sp = new URLSearchParams(path.split('?')[1] || '');
     const t1 = (r: any, k: string, e: string): boolean => {
       const i = e.indexOf('.'), op = e.slice(0, i), v = decodeURIComponent(e.slice(i + 1)).replace(/^"(.*)"$/, '$1'), a = r[k];
@@ -507,7 +507,7 @@ Deno.test("report flow: asked once a morning, the answer is read, the card goes 
   eq(calls.filter(c => c.url.includes('bot999')).length, 0, 'nothing to Telegram');
   ok(Array.isArray(rep.flags) && rep.flags.some((x: string) => x.includes('собрал $250')), JSON.stringify(rep.flags));
   const ci = state.ai_client_info || []; eq(ci.length, 1); eq(ci[0].client, 'Nasibilloh Quva'); eq(ci[0].crm_client, 'Nasibilloh Quva'); eq(ci[0].chat_id, 777); ok(ci[0].detail.includes('со слов агента'));
-  ok((state.rem || []).some((r: any) => r.chat_id === 100 && r.text.includes('Fozilxon Fargona bugun $300')), 'a reminder on the promised day');
+  ok((state.pay_promises || []).some((r: any) => r.client === 'Fozilxon Fargona' && r.amount === 300), '30.12: the promise is in the common list');
   ok((state.edits || []).some((e: any) => e.text.includes('Rahmat, Fozil aka')), 'the agent is thanked');
   ok(!(state.keys || []).includes('OWNERKEY'), 'team keys only');
 });
@@ -663,7 +663,7 @@ Deno.test('visit report: he left a client → questions with CRM facts; «🎤»
   eq([r.data.order.made, r.data.order.why_not, r.data.payment.promise_amount, r.data.interest], [false, 'склад полный', 300, 'warm']);
   eq(r.flags, [], 'reason named, payment promised — no red flags');
   ok((state.ai_client_info || []).some((c: any) => c.client === 'Fozilxon Fargona' && c.party === 'Ravshan Oil' && c.detail.includes('визит')), 'competitor → client base');
-  ok((state.rem || []).some((x: any) => x.chat_id === 100 && x.text.includes('Fozilxon Fargona bugun $300')), 'a reminder on the promised day');
+  ok(!(state.rem || []).some((x: any) => /^💵/.test(x.text)), '30.12: no separate reminder — the view reads the report itself (promiseTick)');
   ok((state.edits || []).some((e: any) => e.text.includes("«Fozilxon Fargona» bo'yicha hisobot qabul qilindi")), 'thanked');
   eq(calls.filter(c => c.url.includes('bot999')).length, 0, "nothing to the supervisor's Telegram");
   // the next client: «client was not there»; the same client again soon after — no second report
@@ -1960,4 +1960,21 @@ Deno.test('30.12 a short report: «yopiq ekan» closes the visit; after leaving 
   eq(V.offVisit("Ha, o'sha so'rab bergin, Marg'ilon Abdusamatjon ga 30% likda faktura bor edi, topa olmayapman."), 'ask');
   // the pinned plan is a service message, not a question
   const k = state.sent.length; await M.handle({ update_id: 987654, message: { message_id: 5, chat: { id: 100, type: 'private' }, from: { id: 1, is_bot: true }, pinned_message: { message_id: 4 } } }); eq(state.sent.length, k);
+});
+
+Deno.test('30.12 🤝 promises to pay: the newest counts, kept / late / how many times; one message to the agent at 9; told in words', async () => {
+  const P = await import('../_shared/promise.ts'), T = '2026-12-30';
+  const r = (key: string, client: string, day: string, date: string, x: any = {}) => ({ key, user_id: A, agent: 'Fozil Agentov', client, day, date, amount: null, currency: 'USD', debt: 500, phone: '+998', paid: null, last_paid: null, ...x });
+  const b = P.book([r('v1', 'Jasurbek', '2026-12-26', T, { debt: 2142 }), r('v2', 'Baxtiyor', '2026-12-21', '2026-12-27'), r('v3', 'Baxtiyor', '2026-12-29', '2026-12-29', { debt: 1260 }),
+    r('v4', 'Abdusamat', '2026-12-05', '2026-12-07', { paid: 700, last_paid: '2026-12-26' }), r('v5', 'Abdusamat', '2026-12-25', '2026-12-25', { paid: 50, last_paid: '2026-12-26' }), r('v6', 'Abdusamat', '2026-12-26', '2026-12-26', { amount: 200, paid: 50, last_paid: '2026-12-26' }),
+    r('v7', 'Qudratillo', '2026-12-28', '2026-12-29', { paid: 181, last_paid: '2026-12-29' }), r('v8', 'Yopilgan', '2026-12-02', '2026-12-31', { debt: 7.9, amount: 2000 }), r('v9', 'Notanish', '2026-12-28', '2026-12-29', { debt: null }), r('v10', 'Erta', '2026-12-20', '2026-12-31', { amount: 2400000, currency: 'UZS' }), r('v11', 'Eski', '2026-12-02', '2026-12-04')], T);
+  const st = Object.fromEntries(b.map(x => [x.client, [x.state, x.tries]]));
+  eq(st, { Abdusamat: ['late', 3], Baxtiyor: ['late', 2], Jasurbek: ['today', 1], Qudratillo: ['kept', 1], Erta: ['soon', 0], Yopilgan: ['kept', 0] } as any, JSON.stringify(st));
+  const t = P.agentText(b, 'Qahramonjon A', T); ok(/Bugun to'lov kuni, Qahramonjon/.test(t) && /Jasurbek/.test(t) && /26\.12 ga \$200 va'da qilgan, \$50 berdi/.test(t) && /3-marta/.test(t) && !/Erta\b|Qudratillo/.test(t), t);
+  const o = P.ownerBlock(b, T); ok(/❌ Jasurbek/.test(o) && /⌛ 29\.12: Baxtiyor/.test(o) && /Ertaga: Erta 2 400 000 so'm/.test(o), o); eq(P.ownerBlock([], T), ''); eq(P.agentText([], 'x', T), '');
+  reset(); state.pay_promises = [];
+  state.pay_promise_state = [r('v1', 'Iqbol Fargona', addD(-3), addD(0)), { ...r('v2', 'SECRET CLIENT B', addD(-3), addD(0)), user_id: B }]; const mine = () => state.sent.filter((s: any) => /Bugun to'lov kuni/.test(s.text));
+  eq(await M.promiseTick(true), 1); await M.promiseTick(true); eq(mine().length, 1, 'once a day'); ok(!mine()[0].text.includes('SECRET'), 'only his own clients');
+  const cab = await M.cabinetOf(A), c = await M.TOOLS.promise_set.run(cab, { client: 'Iqbol Fargona', date: addD(2), amount: 500 }, { chatId: 100 }); eq([c.client, state.pay_promises.length, state.pay_promises[0].user_id], ['Iqbol Fargona', 1, A]);
+  ok((await M.TOOLS.promise_set.run(cab, { client: 'Iqbol Fargona', date: addD(-2) }, { chatId: 100 })).error, 'a past day');
 });

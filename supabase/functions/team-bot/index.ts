@@ -31,6 +31,7 @@ import * as SH from './shift.ts';
 import * as SHOP from './shop.ts';
 import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
+import * as PM from '../_shared/promise.ts';
 import { canonPlaces, sameWords, heardLike, heardOne } from '../_shared/names.ts';
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
@@ -644,6 +645,19 @@ export const TOOLS: Record<string, Tool> = {
     parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
     run: async (_c, a, { chatId }) => { await sb(`team_memory?chat_id=eq.${chatId}&id=eq.${n(a.id)}`, { method: 'DELETE' }); MEMC.delete(chatId); return { ok: true }; },
   },
+  promise_set: {
+    description: 'КЛИЕНТ ОБЕЩАЛ ЗАПЛАТИТЬ: «Jasurbek 5-yanvarda 500 dollar beradi», «Qudratillo juma kuni to\'laydi» — записать дату (и сумму). В этот день утром агенту придёт напоминание, вечером руководитель увидит, пришли ли деньги. НЕ reminder_add.',
+    parameters: { type: 'object', properties: { client: S('клиент, как сказал агент'), date: S('YYYY-MM-DD — когда обещал'), amount: { type: 'number', description: 'сумма, если назвал' }, currency: S('USD по умолчанию | UZS', { enum: ['USD', 'UZS'] }), note: S('условие, если есть') }, required: ['client', 'date'] },
+    run: async (cab, a, { chatId }) => {
+      const uid = await uidOf(chatId), h = findClient(cab, String(a.client || ''));
+      if (!h.length) return { error: `«${a.client}» mijozlaringiz ichida yo'q` };
+      if (h.length > 1 && h[0].s < 0.95 && h[1].s > h[0].s - 0.08) return { ambiguous: h.map(x => x.x), note: 'уточните, какой клиент' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) || a.date < todayStr()) return { error: 'Нужна дата — сегодня или позже' };
+      const amount = Number(a.amount) > 0 ? Math.round(Number(a.amount) * 100) / 100 : null;
+      const [row] = await sb('pay_promises', { method: 'POST', prefer: 'return=representation', body: [{ user_id: uid, agent: cab?.agent || '', client: h[0].x, date: a.date, amount, currency: a.currency === 'UZS' ? 'UZS' : 'USD', note: String(a.note || '').slice(0, 300) }] });
+      return { saved: row?.id, client: h[0].x, date: a.date, amount, debt: clientsOf(cab).find(c => c.name === h[0].x)?.debt ?? null };
+    },
+  },
   reminder_add: {
     description: 'Поставить напоминание (например «напомни завтра в 10 позвонить клиенту»). Время — местное (Ташкент)',
     parameters: { type: 'object', properties: { when: S('YYYY-MM-DDTHH:MM местного времени'), text: S('о чём напомнить'), repeat: S('none | daily | weekly', { enum: ['none', 'daily', 'weekly'] }) }, required: ['when', 'text'] },
@@ -911,7 +925,7 @@ export async function gemini(body: any, opts: { models?: string[]; think?: strin
 export function cleanAnswer(t: string) { return VOC.fixScripts(t).replace(/\*\*|__|^#+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').trim(); }
 
 // functions that DO something: an answer that says «done» needs one of them in this answer
-const TEAM_WRITES = new Set(['remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'wallet_budget', 'morning_plan']);
+const TEAM_WRITES = new Set(['promise_set', 'remember', 'forget', 'reminder_add', 'reminder_move', 'reminder_cancel', 'task_add', 'task_set', 'wallet_add', 'wallet_delete', 'wallet_budget', 'morning_plan']);
 // «bugun nechta klientga bordim», «kimlarga kirdim», «bugungi otchyot» — the day's visits come only from my_visits (05.12)
 export const VISITS_Q = /(nechta|qancha|qaysi|kimlar)\S*\s+(\S+\s+){0,2}(klient|mijoz|kliyent|tochka|nuqta|magazin|do['ʻ’‘]?kon)\S*\s+(\S+\s+){0,2}(bor|kir)|(kimlarga|qayerlarga|qaerlarga)\s+(\S+\s+){0,2}(bor|kir)|bugungi\s+(otch[yi]?ot|hisobot)|otch[yi]?ot\S*\s+(ber|tashla|yubor)|сколько\s+(клиентов|визитов|точек)|к кому (я )?(сегодня )?(ходил|заходил|был)|мои визиты/i;
 // «endi meni X deb chaqir», «bundan keyin har doim …» — a wish for the future is kept only through remember (05.12, owner's bot)
@@ -1818,7 +1832,8 @@ export async function finishReport(rep: any, cab: any | null, late: boolean) {
   if (d) {
     await saveClientFacts(row, cab, d).catch(e => console.warn('report: client facts', redact(e.message)));
     await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day }).catch(e => console.warn('report: rivals', redact(e.message)));
-    await promiseReminders(row, d).catch(e => console.warn('report: reminders', redact(e.message)));
+    // the morning report (off since 05.12) kept its promises in its own data — they join the same list
+    await sb('pay_promises', { method: 'POST', body: d.promises.filter((x: any) => x.date && x.date >= todayStr()).slice(0, 10).map((x: any) => ({ user_id: row.user_id, agent: row.agent || '', client: x.client, date: x.date, amount: x.amount, currency: x.currency || 'USD', note: x.note || '' })) }).catch(e => console.warn('report: promises', redact(e.message)));
   }
   return true;
 }
@@ -1979,13 +1994,23 @@ export async function photoToBase(chatId: number, who: any, cab: any, m: any): P
   out.push(review ? "Rahbar tekshirib tasdiqlagach, bazaga qo'shiladi ✅" : 'CRM → Клиенты: База клиентов / Конкуренты');
   return out.join('\n\n');
 }
-async function promiseReminders(row: any, d: R.Extract) {
-  const t = todayStr(), rows = d.promises.filter(p => p.date && p.date >= t).slice(0, 10).map(p => {
-    const at = localToUtc(`${p.date}T09:30`);
-    return at && at.getTime() > Date.now() ? { chat_id: row.chat_id, due_at: at.toISOString(), text: `💵 ${p.client} bugun ${p.amount ? R.money(p.amount, p.currency) + ' ' : ''}to'lashini aytgan edi (ertalabki hisobotingizdan).`, repeat: 'none' } : null;
-  }).filter(Boolean);
-  if (rows.length) await sb('team_reminders', { method: 'POST', body: rows });
+// 30.12: the promises were reminded one by one at 9:30, with nobody checking the money → pay_promise_state (view) + one message at 09:00
+let PROM_DAY = '';
+export async function promiseTick(force = false) {
+  const p = localParts(); if (!force && (p.time < '09:00' || p.time >= '12:00' || PROM_DAY === p.date)) return 0;
+  const [agents, rows] = await Promise.all([teamAgents(), sb(`pay_promise_state?date=gte.${addDays(p.date, -45)}&select=*&limit=2000`).catch(e => { console.warn('promises', redact(e.message)); return null; })]);
+  if (!rows) return 0;
+  const list = PM.book(rows, p.date, (await FL.rate().catch(() => null)) || undefined); let sent = 0;
+  for (const a of agents) {
+    if (!a.chat_id) continue;
+    const text = PM.agentText(list.filter(x => x.user_id === a.user_id), a.name, p.date);
+    if (!text || (await setting(a.chat_id, 'promday')) === p.date) continue;
+    await setSetting(a.chat_id, 'promday', p.date); // marked first: never twice
+    await say(a.chat_id, text); sent++;
+  }
+  PROM_DAY = p.date; return sent;
 }
+const OLD_PROMISE = /^💵 .*\(ertalabki hisobotingizdan\)\.$/; // the rows written before 30.12
 async function reportButton(cq: any, chatId: number, who: any, data: string) {
   const answer = (text = '') => tg('answerCallbackQuery', { callback_query_id: cq.id, text: text.slice(0, 190) });
   const rep = await openReport(who.user_id);
@@ -2120,7 +2145,6 @@ export async function finishVisit(row: any, cab: any | null, o: { flow?: boolean
     const facts = V.visitClientFacts(client, d, row.agent, row.day);
     if (facts.length) await saveClientFacts({ ...row, about: row.day, ...(o.flow ? { flow_id: row.id } : {}) }, cab, { competitors: [] } as any, facts).catch(e => console.warn('visit: client facts', redact(e.message)));
     await saveRivals(d.competitors, { user_id: row.user_id, agent: row.agent || '', day: row.day, client, ...(o.flow ? { report_id: row.id } : {}) }).catch(e => console.warn('visit: rivals', redact(e.message)));
-    if (d.payment.promise_date && !o.again) await promiseReminders(row, { promises: [{ client, amount: d.payment.promise_amount, currency: d.payment.currency, date: d.payment.promise_date }] } as any).catch(() => {});
     // the dossier is rewritten in the background — the agent's «thank you» does not wait for it
     const dos = updateDossier(o.flow ? { ...row, flow_id: row.id } : row, d).catch(e => console.warn('dossier', redact(e.message)));
     const rt = (globalThis as any).EdgeRuntime;
@@ -2847,6 +2871,7 @@ async function tick() {
   await dayReportTick().catch(e => console.warn('day report', redact((e as Error).message)));
   await reportTick().catch(e => console.warn('report', redact((e as Error).message)));
   await visitTick().catch(e => console.warn('visit', redact((e as Error).message)));
+  await promiseTick().catch(e => console.warn('promises', redact((e as Error).message)));
   await FL.tick().catch(e => console.warn('day flow', redact((e as Error).message)));
   await wantsTick().catch(e => console.warn('wants tick', redact((e as Error).message)));
   await lifeTick().catch(e => console.warn('life tick', redact((e as Error).message)));
@@ -2867,6 +2892,7 @@ async function tick() {
       if (t?.status === 'done' && !step) continue;
       if (t && step) await taskPatch(t.user_id, t.id, { status: 'todo', due: localParts().date }).catch(e => console.warn('reminder card', redact((e as Error).message)));
     }
+    if (OLD_PROMISE.test(r.text)) continue; // 30.12: they come in one message (promiseTick)
     if (r.text === PLAN_MARK) continue; // 05.12: the plan goes at 8:50 by planTick (old daily rows are removed by ensurePlans)
     await say(r.chat_id, `⏰ Eslatma / Напоминание:\n${r.text}`, undefined, true); sent++;
   }

@@ -309,7 +309,7 @@ D.test('telegram flow: access, commands, memory, reminders, notebook, NotebookLM
   const before = GEM_LOG.length;
   await tgPost({ text: '/plan' }); assert(/Прогноз плана/.test(lastText()) && lastText().includes('Adxamjon Umarov: факт $800 из $10 000'), '/plan: ' + lastText());
   await tgPost({ text: '/sklad' }); assert(lastText().includes('Mitanol 5W40 4L — на 2 дн.') && !lastText().includes('Plenty'), '/sklad: ' + lastText());
-  await tgPost({ text: '/promise' }); assert(lastText().includes('Сорвали обещание') && lastText().includes('Small Shop') && lastText().includes('Обещали оплатить сегодня'), '/promise: ' + lastText());
+  await tgPost({ text: '/promise' }); assert(lastText().includes('Сорвали обещание') && lastText().includes('Small Shop') && lastText().includes('Обещали заплатить сегодня'), '/promise: ' + lastText());
   await tgPost({ text: '/stop' }); assert(lastText().includes('Big Client') && lastText().includes('обычно раз в 7 дн.'), '/stop: ' + lastText());
   await tgPost({ text: '/brief' }); const brief = lastText();
   assert(brief.includes('Доброе утро') && brief.includes('Fozilxon Fargona') && brief.includes('Big Client') && brief.includes('Mitanol 5W40'), '/brief: ' + brief);
@@ -3916,3 +3916,15 @@ D.test('30.12 📒 сверка остатков: his client says a sum → comp
 });
 function H_amt(t: string) { return [...t.matchAll(/\d[\d ]*/g)].map(m => Number(m[0].replace(/ /g, ''))).filter(x => x >= 1000 || /dollar/.test(t)); }
 
+D.test('30.12 🤝 the owner says a promise → pay_promises with the agent; «kim to\'lashi kerak» → the book; not the wallet, not the сверка', async () => {
+  const H = await import('../_shared/human.ts'), R = await import('./recon.ts'), q0 = "Fozilxon 5-yanvarda 3000 dollar beradi dedi"; eq([H.walletAsk(q0), R.looksSaid(q0, [3000])], [false, false]);
+  const real = await M.loadDB(true), cl = Object.keys(real.clients).find((x: string) => real.clients[x].agent)!, ag = real.clients[cl].agent, t = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10);
+  const keep = [DB.pay_promises, DB.pay_promise_state, DB.profiles]; DB.pay_promises = []; DB.profiles = [{ id: 'pa', role: 'agent', linko_name: ag, is_active: true }];
+  DB.pay_promise_state = [{ key: 'v1', user_id: 'pa', agent: ag, day: '2026-01-01', client: 'Iqbol Test', amount: 300, currency: 'USD', date: t, debt: 900, phone: '', paid: null, last_paid: null }];
+  try {
+    const a = await M.TOOLS.promise_add.run(real, { client: cl, date: '2099-01-05', amount: 3000 }, { chatId: 111 }); eq([a.client, a.agent, DB.pay_promises[0].user_id, DB.pay_promises[0].src], [cl, ag, 'pa', 'owner']);
+    assert((await M.TOOLS.promise_add.run(real, { client: cl }, { chatId: 111 })).error, 'the day is asked');
+    const p = await M.TOOLS.promises.run(real, {}, { chatId: 111 }); assert(p.today.some((x: any) => x.client === 'Iqbol Test'), JSON.stringify(p.today)); assert(/Iqbol Test/.test(M.TPL.promises(p)), M.TPL.promises(p));
+    DB.team_visit_reports ||= []; const pulse = await M.teamPulse(real); assert(/❌ Iqbol Test/.test(pulse!.text), pulse!.text);
+  } finally { ['pay_promises', 'pay_promise_state', 'profiles'].forEach((k, i) => { if (keep[i]) DB[k] = keep[i]!; else delete DB[k]; }); }
+});

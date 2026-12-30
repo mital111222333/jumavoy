@@ -359,7 +359,15 @@ const EXPENSE = /(benzin|yoqilg'?i|zapravka|metan|propan|obed|tushlik|taksi|rasx
 const ASK_BOT = /(ko'?rsat(ib|ing|chi)?\b|ko'?rsat$|taklif ber(ing|chi|asizmi|sangiz)?\b|aytchi|aytib ber|qaysi (klient|mijoz)|kimga (boray|kiray|boramiz|kiramiz|borsam|kirsam)|qayerga (boray|bordim|boramiz)|marshrut|lokatsiya|manzil|vazifaga|eslatib qo'?y|uxlab qoldingmi|javob (yozmading|ber)|покажи|куда (ехать|поехать|заехать)|маршрут|напомни|tashlab (ber|yubor)\w*|ko'?rib ber\w*|tekshirib ber\w*|topib ber\w*|hisoblab ber\w*|bog'?lan(ib ber|tir)\w*|shartnoma\w*\s+(tashla|yubor|ber)|sklad(imiz|imizda)\b|bizda (bor|qolgan)mi|narxi(ni)?\s+(qancha|necha|ko'?r)|hech (nima|narsa) kerak emas|пришли|скинь|отправь|проверь|посмотри|найди|на складе)/i;
 // 20.12 (the real chats): «Pop Hamidullo reklama razmerini tashavoring» (Fergana for «tashlab bering») and «Bugun dam» (a day
 // off) were taken as visit-report answers
-const ASK_DIALECT = /(tashav\w*|tashab(er|ering|eri)\w*|tashlavor\w*|jo'?nat(ib ber|ing|vor)\w*|yuborvor\w*)/i;
+const ASK_DIALECT = /(tashav\w*|tashab(er|ering|eri)\w*|tashlavor\w*|jo'?nat(ib ber|ing|vor)\w*|yuborvor\w*|qayerga tashla\w*|topa olma\w*|so'?rab ber(gin|ing)|menga ko'?rsat\w*)/i;
+// 30.12: «Jumavoy, magazin yopiq ekan» got five questions about prices and an order. A closed shop IS the whole answer — the visit is
+// finished at once. Only when nothing else is told: no goods, no money, nobody talked to
+const SHUT = /(yopi[qk]|yopib (qo'?y|ket)|ёпи[қк]|zakr[iy]t|закрыт)|(egasi|xo'?jayin\S*|o'?z(i|lari)|klient\S*|mijoz\S*|hech kim|xech kim|никого|хозяин\S*)\s+(joyida\s+)?(yo'?q|нет)(?!\s*(edi)?\s*deb)/i;
+const TOLD = /(gaplash|suhbat|zakaz|buyurtma|pul\b|puli|to'?la|qarz|narx|dollar|so'?m\b|taklif|moy(i|lar|dan)?\b|filtr|shogird|sotuvchi|konkurent|raqobat|договор|shartnoma|заказ|долг|оплат)/i;
+export function shutSaid(text: string) {
+  const t = String(text || '').replace(/[ʻʼ‘’`]/g, "'").replace(/^\[[^\]]*\]\s*/, '').trim();
+  return t.length <= 190 && SHUT.test(t) && !TOLD.test(t);
+}
 const OFF_DAY = /^(bugun|bubun|бугун)\s*(dam\w*|ishlamay\w*|дам\w*)|dam olish kuni|дам олиш куни/i;
 const GREET = /^(assalomu? ?alaykum|assalom|salom|yaxshimisiz|yaxshimisan|qalaysiz|tuzukmisiz|jumavoy|привет|салом)[\s,.!?]*(jumavoy|aka|uka|ака)?[\s,.!?]*$/i;
 export function offVisit(text: string): '' | 'expense' | 'ask' | 'greet' {

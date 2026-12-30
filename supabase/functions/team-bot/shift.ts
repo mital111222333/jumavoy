@@ -19,9 +19,9 @@ export const DAY = {
   ASK_FROM: '19:00',   // from then on the bot asks «is the day over?» — only when he is not at a client
   IDLE_MIN: 30,        // …and 30 min have passed since the last visit
   AGAIN_MIN: 60,       // «still working» (or silence) → asked again an hour later
-  MAX_SILENT: 2,       // two questions without an answer → no more, the day closes itself
+  MAX_SILENT: 1,       // 30.12: one question a day (41 in a week, 9 answers) — without an answer the day closes itself
   CLOSE_AT: '23:30',   // closes by itself, marked «not confirmed by the agent»
-  VISIT_TO: '23:00',   // visits are asked about until then (agents work till 20–23 at times)
+  VISIT_TO: '21:00',   // visits are asked about until then (30.12: was 23:00 — «hisobot bering» came at 22:47)
 };
 
 // ───────────── reading the voices ─────────────
@@ -183,6 +183,35 @@ Masalan: «Valvoline 5W-30, litri 100 mingdan oladi, 160 mingdan sotadi»${was.l
   out.push('Ketayotganda «➡️ Keyingi mijoz» ni bosing — tayyor hisobotni yuboraman, tekshirib tasdiqlaysiz.');
   return out.join('\n\n');
 }
+// ───────────── 30.12 (owner: «короткий отчёт, меньше сообщений») ─────────────
+// A visit had up to seven messages (the card, the long questions, «chiqdingiz», «yana ayting: 6 ta savol», the report, «tasdiqlandi»,
+// «keyingi mijozga qanday borasiz») and one of five visits got a report. Now: he leaves → ONE message (what to say in 20 seconds + the
+// next client in short); he says it → the finished report with at most ONE question; he confirms → the next client in the same message.
+export const SAY = "🎤 Bitta ovozli yetadi, 20–30 soniya: zakaz bo'ldimi (yo'q bo'lsa — nega), pul oldingizmi, mijoz qaysi moyni va qancha so'radi, raqobatchi narxi, qachon qaytasiz.\nYopiq bo'lsa — «yopiq ekan» deng.";
+export function leftText(v: { client: string; minutes: number }, f: any, extra: string[] = []) {
+  const crm = [f?.debt != null && f.debt > 0.5 && `qarzi ${usd(f.debt)}`, f?.due > 0.5 && f.late && `muddati o'tgan ${usd(f.due)}`, f?.linko && `LINKO: ${f.linko}`].filter(Boolean);
+  return [`🚗 «${v.client}» dan chiqdingiz${v.minutes ? ` (${v.minutes} daqiqa)` : ''}.${crm.length ? `\n📊 ${crm.join(' · ')}` : ''}`, SAY, ...extra.slice(0, 1).map(x => `❗ ${x}`)].join('\n\n');
+}
+// the card in five–seven lines; everything else is in the panel
+export function shortCard(c: Card, rate: number | null = null) {
+  const r = c.row || {}, late = sumLate(c), last = c.last, ag = c.agreed[0] || (last?.next ? `${dm(last.day)}: ${last.next}` : '');
+  const riv = c.prices.filter(p => !p.ours).slice(0, 3).map(p => S.priceRowText({ ...p, terms: '', stock: '', supplier: '' }, 'uz', rate));
+  const goal = c.offer[0] || c.ask[0] || (riv.length ? '' : 'raqobatchi moyi narxini bilib oling (oladi / sotadi)');
+  return [`🏪 ${c.place ? c.place + ' · ' : ''}${c.client}${c.arrive ? ` · ⏰ ${c.arrive}` : ''}`, r.phone && `📞 ${r.phone}`,
+    `💰 ${r.debt == null ? "CRM da yo'q" : n(r.debt) > 0.5 ? `qarzi ${usd2(r.debt)}${late ? `, muddati o'tgan ${usd2(late)}` : ''}` : "qarzi yo'q"}${r.lastBuy ? ` · oxirgi zakaz ${dm(r.lastBuy)}` : ''}`,
+    ag && `🤝 ${clip(ag, 160)}`, !ag && last && (last.note || last.summary) && `🕘 ${dm(last.day)}: ${clip(last.note || last.summary, 140)}`,
+    riv.length && `🥊 ${riv.join('; ')}`, goal && `🎯 ${clip(goal, 160)}`].filter(Boolean).join('\n');
+}
+const sumLate = (c: Card) => c.cal.filter(x => x.st !== 'paid' && (x.st === 'late' || x.d < c.today)).reduce((s, x) => s + n(x.s), 0);
+// the one thing worth asking: the order and why not → the overdue money → the competitor's price. null — enough
+export function oneAsk(d: any, facts: any = null): string | null {
+  const o = d?.order || {}, p = d?.payment || {}, m = d?.manual || {};
+  if (o.made == null) return "Zakaz bo'ldimi? Bo'lmasa — nega?";
+  if (o.made === false && !o.why_not && !d?.why_not_uz) return "Nega zakaz bo'lmadi?";
+  if (facts?.late && n(facts?.due) > 0.5 && p.paid == null && p.promise_amount == null && !p.promise_date && m.p !== 'none') return `Muddati o'tgan ${usd(facts.due)} ni qachon to'laydi?`;
+  if (!(d?.prices || []).some((x: any) => !x.ours) && m.c !== 'none' && m.x !== 'none') return 'Do\'konda kimning moyi bor, qanchadan oladi va sotadi?';
+  return null;
+}
 // what is silent: the prices first, then the seven points (the price point is asked by the prices themselves)
 export function missList(d: any) {
   const prices = S.missingPrices(d?.prices || [], d?.manual || {}).map(x => x.text);
@@ -195,12 +224,11 @@ export const MANUAL: Record<string, { line: string; set: any }> = {
   x0: { line: "Qolgan narxlarni aytmadi / bilmaydi (tugma)", set: { x: 'none' } },
 };
 // the answer to one voice: what was understood so far, what is still needed; he may go on or press «Keyingi mijoz»
-export function stepText(d: any, pieces: number, rate: number | null = null) {
-  const m = missList(d), pr = (d.prices || []) as S.Price[];
+export function stepText(d: any, pieces: number, rate: number | null = null, facts: any = null) {
+  const one = pieces > 1 ? null : oneAsk(d, facts), pr = (d.prices || []) as S.Price[];
   const out = [`✅ Yozib oldim${pieces > 1 ? ` (${pieces}-xabar)` : ''}.`];
   if (pr.length) out.push('💰 Narxlar:\n' + pr.slice(-12).map(p => `• ${S.priceRowText({ ...p, terms: '', supplier: '', stock: '' }, 'uz', rate)}`).join('\n') + (pr.length > 12 ? `\n… jami ${pr.length} ta` : ''));
-  if (m.all.length) out.push(`❓ Yana ayting:\n${m.all.slice(0, 6).map(x => `• ${x}`).join('\n')}${m.all.length > 6 ? `\n… va yana ${m.all.length - 6} ta savol` : ''}`);
-  else out.push("👍 Hamma savolga javob bor. Yana gap bo'lsa — ovozli yuboring.");
+  out.push(one ? `❓ ${one}` : '👍 Yetarli. Chiqqaningizda tayyor hisobotni yuboraman.');
   return out.join('\n\n');
 }
 export function stepKb(id: number, d: any) {
@@ -233,13 +261,13 @@ export function reportLines(d: any, uz: boolean, rate: number | null) {
   if (tail.length) out.push(tail.join('\n'));
   return out;
 }
-export function reviewText(v: { client: string; time: string; minutes: number; voices: number; note?: string }, d: any, rate: number | null = null) {
-  const m = missList(d);
+export function reviewText(v: { client: string; time: string; minutes: number; voices: number; note?: string; facts?: any }, d: any, rate: number | null = null) {
+  const one = v.voices > 1 || v.note ? null : oneAsk(d, v.facts);
   return [...(v.note ? [`↩️ Rahbar qaytardi: «${clip(v.note, 500)}»`] : []),
     `📋 Tayyor hisobot — ${v.client}\n🕘 ${v.time}${v.minutes ? ` (${v.minutes} daqiqa)` : ''}${v.voices ? ` · ${v.voices} ta ovozli xabar` : ''}`,
     ...reportLines(d, true, rate),
-    ...(m.all.length ? [`⚠️ Aytilmagan (${m.all.length}):\n${m.all.slice(0, 8).map(x => `• ${x}`).join('\n')}${m.all.length > 8 ? '\n…' : ''}`] : []),
-    "Diqqat bilan o'qing. To'g'ri bo'lsa — ✅ bosing, rahbarga ketadi. Xato bo'lsa — ✏️ bosib ovozda ayting yoki 📱 da o'zingiz tuzating."].join('\n\n');
+    ...(one ? [`❓ ${one}\n(ovozda qo'shib ayting — yoki shundayligicha tasdiqlang)`] : []),
+    "To'g'ri bo'lsa — ✅, rahbarga ketadi. Xato bo'lsa — ✏️ bosib ayting."].join('\n\n');
 }
 export const reviewKb = (id: number, url: string) => ({ inline_keyboard: [[{ text: "✅ To'g'ri, tasdiqlayman", callback_data: `vr:ok:${id}` }],
   [{ text: '✏️ Xatoni aytaman', callback_data: `vr:fix:${id}` }, { text: "📱 Qo'lda tuzataman", web_app: { url } }]] });

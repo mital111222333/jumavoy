@@ -1320,10 +1320,13 @@ async function logIncoming(chatId: number, u: any) {
   const what = m.photo?.length || /^image\//.test(m.document?.mime_type || '') ? '📷 Фото' : m.location ? '📍 Геолокация' : m.document ? '📎 Файл' : '';
   return LOG.add(chatId, { dir: 'in', message_id: m.message_id, text: [what, text].filter(Boolean).join(' — ') || 'Сообщение без текста' });
 }
+const COUNT_ASK = /^(?=.{0,90}$)(?!.*\b(oy|xafta|hafta|kecha|yil)\S*).*\b(nechta|qancha)\s+(klient|mijoz|do'?kon|tashrif|vizit)\S*.*\b(bor|kir|bo'?l|qil)/i;
 async function dispatch(u: any): Promise<unknown> {
   if (String(u.callback_query?.data || '').startsWith('ac:')) return AC.button(u.callback_query);
   if (u.callback_query) return onButton(u.callback_query);
   const m = u.message; if (!m || m.chat?.type !== 'private') return;
+  // the bot's own pinned plan came back as a «message» every morning and got «Matn yoki ovozli xabar yuboring»
+  if (m.pinned_message || m.message_auto_delete_timer_changed || m.web_app_data || m.write_access_allowed) return;
   // 23.12: a picture sent «as a file» is a photo too (it got «Matn yoki ovozli xabar yuboring»)
   const picMime = /^image\/(jpeg|png|webp)$/.test(m.document?.mime_type || '') ? m.document.mime_type : '';
   if (picMime && !m.photo?.length) m.photo = [{ file_id: m.document.file_id, file_size: m.document.file_size }];
@@ -1364,6 +1367,7 @@ async function dispatch(u: any): Promise<unknown> {
     const open = await openReport(who.user_id);
     return say(chatId, open ? "Hisobot ochiq — ovozli xabar bilan javob bering, keyin «✅ Yuborish».\nОтчёт открыт — ответьте голосовым." : "Bugungi hisobot allaqachon yuborilgan ✅\nСегодняшний отчёт уже отправлен.", open ? R.questionsKb() : undefined);
   }
+  if (flow && text && COUNT_ASK.test(text)) return say(chatId, await FL.countText(who.user_id));
   tg('sendChatAction', { chat_id: chatId, action: 'typing' });
   let parts: any[] = [], qText = text, echo = 0, heard = '';
   const v = m.voice || m.audio;
@@ -1450,7 +1454,7 @@ async function dispatch(u: any): Promise<unknown> {
       if (data) parts = [{ inlineData: { mimeType: p.mime || 'image/jpeg', data } }, ...parts];
     }
   }
-  try { r = await ask(chatId, cab, parts, qText); }
+  try { r = flow && v && COUNT_ASK.test(heard) ? { text: await FL.countText(who.user_id), used: [] } : await ask(chatId, cab, parts, qText); }
   catch (e) { await gone(); throw e; }
   const body = r.text.replace(/^🎤\s*«[^»]*»\s*/, '');
   const out = v ? `🎤 «${heard}»\n\n${body}` : body, kb = followKeyboard(r.used, body);
@@ -2335,7 +2339,6 @@ export async function visitTick() {
       const minutes = Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 60000);
       await sb(`team_visit_reports?id=eq.${r.id}`, { method: 'PATCH', body: { started_at: e.started_at, ended_at: e.ended_at, minutes } }).catch(() => {});
       r.ended_at = e.ended_at;
-      if (flow) await FL.ahead(r.user_id).catch(er => console.warn('visit: ahead', redact((er as Error).message))); // the next client's card while he is on the road
       if (flow && ['asked', 'open'].includes(r.status)) await FL.left(r.id).catch(er => console.warn('visit: left', redact((er as Error).message)));
     }
   }
@@ -2357,11 +2360,11 @@ export async function visitTick() {
     asked.push({ status: 'asked', ...row[0], user_id: fv.agent_user, client: fv.place_name, crm_client: crm, ended_at: fv.ended_at || null });
     const qv = { agent, client: crm || fv.place_name, started_at: fv.started_at, ended_at: fv.ended_at || null, minutes };
     if (flow) await FL.arrived(fv, chatId, cab, crm).catch(e => console.warn('visit: arrived', redact((e as Error).message))); // a visit first seen after it ended starts the day too
-    if (flow && fv.ended_at) await FL.ahead(fv.agent_user).catch(e => console.warn('visit: ahead', redact((e as Error).message)));
-    const r = await tg('sendMessage', { chat_id: chatId, text: flow ? await FL.questions(qv, facts, [crm, fv.place_name], fv.agent_user, V.historyQuestions(mem)) : V.visitQuestions(qv, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
+    await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`); sent++;
+    // 30.12: with the working day on nothing is asked while he is inside — ONE message when he leaves (FL.left / askLeft)
+    if (flow) { if (fv.ended_at) await FL.askLeft({ ...row[0], chat_id: chatId, user_id: fv.agent_user, client: fv.place_name, crm_client: crm, minutes, facts, ended_at: fv.ended_at }, V.historyQuestions(mem)).catch(e => console.warn('visit: ask', redact((e as Error).message))); continue; }
+    const r = await tg('sendMessage', { chat_id: chatId, text: V.visitQuestions(qv, facts, CFG.tz(), V.historyQuestions(mem)), reply_markup: V.visitKb(row[0].id), disable_web_page_preview: true });
     if (r?.result?.message_id) await sb(`team_visit_reports?id=eq.${row[0].id}`, { method: 'PATCH', body: { asked_msg: r.result.message_id } }).catch(() => {});
-    await setSetting(chatId, 'act', `vr:${row[0].id}:${Date.now()}`);
-    sent++;
   }
   return sent;
 }
@@ -2498,7 +2501,7 @@ export async function planTick() {
     // claimed first: two overlapping ticks never send one plan twice; a failed send gives it back for the next minute
     const c = await sb(`team_day_plans?id=eq.${r.id}&msg_id=is.null&sent_at=is.null`, { method: 'PATCH', prefer: 'return=representation', body: { msg_id: 0, chat_id: chat } }).catch(() => []);
     if (!c?.length) continue;
-    const id = (await whoIs(chat)) ? await sendPinned(chat, r.text, Array.isArray(r.data?.msgs) ? r.data.msgs : []).catch(e => { console.warn('plan: send', redact((e as Error).message)); return 0; }) : 0;
+    const id = (await whoIs(chat)) ? await sendPinned(chat, r.text, (Array.isArray(r.data?.msgs) ? r.data.msgs : []).slice(0, 1)).catch(e => { console.warn('plan: send', redact((e as Error).message)); return 0; }) : 0;
     await sb(`team_day_plans?id=eq.${r.id}`, { method: 'PATCH', body: id ? { msg_id: id, sent_at: nowIso() } : { msg_id: null } }).catch(() => {});
     if (id) {
       sent++; waiting--;
@@ -2738,8 +2741,9 @@ export async function coachOne(a: TeamAgent, week: string) {
   try { made = await coachMake(cab, metrics, focus); } catch (e) { await sb(`team_coach?id=eq.${row.id}`, { method: 'DELETE' }).catch(() => {}); throw e; }
   const r = { ...row, ...made, metrics, focus };
   await sb(`team_coach?id=eq.${row.id}`, { method: 'PATCH', body: { plan: made.plan, lesson: made.lesson, quiz: made.quiz, sent_at: nowIso() } });
-  await say(a.chat_id, coachText(r));
-  if (made.quiz.length) await sendQuestion(a.chat_id, row.id, 0, made.quiz[0], made.quiz.length);
+  const quiz = env('TEAM_COACH_QUIZ') === 'on'; // 30.12: the weekly test was not finished by anyone → one advice instead
+  await say(a.chat_id, quiz ? coachText(r) : `🎯 Bu haftaga bitta maslahat, ${String(cab.agent || a.name).split(/\s+/)[0]} aka:\n${COACH_FOCUS[focus]}\n\n${made.plan}`);
+  if (quiz && made.quiz.length) await sendQuestion(a.chat_id, row.id, 0, made.quiz[0], made.quiz.length);
   return r;
 }
 let COACH_DAY = '';

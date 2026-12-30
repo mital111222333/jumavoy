@@ -3871,3 +3871,18 @@ D.test('30.12: 500 000 for a lunch is asked about; the ticket goes the way he go
   const fit = (q: string) => [home, there].map(t => N.routeFit(N.routeOf(q, nm), N.routeOf(t, nm)));
   eq(fit('Toshkentga qaytadigan biletimni tashlab yubor.'), [1, -1]); eq(fit('Андижонга билетим кани'), [-1, 1]); eq(fit('prays-listni tashla'), [0, 0]);
 });
+
+D.test('30.12: the pulse at 19:00 — who, problems, his decisions by buttons; a tap decides once and the agent will be told', async () => {
+  const keep: any = {}; for (const k of ['team_visit_reports', 'client_wants', 'client_prices', 'team_shifts']) keep[k] = DB[k];
+  const db = await M.loadDB(true), t = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10), ag = db.agents[0];
+  DB.team_visit_reports = [1, 2, 3].map(i => ({ id: i, agent: ag, client: 'K' + i, crm_client: null, day: t, status: i === 3 ? 'skipped' : 'missed', data: i === 1 ? { problems: ['Moy oqyapti'] } : {}, owner_state: null }));
+  DB.client_wants = [1, 2, 3, 4].map(i => ({ id: i, agent: ag, client: 'Pop Hamidullo', product: 'Mitanol 5W-30', qty: '10', want_price: i === 4 ? 15 : null, currency: 'USD', our_price: 20, note: '', day: t, status: 'new', told_at: null, owner_id: 'u1' })); DB.client_prices = []; DB.team_shifts = [];
+  try {
+    const p = (await M.teamPulse(db))!; assert(/2 mijoz, 0 hisobot/.test(p.text) && /Moy oqyapti/.test(p.text) && /\$15/.test(p.text) && /mijoz talabi — 1/.test(p.text), p.text);
+    eq(p.kb[0].map((b: any) => b.callback_data), ['wn:ok:4', 'wn:no:4'], 'the newest first'); eq(p.kb.length, 4);
+    const tap = () => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: upd++, callback_query: { id: 'cw' + upd, from: { id: 111 }, data: 'wn:ok:4', message: { message_id: 9, text: p.text, chat: { id: 111 }, from: { id: 1 }, reply_markup: { inline_keyboard: p.kb } } } }) }));
+    SENT.length = 0; await tap(); const w = DB.client_wants.find((x: any) => x.id === 4); eq([w.status, w.ok_price, !!w.decided_at], ['ok', 15, true]);
+    const e = SENT.find(x => x.method === 'editMessageText')!; assert(!JSON.stringify(e.body.reply_markup).includes('wn:ok:4') && JSON.stringify(e.body.reply_markup).includes('wn:ok:3'), 'its buttons are gone');
+    const at = w.decided_at; await tap(); eq(w.decided_at, at, 'once');
+  } finally { for (const k in keep) if (keep[k]) DB[k] = keep[k]; else delete DB[k]; }
+});

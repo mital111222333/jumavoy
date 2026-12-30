@@ -1032,6 +1032,7 @@ async function onButton(q: any) {
   if (/^wt:(out|rep|end|xls):\d+$/.test(String(q.data || '')) && chatId) return tripButton(q, chatId, answer);
   if (/^mt:\d+:(\d+|all|no)$/.test(String(q.data || '')) && chatId) return meetingButton(q, chatId, answer);
   if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
+  if (/^wn:(ok|no):\d+$/.test(String(q.data || '')) && chatId) return wantButton(q, chatId, answer);
   if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
   if (/^wk:(ag|tk):\d+$/.test(String(q.data || '')) && chatId) return weekButton(q, chatId, answer);
   if (/^hc:\d+:(invited|rejected|hired|dropped)$/.test(String(q.data || '')) && chatId) return hireButton(q, chatId, answer);
@@ -8814,6 +8815,57 @@ function eveningBrief(db: any) {
   out.push(`📈 С ${dm(P.from)}: продажи ${$(per_.net)} · /plan — прогноз по агентам`);
   return out.filter(Boolean).join('\n\n');
 }
+// ── 30.12: the pulse of the team ──
+const PULSE_WANTS = 3;
+export async function teamPulse(db: any): Promise<{ text: string; kb: any[] } | null> {
+  if (!sbOn()) return null;
+  const t = todayStr(), own = ciOwner(db), mine = own ? `&owner_id=eq.${own}` : '';
+  const [vis, wants, prices, wait, days] = await Promise.all([
+    sb(`team_visit_reports?day=eq.${t}&select=agent,client,crm_client,status,minutes,data&limit=400`),
+    sb(`client_wants?status=eq.new${mine}&select=id,agent,client,product,qty,want_price,currency,our_price,note,day&order=id.desc&limit=100`).catch(() => []),
+    sb(`client_prices?status=eq.new${mine}&select=id&limit=200`).catch(() => []),
+    sb(`team_visit_reports?owner_state=eq.new&day=gte.${addDays(t, -14)}&select=id&limit=200`).catch(() => []),
+    sb(`team_shifts?owner_state=eq.new&status=eq.done&day=gte.${addDays(t, -7)}&select=id&limit=50`).catch(() => [])]);
+  const key = (v: any) => norm(v.crm_client || v.client), real = (vis || []).filter((v: any) => v.status !== 'skipped');
+  const names = [...new Set<string>([...activeAgents(db), ...real.map((v: any) => (db.agents as string[]).find(a => normName(a) === normName(v.agent)) || v.agent).filter(Boolean)])];
+  const rows = names.map(a => {
+    const v = real.filter((x: any) => normName(x.agent) === normName(a)), s = salesOf(db, { from: t, to: t, agent: a });
+    const told = new Set(v.filter((x: any) => ['done', 'review'].includes(x.status)).map(key)), all = new Set(v.map(key));
+    return { a, cash: sum(paysOf(db, { from: t, to: t, agent: a }), 'amount'), net: s.net, orders: s.orders, seen: all.size, told: told.size, v };
+  }).sort((x, y) => y.cash - x.cash || y.net - x.net);
+  const team = salesOf(db, { from: t, to: t }), cash = sum(paysOf(db, { from: t, to: t }), 'amount');
+  const out = [`🌇 Jamoa bugun · ${dm(t)}\n💵 Yigʻildi ${$(cash)} · 🛒 savdo ${$(team.net)} (${team.orders} ta)`,
+    rows.map(r => `• ${first(r.a)}: 💵 ${$(r.cash)} · 🛒 ${$(r.net)} · 👣 ${r.seen} mijoz, ${r.told} hisobot`).join('\n')];
+  const bad: string[] = [];
+  for (const r of rows) {
+    if (!r.seen && !r.orders && !r.cash) bad.push(`${first(r.a)}: bugun na tashrif, na savdo`);
+    else if (r.seen >= 3 && !r.told) bad.push(`${first(r.a)}: ${r.seen} mijozga kirdi, bitta ham hisobot yoʻq`);
+    for (const x of r.v) for (const p of (Array.isArray(x.data?.problems) ? x.data.problems : []).slice(0, 1)) bad.push(`${x.crm_client || x.client} (${first(r.a)}): ${short(String(p), 110)}`);
+  }
+  for (const p of promisesState(db).today) { const got = sum(paysOf(db, { from: t, to: t, client: p.client }), 'amount'); if (got < p.promised * 0.9) bad.push(`${p.client}: bugun ${$(p.promised)} vaʼda qilgan, ${got ? `${$(got)} berdi` : 'toʻlamadi'}`); }
+  out.push(bad.length ? `⚠️ Muammolar:\n${bad.slice(0, 7).map(x => `• ${x}`).join('\n')}${bad.length > 7 ? `\n… yana ${bad.length - 7} ta` : ''}` : '✅ Muammo yoʻq.');
+  // what waits for his word: the newest wishes with buttons, the rest by numbers
+  const top = (wants || []).slice(0, PULSE_WANTS), kb: any[] = [], price = (v: any, c: string) => moneyUz(n(v), c || 'USD');
+  if (top.length) {
+    out.push(`❓ Sizdan javob kutyapti (mijoz talabi):\n${top.map((w: any, i: number) => `${i + 1}. ${w.client} (${first(w.agent)}, ${dm(w.day)}): ${short(String(w.product), 70)}${w.qty ? `, ${w.qty}` : ''}${w.want_price != null ? ` — ${price(w.want_price, w.currency)} ga soʻrayapti` : ''}${w.our_price != null ? ` · praysda ${price(w.our_price, 'USD')}` : ''}${w.note ? `\n   ${short(String(w.note), 110)}` : ''}`).join('\n')}`);
+    top.forEach((w: any, i: number) => kb.push([{ text: `✅ ${i + 1}. Ruxsat`, callback_data: `wn:ok:${w.id}` }, { text: `❌ ${i + 1}. Yoʻq`, callback_data: `wn:no:${w.id}` }]));
+  }
+  const more = [(wants || []).length > top.length ? `mijoz talabi — ${wants.length - top.length}` : '', wait?.length ? `hisobot — ${wait.length}` : '', days?.length ? `kun yakuni — ${days.length}` : '', prices?.length ? `narx — ${prices.length}` : ''].filter(Boolean);
+  if (more.length) { out.push(`📂 CRM da tasdiq kutyapti: ${more.join(', ')}.`); kb.push([{ text: '🖥 CRM da koʻrish', url: `${CRM_URL()}#/agentday` }]); }
+  return { text: out.filter(Boolean).join('\n\n'), kb };
+}
+// «✅ Ruxsat / ❌ Yoʻq» — the same row the CRM decides; the agents' bot tells the agent within a minute (wantsTick)
+async function wantButton(q: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, act, id] = String(q.data).split(':'), ok = act === 'ok';
+  const [w] = await sb(`client_wants?id=eq.${n(id)}&select=id,agent,client,product,want_price,our_price,currency,status,owner_id`);
+  if (!w) return answer('Topilmadi'); if (w.status !== 'new') return answer('Bunga javob berilgan');
+  const price = w.want_price ?? (w.currency === 'USD' ? w.our_price : null);
+  const r = await sb(`client_wants?id=eq.${w.id}&status=eq.new`, { method: 'PATCH', prefer: 'return=representation', body: { status: ok ? 'ok' : 'no', ...(ok && price != null ? { ok_price: price } : {}), decided_by: w.owner_id || null, decided_at: new Date().toISOString(), told_at: null } });
+  if (!r?.length) return answer('Bunga javob berilgan');
+  await answer(ok ? '✅ Agentga aytaman' : '❌ Agentga aytaman');
+  const left = (q.message?.reply_markup?.inline_keyboard || []).filter((l: any[]) => !l.some(b => String(b.callback_data || '').endsWith(`:${w.id}`) && /^wn:/.test(b.callback_data)));
+  await tg('editMessageText', { chat_id: chatId, message_id: q.message.message_id, text: `${String(q.message.text || '').slice(0, 3900)}\n\n${ok ? '✅' : '❌'} ${w.client} — ${short(String(w.product), 60)}: ${ok ? `ruxsat${price != null ? ` (${moneyUz(n(price), w.currency)})` : ''}` : 'yoʻq'}. ${first(w.agent)}ga aytaman.`, disable_web_page_preview: true, reply_markup: { inline_keyboard: left } });
+}
 // agents who had an order in the last 7 days (so the supervisor himself or a fired agent do not trigger alerts)
 function activeAgents(db: any) {
   const t = todayStr(), from = addDays(t, -7), s = new Set<string>();
@@ -9158,7 +9210,12 @@ async function tick() {
   await agentReportTick(res.morning ? undefined : bdue.get(`report:${L.date}`), L.date, chats).then(k => { if (k) res.report = k; }).catch(e => console.warn('agent report', redact((e as Error).message)));
   await agentRecheck(L, chats).catch(e => console.warn('recheck', redact((e as Error).message)));
   if (rcfg) await slot('noorders', CFG.hour('ALERT_HOUR', 11), async (db, c) => { const t = noOrdersAlert(db); if (t) await say(c, t); });
-  await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => { await say(c, eveningBrief(db)); const cg = await collectBrief(db, c).catch(() => ''); if (cg) { KB.set(c, collectKeyboard()); await say(c, cg); } });
+  // 30.12: one message at 19:00 — who collected what, who has a problem, what he has to decide (with buttons)
+  await slot('evening', CFG.hour('EVENING_HOUR', 19), async (db, c) => {
+    const p = await teamPulse(db).catch(e => { console.warn('pulse', redact((e as Error).message)); return null; }), cg = await collectBrief(db, c).catch(() => '');
+    const kb = [...(p?.kb || []), ...(cg ? collectKeyboard().inline_keyboard : [])]; if (kb.length) KB.set(c, { inline_keyboard: kb });
+    await say(c, [p?.text || eveningBrief(db), cg].filter(Boolean).join('\n\n'));
+  });
   await slot('learn', CFG.hour('LEARN_HOUR', 22), async (_db, c) => {
     await convTick(c).catch(() => 0);
     await learnFromChat(c); MEM.delete(c); // 18.12: learns without a message; what was learned — /memory, /learn

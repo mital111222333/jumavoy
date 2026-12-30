@@ -133,6 +133,15 @@ export function makeFlow(D: Deps) {
     const s = await sameRoute(s0, cab), next = routeState(s, await dayRows(uid)).next;
     if (next && !(s.data?.cards || []).includes(next)) await sendCard(s.chat_id, uid, cab, next, s, SH.HEAD.next);
   }
+  // 30.12: the next client in short, inside the message about the visit he has just left ('' — none, or he has seen him today)
+  async function aheadShort(uid: string): Promise<string> {
+    const s0 = await shiftOf(uid); if (s0?.status !== 'active') return '';
+    const cab = await D.cabinetOf(uid); if (!cab) return '';
+    const s = await sameRoute(s0, cab), next = routeState(s, await dayRows(uid)).next; if (!next || (s.data?.cards || []).includes(next)) return '';
+    const c = await cardOf(uid, cab, next, s);
+    await setShift(s.id, { data: { ...(s.data || {}), cards: [...new Set([...(s.data?.cards || []), next])].slice(-60) } }).catch(warn('cards'));
+    return `➡️ KEYINGI:\n${SH.shortCard(c, await rate())}`;
+  }
   async function goTo(chatId: number, uid: string, cab: any, s: any, client: string) {
     const up = await setShift(s.id, { cur_client: client, cur_route: (s.route || []).includes(client) });
     await sendCard(chatId, uid, cab, client, up || s);
@@ -149,9 +158,9 @@ export function makeFlow(D: Deps) {
     if (fresh && st.next && !(s.data?.cards || []).includes(st.next)) return goTo(chatId, who.user_id, cab, s, st.next); // (his card may be here since the morning)
     return askRoute(chatId, s, rows);
   }
-  async function askRoute(chatId: number, s: any, rows?: any[]) {
+  async function askRoute(chatId: number, s: any, rows?: any[], head = '') {
     const r = rows || await dayRows(s.user_id), st = routeState(s, r);
-    return say(chatId, SH.nextText(st.done, st.route.length, st.next), SH.nextKb(st.next, url('&t=clients')));
+    return say(chatId, (head ? head + '\n\n' : '') + SH.nextText(st.done, st.route.length, st.next), SH.nextKb(st.next, url('&t=clients')));
   }
 
   // ── the finished report shown to the agent ──
@@ -159,7 +168,7 @@ export function makeFlow(D: Deps) {
   const reviewOut = async (r: any, later = false) => {
     const kb = SH.reviewKb(r.id, url(`&r=${r.id}`));
     if (later) kb.inline_keyboard.push([{ text: '🕒 Keyinroq tasdiqlayman', callback_data: 'sh:later' } as any]);
-    return { text: SH.reviewText({ client: r.crm_client || r.client, time: `${hm(r.started_at)}${r.ended_at ? '–' + hm(r.ended_at) : ''}`, minutes: n(r.minutes), voices: voicesOf(r), note: r.owner_state === 'back' ? r.owner_note || 'qayta tekshiring' : '' }, hasData(r) ? r.data : {}, await rate()), kb };
+    return { text: SH.reviewText({ client: r.crm_client || r.client, time: `${hm(r.started_at)}${r.ended_at ? '–' + hm(r.ended_at) : ''}`, minutes: n(r.minutes), voices: voicesOf(r), note: r.owner_state === 'back' ? r.owner_note || 'qayta tekshiring' : '', facts: r.facts }, hasData(r) ? r.data : {}, await rate()), kb };
   };
   // every voice is read: if one came in while another was being read, all of them are read again
   async function freshData(chatId: number, r: any) {
@@ -199,6 +208,14 @@ export function makeFlow(D: Deps) {
   const fixMode = async (chatId: number, id: number) => { const p = (await D.setting(chatId, 'act')).split(':'); return p[0] === 'vr' && n(p[1]) === id && p[3] === 'fix'; };
   async function step(chatId: number, row: any, said: string): Promise<{ text: string; kb?: any } | null> {
     const fixing = await fixMode(chatId, row.id), before = String(row.transcript || '');
+    // «yopiq ekan» — the visit is finished, no questions
+    if (!before && !fixing && V.shutSaid(said)) {
+      const c = await sb(`team_visit_reports?id=eq.${row.id}&status=in.(asked,open,missed)`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'absent', done_at: nowIso(), transcript: said.slice(0, 1000) } }).catch(warn('shut'));
+      if (c?.length) {
+        const s = await shiftOf(row.user_id), st = s?.status === 'active' ? routeState(s, await dayRows(row.user_id)) : null, name = row.crm_client || row.client;
+        return { text: `🚪 Yozib qo'ydim: «${name}» yopiq edi. Hisobot kerak emas.${st?.next ? `\n\n➡️ Keyingi: ${st.next}` : ''}`, ...(st ? { kb: SH.nextKb(st.next, url('&t=clients')) } : {}) };
+      }
+    }
     if (fixing) said = said.replace(/^\[([^\]]*)\]/, '[$1 TUZATISH]');
     said = said.slice(0, 14000);
     const draft = before ? `${before}\n${said}` : said;
@@ -215,7 +232,9 @@ export function makeFlow(D: Deps) {
     const saved = await sb(`team_visit_reports?id=eq.${row.id}&data_len=lt.${full.length}`, { method: 'PATCH', prefer: 'return=representation', body: { data, data_len: full.length } }).catch(warn('save'));
     const r = saved?.[0] ? { ...cur, data, data_len: full.length, transcript: full } : cur;
     if (r.status === 'review') return reviewOut(r);
-    return { text: SH.stepText(r.data, (full.match(/🎤|✍️/g) || []).length, await rate()), kb: SH.stepKb(row.id, r.data) };
+    // he has already left → the finished report at once, not «yozib oldim» and the report later
+    if (r.ended_at) return toReview(chatId, r);
+    return { text: SH.stepText(r.data, (full.match(/🎤|✍️/g) || []).length, await rate(), r.facts), kb: SH.stepKb(row.id, r.data) };
   }
   // which visit the next message is for: the one he replied to → the one he pressed a button for → the newest live one
   async function target(chatId: number, uid: string, m: any) {
@@ -283,9 +302,8 @@ export function makeFlow(D: Deps) {
       if (n(r.data_len) < String(r.transcript).length) { await answer("Yangi gaplar qo'shildi — qayta o'qing"); const o = await toReview(chatId, r); return say(chatId, o.text, o.kb); }
       await unbutton(); await answer('Yuborilyapti…');
       const c = await confirm(chatId, who, r, await D.cabinetOf(who.user_id));
-      await say(chatId, c.text);
       const s = await shiftOf(who.user_id);
-      return c.ok && s?.status === 'active' && r.day === s.day ? askRoute(chatId, s) : undefined;
+      return c.ok && s?.status === 'active' && r.day === s.day ? askRoute(chatId, s, undefined, c.text) : say(chatId, c.text);
     }
     return answer();
   }
@@ -298,6 +316,13 @@ export function makeFlow(D: Deps) {
     if (act === 'start') { await answer('▶️'); return start(chatId, who, cab); }
     if (act === 'next') { await answer('➡️'); return next(chatId, who, cab); }
     if (act === 'end' || act === 'endf') { await answer('🏁'); return end(chatId, who, cab, act === 'endf'); }
+    // 30.12: the reports waiting in the evening — all at once (each was shown to him when he told it)
+    if (act === 'okall') {
+      await answer('Yuborilyapti…'); let k = 0;
+      for (const r of (await dayRows(uid)).filter((r: any) => (r.status === 'review' || (r.status === 'open' && r.transcript)) && !(r.owner_state === 'back')).slice(0, 15)) if ((await confirm(chatId, who, r, cab).catch(e => { warn('confirm all')(e); return { ok: false }; })).ok) k++;
+      if (k) await say(chatId, `✅ ${k} ta hisobot tasdiqlandi, rahbarga yuborildi.`);
+      return end(chatId, who, cab);
+    }
     if (act === 'ok') { await answer('Yuborilyapti…'); return confirmDay(chatId, who, cab, n(idS), cq.message?.message_id); }
     const s = (await ensureShift(who, chatId, cab, 'button')).s;
     if (!s) return answer('Qayta bosing');
@@ -342,7 +367,7 @@ export function makeFlow(D: Deps) {
     if (!forced && (wait.length || silent.length)) {
       const nm = (r: any) => String(r.crm_client || r.client).slice(0, 34);
       return say(chatId, [wait.length ? `⚠️ ${wait.length} ta hisobot hali tasdiqlanmagan — rahbarga ketmagan. Ochib tasdiqlang:` : '', silent.length ? `🔕 ${silent.length} ta tashrif bo'yicha hisobot yo'q. Hozir ham ovozda aytsangiz bo'ladi:` : ''].filter(Boolean).join('\n'),
-        { inline_keyboard: [...wait.slice(0, 6).map((r: any) => [{ text: `👀 ${nm(r)}`, callback_data: `vr:see:${r.id}` }]), ...silent.slice(0, 6).map((r: any) => [{ text: `🎤 ${nm(r)}`, callback_data: `vr:go:${r.id}` }]), [{ text: '🏁 Baribir yakunlash', callback_data: 'sh:endf' }]] });
+        { inline_keyboard: [...(wait.length > 1 ? [[{ text: `✅ Hammasi to'g'ri, tasdiqlayman (${wait.length})`, callback_data: 'sh:okall' }]] : []), ...wait.slice(0, 6).map((r: any) => [{ text: `👀 ${nm(r)}`, callback_data: `vr:see:${r.id}` }]), ...silent.slice(0, 6).map((r: any) => [{ text: `🎤 ${nm(r)}`, callback_data: `vr:go:${r.id}` }]), [{ text: '🏁 Baribir yakunlash', callback_data: 'sh:endf' }]] });
     }
     const up = await setShift(s.id, { status: 'review', ended_at: nowIso() }), report = await buildDay(who.user_id, cab, up || s);
     await setShift(s.id, { data: { ...(s.data || {}), report } });
@@ -373,7 +398,11 @@ export function makeFlow(D: Deps) {
     const who = await D.whoIs(chatId); if (!who) return;
     const { s } = await ensureShift(who, chatId, cab, 'gps'); if (!s || s.status === 'done') return;
     const client = crm || fv.place_name, up = await setShift(s.id, { cur_client: client, cur_route: (s.route || []).includes(client), ...(s.status === 'review' ? { status: 'active', ended_at: null } : {}) }) || s;
-    if (!(s.data?.cards || []).includes(client)) await sendCard(chatId, who.user_id, cab, client, up);
+    if (!(s.data?.cards || []).includes(client) && !fv.ended_at) { // 30.12: in short — the whole card is one tap away
+      const c = await cardOf(who.user_id, cab, client, up);
+      await say(chatId, SH.shortCard(c, await rate()), panelKb(`&c=${q(client)}`));
+      await setShift(s.id, { data: { ...(up.data || {}), cards: [...new Set([...(up.data?.cards || []), client])].slice(-60) } }).catch(warn('cards'));
+    }
   }
   async function questions(v: any, facts: any, names: (string | null)[], uid: string, extra: string[]) {
     const list = await D.clientAliases(names[0], names[1]).catch(() => names.filter(Boolean) as string[]);
@@ -383,7 +412,14 @@ export function makeFlow(D: Deps) {
   async function left(id: number) {
     const r = ((await sb(`team_visit_reports?id=eq.${id}&select=${FSEL}`)) || [])[0]; if (!r?.chat_id || !(await D.whoIs(r.chat_id))) return;
     if (r.status === 'open' && r.transcript) return sendReview(r);
-    if (r.status === 'asked') await say(r.chat_id, `🚗 «${r.crm_client || r.client}» dan chiqdingiz (${n(r.minutes)} daqiqa). Yo'lda ovozda aytib yuboring: raqobatchi narxlari (oladi / sotadi), bizning moylar narxi, kelishuv, zakaz, to'lov.`, SH.silentKb(r.id));
+    if (r.status === 'asked') await askLeft(r);
+  }
+  // ONE message about the visit he has left: what to say + the next client in short
+  async function askLeft(r: any, extra: string[] = []) {
+    const mem = r.facts?.memory, pr = mem?.promise, ex = extra.length ? extra : pr && ['broken', 'due'].includes(pr.state) ? [`Va'da qilgan to'lovni so'radingizmi${pr.amount ? ` (${R.money(pr.amount, pr.currency || 'USD').replace('сум', "so'm")})` : ''}?`] : [];
+    const text = SH.leftText({ client: r.crm_client || r.client, minutes: n(r.minutes) }, r.facts, ex), next = await aheadShort(r.user_id).catch(e => { warn('next')(e); return ''; });
+    const m = await tg('sendMessage', { chat_id: r.chat_id, text: next ? `${text}\n\n${next}` : text, reply_markup: SH.silentKb(r.id), disable_web_page_preview: true });
+    if (m?.result?.message_id) await sb(`team_visit_reports?id=eq.${r.id}`, { method: 'PATCH', body: { asked_msg: m.result.message_id } }).catch(warn('asked msg'));
   }
 
   // ── every minute ──
@@ -498,7 +534,7 @@ export function makeFlow(D: Deps) {
       if (!hasData(r)) return bad('Hisobot boʻsh — avval ovozda ayting yoki toʻldiring');
       if (n(r.data_len) < String(r.transcript || '').length) return { status: 409, body: { error: 'Yangi gaplar qoʻshildi — qayta oʻqib chiqing' } };
       const c = await confirm(chatId, who, r, cab);
-      if (c.ok) { await say(chatId, c.text); const s = await shiftOf(uid); if (s?.status === 'active' && s.day === r.day) await askRoute(chatId, s); }
+      if (c.ok) { const s = await shiftOf(uid); if (s?.status === 'active' && s.day === r.day) await askRoute(chatId, s, undefined, c.text); else await say(chatId, c.text); }
       return c.ok ? ok({ ok: true, text: c.text }) : bad(c.text, 409);
     }
     if (op === 'day') {
@@ -512,7 +548,13 @@ export function makeFlow(D: Deps) {
     if (op === 'day_ok') { await confirmDay(chatId, who, cab, n(b.id)); return ok({ ok: true }); }
     return bad('op?');
   }
+  // «bugun nechta klientga bordim?» — counted by code (29.12: the AI first scolded him about the reports, then answered)
+  async function countText(uid: string) {
+    const rows = (await dayRows(uid)).filter((r: any) => r.status !== 'skipped'), by = new Map<string, any[]>(); for (const r of rows) { const k = DY.nkey(r.crm_client || r.client); by.set(k, [...(by.get(k) || []), r]); }
+    const l = [...by.values()], told = l.filter(x => x.some(r => ['done', 'review'].includes(r.status))).length, shut = l.filter(x => x.every(r => r.status === 'absent')).length, silent = l.filter(x => x.every(r => ['asked', 'missed', 'open'].includes(r.status)));
+    return l.length ? `Bugun ${l.length} ta mijozga kirdingiz. Hisobot bor: ${told}${shut ? `, yopiq edi: ${shut}` : ''}${silent.length ? `, hisobotsiz: ${silent.length} (${silent.slice(0, 5).map(x => x[0].crm_client || x[0].client).join(', ')}${silent.length > 5 ? '…' : ''})` : ''}.` : 'Bugun GPS bo\'yicha hali tashrif yo\'q.';
+  }
   const word = (chatId: number, who: any, cab: any, w: string) => w === 'start' ? start(chatId, who, cab) : w === 'next' ? next(chatId, who, cab) : end(chatId, who, cab);
-  return { on, now: () => GATE.v, rate, start, next, end, word, step, target, fixMode, visitButton, dayButton, arrived, first, ahead, questions, left, sendReview, tick, api, url, panelKb, buildDay, known, _reset: () => { GATE = { at: 0, v: false }; RATE = { at: 0, v: null }; } };
+  return { countText, on, now: () => GATE.v, rate, start, next, end, word, step, target, fixMode, visitButton, dayButton, arrived, first, ahead, questions, left, askLeft, sendReview, tick, api, url, panelKb, buildDay, known, _reset: () => { GATE = { at: 0, v: false }; RATE = { at: 0, v: null }; } };
 }
 export type Flow = ReturnType<typeof makeFlow>;

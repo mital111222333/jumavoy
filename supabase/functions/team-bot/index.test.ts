@@ -1225,7 +1225,7 @@ Deno.test('05.12 the agent knows his board and hamyon: parts by words, the snaps
 });
 
 Deno.test('05.12 🎓 weekly coach: numbers, one skill, plan + lesson + quiz by buttons, once a week, score saved', async () => {
-  reset();
+  reset(); (globalThis as any).Deno.env.set('TEAM_COACH_QUIZ', 'on');
   state.team_visit_reports = [1, 2, 3, 4, 5, 6].map(i => ({ id: 700 + i, user_id: A, day: addD(-i), minutes: 20, status: 'done', data: { order: { made: i === 1 }, score: 5 } }));
   const m = M.coachMetrics(CAB_A, state.team_visit_reports);
   eq([m.visits, m.with_order, m.conversion, m.report_score, m.plan_pct], [6, 1, 17, 5, 3], 'metrics: ' + JSON.stringify(m));
@@ -1246,6 +1246,10 @@ Deno.test('05.12 🎓 weekly coach: numbers, one skill, plan + lesson + quiz by 
   await press(`cq:${row.id}:1:1`, state.sent.at(-1).text);
   eq(state.team_coach[0].score, 1, 'score'); ok(/Natija: 1\/2/.test(state.sent.at(-1).text), 'result');
   eq(await M.coachTick(true), 0, 'once a week');
+  // 30.12: without the switch — one advice, no test
+  (globalThis as any).Deno.env.delete('TEAM_COACH_QUIZ'); state.team_coach = []; state.sent = [];
+  state.gemini = [{ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ plan: ['Har tashrifda buyurtma soʻrang'], lesson: 'Yopish — bu ...', quiz: [{ q: 'Savol?', options: ['a', 'b'], right: 0, why: '' }] }) }] } }] }];
+  await M.coachTick(true); eq(state.sent.length, 1, 'one message'); ok(/bitta maslahat/.test(state.sent[0].text) && !/Savol/.test(state.sent[0].text), state.sent[0].text);
 });
 
 Deno.test('05.12 👔 hiring: a candidate by the link is interviewed (text, contact, voice), scored; the owner\'s decision is told; 12-day internship', async () => {
@@ -1393,14 +1397,13 @@ Deno.test('19.12 the day: start → card of the client → GPS → questions →
     // at the client
     state.field_visits = [{ id: 801, day: today, agent_user: A, supervisor_id: 'sup1', place_name: 'Fozilxon Fargona', planned: true, started_at: iso(-6), ended_at: null, outcome: [] }];
     const cards = () => state.sent.filter((s: any) => /BUGUNGI MAQSAD/.test(s.text) && s.text.includes('Fozilxon')).length, seen = cards(); // on a weekday with a route «sh:start» sends one card too
-    eq(await M.visitTick(), 1);
-    const qm = state.sent.at(-1).text; ok(qm.includes('RAQOBATCHI NARXLARI') && qm.includes('qanchadan SOTYAPTI') && qm.includes('100 mingdan oladi, 160 mingdan sotadi'), qm);
-    eq(cards(), seen, 'the card is not sent twice');
+    const before = state.sent.length; eq(await M.visitTick(), 1);
+    eq(state.sent.length, before, '30.12: nothing is asked while he is inside'); eq(cards(), seen, 'the card is not sent twice');
     const r = state.team_visit_reports[0];
     state.gemini.push(FJ({ prices: [{ brand: 'Valvoline', product: '5W-30', per: 'l', buy: 100000, currency: 'UZS' }] }));
     await msg("Valvoline 5W-30 ni litrini 100 mingdan oladi");
     eq([r.status, r.data.prices.length, r.data.prices[0].sell], ['open', 1, null], 'nothing is finished by itself');
-    ok(sentAll().includes('qanchadan SOTADI?'), 'the silent price is asked');
+    ok(!sentAll().includes('Yana ayting'), 'no list of questions');
     state.gemini.push(FJ()); await msg("160 mingdan sotadi");
     eq([r.data.prices[0].buy, r.data.prices[0].sell], [100000, 160000]);
     eq(own().length, 0, 'the owner gets nothing unconfirmed'); eq((state.client_prices || []).length, 0);
@@ -1593,12 +1596,12 @@ Deno.test('21.12 the cards come along the route by themselves: the first with th
     state.field_visits = [{ id: 821, day: today, agent_user: A, place_name: 'Fozilxon Fargona', started_at: iso(-8), ended_at: null, outcome: [] }];
     await M.visitTick(); eq([state.team_shifts.length, cards().length], [1, 1]);
     state.team_shifts[0].route = ['Fozilxon Fargona', 'Iqbol Fargona', 'Nasibilloh Quva'];
-    // he leaves → the card of the second, then the reminder about the report (last on the screen)
-    state.field_visits[0].ended_at = iso(0); await M.visitTick(); await M.visitTick();
-    eq(cards().length, 2); ok(cards()[1].startsWith('➡️ KEYINGI MIJOZ') && cards()[1].includes('2/3 · Iqbol Fargona'), cards()[1]); ok(state.sent.at(-1).text.includes('dan chiqdingiz'), state.sent.at(-1).text);
+    // 30.12: he leaves → ONE message: what to say and the second client in short
+    const k0 = state.sent.length; state.field_visits[0].ended_at = iso(0); await M.visitTick(); await M.visitTick();
+    eq(state.sent.length, k0 + 1); const left = state.sent.at(-1).text; ok(left.includes('dan chiqdingiz') && left.includes('20–30 soniya') && left.includes('KEYINGI') && left.includes('2/3 · Iqbol Fargona') && left.length < 900, left);
     // he went to the third instead: its card on arrival, nothing is sent twice after it
     state.field_visits.push({ id: 822, day: today, agent_user: A, place_name: 'Nasibilloh Quva', started_at: iso(-7), ended_at: null, outcome: [] });
-    await M.visitTick(); eq(cards().length, 3); state.field_visits[1].ended_at = iso(0); await M.visitTick(); eq(cards().length, 3, 'Iqbol had been sent');
+await M.visitTick(); ok(/^🏪 .*Nasibilloh Quva/.test(state.sent.at(-1).text) && state.sent.at(-1).text.length < 700, state.sent.at(-1).text); state.field_visits[1].ended_at = iso(0); await M.visitTick(); ok(!state.sent.at(-1).text.includes('KEYINGI'), 'Iqbol had been sent');
   } finally { flowOff(); }
 });
 
@@ -1936,4 +1939,25 @@ Deno.test('30.12: short answers — «Ха», «я разрешаю», «2» bel
   ok(H.shortNote('я разрешаю', 'Hozir Excel formatida tayyorlab yuboraymi?')?.act);
   eq(H.shortNote('Ха', "Darhol qo'shib qo'yaman."), null); eq(H.shortNote("Ha, yana 50 000 obedga yozib qo'y", 'Yuboraymi?'), null);
   eq(H.shortNote('2', "Qaysi biri?\n1) Farg'ona Fozilxon\n2) Farg'ona Fozilxon GB")?.offer, "Farg'ona Fozilxon GB"); eq(H.shortNote('2', 'Nechta karobka kerak?'), null);
+});
+
+Deno.test('30.12 a short report: «yopiq ekan» closes the visit; after leaving one voice → the finished report with one question; all confirmed at once', async () => {
+  flowOn();
+  try {
+    const row = (id: number, x: any = {}) => ({ id, visit_id: id, user_id: A, chat_id: 100, agent: 'Fozil Agentov', client: 'Iqbol Fargona', crm_client: 'Iqbol Fargona', day: today, started_at: iso(-30), ended_at: iso(-5), minutes: 25, asked_at: iso(-5), status: 'asked', transcript: '', data: {}, data_len: 0, facts: {}, followups: 0, ...x });
+    state.team_visit_reports = [row(90)]; const g = state.gemini.length;
+    await msg('Jumavoy magazin yopiq ekan.');
+    eq([state.team_visit_reports[0].status, state.gemini.length], ['absent', g]); ok(/yopiq edi/.test(sentAll()) && !/Yana ayting|Raqobatchi/.test(sentAll()), sentAll().slice(-400));
+    state.sent = []; state.team_visit_reports = [row(91)]; state.gemini.push(FJ({ order: {} })); await msg('Oʻzi bilan gaplashdim, Valvoline turibdi');
+    eq(state.team_visit_reports[0].status, 'review'); const t = sentAll(); ok(t.includes('Tayyor hisobot') && (t.match(/❓/g) || []).length <= 1, t);
+    ok(/16|chiqdi|kirdingiz/.test(await M.FL.countText(A)), 'counted by code');
+    state.team_visit_reports.push(row(92, { client: 'Nasibilloh Quva', crm_client: 'Nasibilloh Quva', status: 'review', transcript: 'x', data: { ...state.team_visit_reports[0].data }, data_len: 1 }));
+    await btn('sh:end'); ok(JSON.stringify(state.sent.at(-1).reply_markup).includes('sh:okall'), JSON.stringify(state.sent.at(-1)));
+    await btn('sh:okall'); eq(state.team_visit_reports.map((r: any) => r.status), ['done', 'done']);
+  } finally { flowOff(); }
+  for (const t of ['Ishxona yopiq ekan bugun dam ekan.', "Azizbek Oqtosh klientimizni joyi zakrit ekan.", 'Namangan Islom Yangi Bozor klientimiz, ishxonasi yopiq ekan, kutdim, kutdim, kelmadi, ketyapman endi.', 'магазин закрыт']) ok(V.shutSaid(t), t);
+  for (const t of ["Boburjon klientimiz o'zlari yo'q ekanlar. Shogirdlari bilan gaplashdim", 'Qarzini butunlay yopdi.', "Qarzdorligi katta, shuni yopish kerak", "Bizning moyimiz yo'q ekan"]) ok(!V.shutSaid(t), t);
+  eq(V.offVisit("Ha, o'sha so'rab bergin, Marg'ilon Abdusamatjon ga 30% likda faktura bor edi, topa olmayapman."), 'ask');
+  // the pinned plan is a service message, not a question
+  const k = state.sent.length; await M.handle({ update_id: 987654, message: { message_id: 5, chat: { id: 100, type: 'private' }, from: { id: 1, is_bot: true }, pinned_message: { message_id: 4 } } }); eq(state.sent.length, k);
 });

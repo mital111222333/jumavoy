@@ -110,6 +110,7 @@ function postgrest(url: URL, method: string, body: any, prefer: string) {
     u.requests += body.p_req; u.limited += body.p_limited; u.tokens_in += body.p_in; u.tokens_out += body.p_out;
     return new Response(JSON.stringify(u.requests));
   }
+  if (table === 'rpc/safe_key') return new Response(JSON.stringify(btoa('0123456789abcdef0123456789abcdef')));
   if (table === 'rpc/visit_review_bot') { // the SQL function in short: one decision per report
     const v = (DB.team_visit_reports || []).find((r: any) => r.id === body.p_id); if (!v) return new Response('{"message":"not found"}', { status: 400 });
     const x = { client: v.crm_client, agent: v.agent }; if (v.owner_state !== 'new') return new Response(JSON.stringify({ ...x, status: v.owner_state, already: true }));
@@ -3953,4 +3954,42 @@ D.test('30.12 🤝 a new client → a deal: written down → a step and a day; 1
     const buyer = [...real.orders.values()].find((o: any) => o.client)!.client; DB.client_leads = [{ id: 7, chat_id: 111, client: buyer, region: '', klass: '', volume: null, stage: 'trial', next_step: '', next_date: '2099-01-01', note: '', log: [] }];
     SENT.length = 0; await M.leadMorning(111, real); eq(DB.client_leads[0].stage, 'won'); assert(/Birinchi zakaz/.test(String(SENT.at(-1)?.body?.text)), 'told');
   } finally { [DB.client_leads, DB.ai_client_info] = keep as any; if (!keep[0]) delete DB.client_leads; }
+});
+
+// every value below is invented
+D.test('30.12 🔐 the safe: a secret never reaches the AI or the history; the table holds ciphertext; asked by name; the import and the clean-up', async () => {
+  const S = await import('./safe.ts'), CARD = '8600 0000 1111 2222', keepM = DB.ai_messages, keepMem = DB.ai_memory, keepNb = DB.ai_notebook; DB.safe_items = [];
+  const reqs: any[] = []; GEM = (b: any) => { reqs.push(b); return say('ok'); };
+  const press = (data: string, message_id = 9) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: upd++, callback_query: { id: 'sf' + upd, from: { id: 111 }, data, message: { message_id, chat: { id: 111 } } } }) }));
+  try {
+    // ordinary talk is not a secret
+    eq(['5W-30 dan 10 dona', '10W-40SN 20 dona', 'Fozilxon 998901234567', 'Agentlar parolini almashtirish kerakmi?', 'PIN 4 ta', 'ИКПУ 02710001001000000', 'Mitanol 5W-30\n4 dona\n10W-40SN', 'reys HY1234567', 'Emin 3000$ berdi'].map(S.hasSecret), Array(9).fill(false));
+    eq([`Shu kartani Karimga yubor ${CARD}`, 'OilBook login sahifasini tuzat'].map(t => S.want(t)?.do), [undefined, 'ask'], 'an order about a card goes to the AI as before'); assert(!S.maskNumbers(`karta ${CARD}`).includes('1111'), 'masked');
+    const row = await S.seal(await S.importKey(btoa('0123456789abcdef0123456789abcdef')), 111, { t: 'a', b: 'b' }); let bad = false; await S.unseal(await S.importKey(btoa('0123456789abcdef0123456789abcdef')), 222, row).catch(() => { bad = true; }); assert(bad, 'bound to the chat');
+    // saved: no AI, no history, his message is deleted, only ciphertext in the table
+    SENT.length = 0; const before = DB.ai_messages.length; await tgPost({ message_id: 501, text: 'Netflix parol: Zz11test22' }); await tgPost({ message_id: 502, text: `ЖЭК karta raqami o'zgardi: ${CARD}` });
+    eq([reqs.length, DB.safe_items.length, SENT.filter(x => x.method === 'deleteMessage').map(x => x.body.message_id)], [0, 2, [501, 502]]);
+    assert(!/Zz11test22|Netflix|2222/.test(JSON.stringify(DB.safe_items)) && !/Zz11test22/.test(JSON.stringify(DB.ai_messages.slice(before))), 'ciphertext only'); assert(!/Zz11test22/.test(JSON.stringify(SENT)), 'the answer names the record, not the value');
+    TG_IDS = true;
+    // asked by name, in either script; the message is put on the list to be deleted
+    SENT.length = 0; await tgPost({ text: 'Нетфликс паролим қанақа эди?' }); await tgPost({ text: 'JEK karta raqamini ber' }); const shown = SENT.filter(x => x.method === 'sendMessage').map(x => x.body.text);
+    assert(/<code>[^<]*Zz11test22/.test(shown[0]), shown[0]); assert(shown[1].includes(CARD), shown[1]); eq(reqs.length, 0); eq(DB.ai_messages.filter((m: any) => String(m.tools).startsWith('safe:del:')).length, 2);
+    for (const m of DB.ai_messages) if (String(m.tools).startsWith('safe:del:')) m.text = JSON.stringify({ ...JSON.parse(m.text), at: 1 });
+    // a question that is not about the safe goes to the AI
+    await tgPost({ text: 'OilBook login sahifasini tuzat' }); eq(reqs.length, 1);
+    // «➕» → the next message as it is; the list has names only; deleting asks first
+    await press('sf:add'); await tgPost({ message_id: 503, text: 'Sayt admin\nsolnishko' }); eq(DB.safe_items.length, 3); SENT.length = 0; await tgPost({ text: '/safe' }); const kb = JSON.stringify(SENT.at(-1)!.body); assert(/Netflix/.test(kb) && /Sayt admin/.test(kb) && !/solnishko|Zz11/.test(kb), kb);
+    const id = DB.safe_items[2].id; await press('sf:del:' + id); eq(DB.safe_items.length, 3); await press('sf:yes:' + id); eq(DB.safe_items.length, 2);
+    // what he gave earlier: the table, the list, the memory
+    DB.safe_items = []; const NB = "Аккаунты\nСервис | Логин / почта | Пароль | Повторы | Заметки\nПочта\nGmail | a@test.uz | Aa11bb22 | Повтор: 2\nGmail | b@test.uz | Cc33dd44\nDiscord | c@test.uz | Ee55ff66 / Gg77hh88\n\nКарты\nТип | Банк / владелец | Номер | Срок | CVV | PIN | Заметки\nHumo | NBU | 9860 0000 3333 4444 | 01/30 |  | 0001\nUzCard | Kapitalbank | 8600 0000 5555 6666 | 02/30\n\nДокументы\nГде | ID | Адрес / номер\nПИНФЛ |  | 30101900000001";
+    const LIST = 'Discord\nc@test.uz\nEe55ff66\n\n\nOkx\nd@test.uz\nKk99ll00!\n\nHumo NBU\n9860000033334444\n01/30\n0001\n\nКошелёк';
+    DB.ai_notebook = [{ id: 1, chat_id: 111, title: 'Мои_данные.xlsx', content: NB }]; DB.ai_memory = [{ id: 1, chat_id: 111, text: 'Мой ПИНФЛ: 30101900000001' }, { id: 2, chat_id: 111, text: 'Любит чай' }];
+    DB.ai_messages = [{ id: 1, chat_id: 111, role: 'user', text: LIST }, { id: 2, chat_id: 111, role: 'model', text: 'Kapitalbank: 8600 0000 5555 6666 Said aka' }, { id: 3, chat_id: -1, role: 'model', tools: 'ep:111:1', text: JSON.stringify({ s: 'parol Kk99ll00! berdi' }) }, { id: 4, chat_id: 111, role: 'user', text: 'salom' }];
+    SENT.length = 0; const im = await M.safeImport(111); eq(im.left, 0); const it = await M.safeItems(111); eq(it.map((x: any) => x.t), ['Gmail · a@test.uz', 'Gmail · b@test.uz', 'Discord', 'Humo NBU ••4444', 'UzCard Kapitalbank ••6666', 'PINFL', 'Okx']);
+    assert(/PIN: 0001/.test(it[3].b), it[3].b); assert(DB.ai_messages.some((m: any) => m.text === LIST), 'nothing is deleted without his button'); assert(/sf:clean/.test(JSON.stringify(SENT.at(-1)!.body)), 'the button');
+    eq((await M.safeImport(111)).added, 0, 'twice adds nothing');
+    await press('sf:clean'); const left = JSON.stringify([DB.ai_messages, DB.ai_memory, DB.ai_notebook]);
+    assert(!/Aa11bb22|Cc33dd44|Ee55ff66|Kk99ll00|5555 6666|30101900000001|9860 ?0000/.test(left), 'plain copies are gone'); assert(/Любит чай/.test(left) && /salom/.test(left) && /Said aka/.test(left), 'the rest stays'); eq([DB.ai_notebook.length, DB.safe_items.length], [0, 7]);
+    JSON.parse(DB.ai_messages.find((m: any) => m.id === 3).text);
+  } finally { TG_IDS = false; DB.ai_messages = keepM; DB.ai_memory = keepMem; DB.ai_notebook = keepNb; delete DB.safe_items; }
 });

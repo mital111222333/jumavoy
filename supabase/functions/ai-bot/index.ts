@@ -32,6 +32,7 @@
 // deno-lint-ignore-file no-explicit-any
 import * as RC from './recon.ts';
 import * as LD from './leads.ts';
+import * as SF from './safe.ts';
 import * as PM from '../_shared/promise.ts';
 import { canonPlaces, sameWords, heardLike, heardOne, cityWord, routeOf, routeFit } from '../_shared/names.ts';
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo, wantsSchedule, missedToday, shortNote, askAmounts } from '../_shared/human.ts';
@@ -1037,6 +1038,7 @@ async function onButton(q: any) {
   if (/^cb:r:\d+$/.test(String(q.data || '')) && chatId) return briefButton(q, chatId, answer);
   if (/^wn:(ok|no):\d+$/.test(String(q.data || '')) && chatId) return wantButton(q, chatId, answer);
   if (/^ld:(talk|later):\d+$/.test(String(q.data || '')) && chatId) return leadButton(q, chatId, answer);
+  if (/^sf:(s|del|yes|no|hide|p|add|clean):?\d*$/.test(String(q.data || '')) && chatId) return safeButton(q, chatId, answer);
   if (/^rc:(rep|undo|end)$/.test(String(q.data || '')) && chatId) return reconButton(q, chatId, answer);
   if (/^cg:(ag|cl)$/.test(String(q.data || '')) && chatId) return collectButton(q, chatId, answer);
   if (/^wk:(ag|tk):\d+$/.test(String(q.data || '')) && chatId) return weekButton(q, chatId, answer);
@@ -2388,6 +2390,7 @@ async function appAnswer(chatId: number, b: any, stage?: (s: string) => void): P
     text = stripWake(text); if (heard) heard = stripWake(heard);
     if (b.file) return await appFile(chatId, b.file, text, t0, stage);
     if (!text) return { status: 400, body: { error: 'Пустой вопрос' } };
+    if (await safeGate(chatId, text, 0)) return { status: 200, body: { text: '🔐 Seyf javobi Telegramga yuborildi.', heard: undefined, ms: Date.now() - t0 } };
     if (/^\/(start|help)\b/.test(text)) return { status: 200, body: { text: HELP } };
     if (/^\/new\b/.test(text)) { await resetHistory(chatId); return { status: 200, body: { text: 'Начали заново. Спрашивайте 🙂' } }; }
     const quick = text.startsWith('/') ? await command(text, chatId) : null;
@@ -2581,6 +2584,142 @@ async function leadContact(chatId: number, c: any): Promise<string> {
   return `📞 Yozdim: ${hit[0].client} — ${phone}.\n➡️ ${dm(hit[0].next_date)}: ${hit[0].next_step || LD.NEXT[hit[0].stage]}`;
 }
 
+// ── 30.12: 🔐 the safe (safe.ts, table safe_items: ciphertext only; the key — Supabase Vault through safe_key()) ──
+let SAFE_KEY: Promise<CryptoKey> | null = null;
+const safeKey = () => SAFE_KEY ||= sb('rpc/safe_key', { method: 'POST', body: {} }).then((k: any) => { if (typeof k !== 'string' || k.length < 40) throw new Error('safe: no key'); return SF.importKey(k); }).catch((e: any) => { SAFE_KEY = null; throw e; });
+export async function safeItems(chatId: number): Promise<SF.Item[]> {
+  const rows = await sb(`safe_items?chat_id=eq.${chatId}&order=id&limit=1000&select=id,data`) || []; if (!rows.length) return [];
+  const key = await safeKey();
+  return (await Promise.all(rows.map((r: any) => SF.unseal(key, chatId, r.data).then(v => ({ id: n(r.id), ...v })).catch(() => { console.warn('safe: a record does not open', r.id); return null; })))).filter(Boolean) as SF.Item[];
+}
+async function safePut(chatId: number, l: { t: string; b: string }[]): Promise<number[]> {
+  if (!l.length) return []; const key = await safeKey();
+  const body = await Promise.all(l.map(async x => ({ chat_id: chatId, data: await SF.seal(key, chatId, x) })));
+  return ((await sb('safe_items', { method: 'POST', prefer: 'return=representation', body })) || []).map((r: any) => n(r.id));
+}
+// a message with a value lives two minutes: safeTick deletes it
+async function safeShow(chatId: number, x: SF.Item, uz = true) {
+  const r = await tg('sendMessage', { chat_id: chatId, text: SF.card(x, uz), parse_mode: 'HTML', protect_content: false, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: uz ? '🙈 Yashirish' : '🙈 Скрыть', callback_data: 'sf:hide' }, { text: uz ? '🗑 Seyfdan oʻchirish' : '🗑 Удалить из сейфа', callback_data: `sf:del:${x.id}` }]] } });
+  const mid = n(r?.result?.message_id); if (mid) await kvPut(`safe:del:${chatId}:${mid}`, { chat: chatId, mid, at: Date.now() + 100e3 }).catch(() => 0);
+  return !!mid;
+}
+const SAFE_PAGE = 20;
+function safeList(items: SF.Item[], page = 0, uz = true) {
+  const l = [...items].sort((a, b) => a.t.localeCompare(b.t, 'ru')), pages = Math.max(1, Math.ceil(l.length / SAFE_PAGE)), p = Math.min(Math.max(0, page), pages - 1), rows: any[][] = [];
+  const btn = l.slice(p * SAFE_PAGE, (p + 1) * SAFE_PAGE).map(x => ({ text: x.t.slice(0, 40), callback_data: `sf:s:${x.id}` }));
+  for (let i = 0; i < btn.length;) { const two = btn[i + 1] && btn[i].text.length <= 18 && btn[i + 1].text.length <= 18; rows.push(btn.slice(i, i + (two ? 2 : 1))); i += two ? 2 : 1; }
+  if (pages > 1) rows.push([...(p ? [{ text: '◀️', callback_data: `sf:p:${p - 1}` }] : []), { text: `${p + 1}/${pages}`, callback_data: `sf:p:${p}` }, ...(p < pages - 1 ? [{ text: '▶️', callback_data: `sf:p:${p + 1}` }] : [])]);
+  rows.push([{ text: uz ? '➕ Qoʻshish' : '➕ Добавить', callback_data: 'sf:add' }]);
+  const text = l.length ? (uz ? `🔐 Seyf: ${l.length} ta yozuv. Keraklisini bosing yoki nomini ayting: «Instagram parolim».` : `🔐 Сейф: ${l.length} записей. Нажмите нужную или спросите: «пароль от Instagram».`)
+    : uz ? '🔐 Seyf boʻsh. Parol yoki kartani shu yerga yozing — oʻzim shifrlab qoʻyaman va xabaringizni oʻchiraman.' : '🔐 Сейф пуст. Напишите пароль или карту сюда — зашифрую и удалю ваше сообщение.';
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+/** true — the safe has answered; the AI and the history never see this message. mid — his message, to be deleted once it is saved */
+export async function safeGate(chatId: number, text: string, mid = 0, file = false): Promise<boolean> {
+  if (!sbOn() || chatId <= 0) return false;
+  let w = SF.want(text); const uz = langOf(text) !== 'ru';
+  if (file && w?.do !== 'add') return false;
+  if (!w || w.do === 'ask' && !w.strict) { // «➕» was pressed: the next message goes in as it is
+    const wait = mid && !text.startsWith('/') && !w ? await kvGet(`safewait:${chatId}`).catch(() => null) : null;
+    if (wait) { await kvDelId(wait.id).catch(() => {}); if (Date.now() - n(wait.v?.at) < 10 * 60e3) w = { do: 'add', body: text }; }
+  }
+  if (!w) return false;
+  const out = (body: any) => tg('sendMessage', { chat_id: chatId, disable_web_page_preview: true, ...body });
+  try {
+    if (w.do === 'add') {
+      if (file) { await out({ text: uz ? '🔐 Rasm yoki fayldagi parolni seyfga qoʻya olmayman. Matn qilib yozing.' : '🔐 Пароль из фото или файла в сейф не кладу. Напишите текстом.' }); return true; }
+      const have = await safeItems(chatId), l = SF.splitList(w.body).filter(x => !have.some(h => h.b === x.b)), twin = l.length === 1 ? have.filter(h => SF.fold(h.t.replace(/ ••\d+$/, '')) === SF.fold(l[0].t.replace(/ ••\d+$/, ''))) : [];
+      const ids = await safePut(chatId, l);
+      const gone = mid ? !!(await tg('deleteMessage', { chat_id: chatId, message_id: mid }).catch(() => null))?.ok : false;
+      const names = l.map(x => `«${x.t}»`).slice(0, 15).join(', ') + (l.length > 15 ? '…' : '');
+      const t = !l.length ? (uz ? '🔐 Bu seyfda bor.' : '🔐 Это уже есть в сейфе.') : uz ? `🔐 Seyfga qoʻydim: ${names}.` : `🔐 Положил в сейф: ${names}.`;
+      const old = twin.length ? (uz ? `\nShu nomdagi eskisi ham turibdi. Kerak boʻlmasa, oʻchiring.` : '\nСтарая запись с таким названием тоже осталась. Если не нужна, удалите.') : '';
+      await out({ text: t + (gone ? (uz ? ' Xabaringizni oʻchirdim.' : ' Ваше сообщение удалил.') : mid ? (uz ? ' Xabaringizni oʻzingiz oʻchiring.' : ' Своё сообщение удалите сами.') : '') + old,
+        reply_markup: { inline_keyboard: [...(ids.length === 1 ? [[{ text: uz ? '👁 Koʻrish' : '👁 Показать', callback_data: `sf:s:${ids[0]}` }, { text: '🗑', callback_data: `sf:del:${ids[0]}` }]] : []), ...twin.slice(0, 3).map(x => [{ text: `🗑 ${uz ? 'Eskisi' : 'Старая'}: ${x.t}`.slice(0, 50), callback_data: `sf:del:${x.id}` }])] } });
+      return true;
+    }
+    if (w.do === 'wait') { await kvSetKey(`safewait:${chatId}`, { at: Date.now() }); await out({ text: uz ? '🔐 Yozing: birinchi qatorda nomi, keyin login va parol. Shifrlab, xabaringizni oʻchiraman.' : '🔐 Напишите: в первой строке название, дальше логин и пароль. Зашифрую и удалю ваше сообщение.' }); return true; }
+    const items = await safeItems(chatId);
+    if (w.do === 'list') { const l = w.cards ? items.filter(x => SF.cardsIn(x.b).length) : items; await out(safeList(l, 0, uz)); return true; }
+    const hit = SF.find(items, w.words, w.strict ? 0.5 : 0.6);
+    if (hit.length === 1) { await safeShow(chatId, hit[0], uz); return true; }
+    if (hit.length > 1) { const x = safeList(hit, 0, uz); await out({ ...x, text: uz ? '🔐 Qaysi biri?' : '🔐 Какой именно?' }); return true; }
+    if (!w.strict) return false;
+    await out({ ...safeList(items, 0, uz), text: uz ? '🔐 Seyfda bunday yozuv topilmadi. Mana borlari:' : '🔐 Такой записи в сейфе нет. Вот что есть:' }); return true;
+  } catch (e) {
+    console.warn('safe', w.do, redact((e as Error).message));
+    await out({ text: w.do === 'add' ? '🔐 Seyfga qoʻya olmadim, xabaringiz hech qayerga saqlanmadi. Bir daqiqadan keyin qayta yozing.' : '🔐 Seyf hozir ochilmadi. Bir daqiqadan keyin urinib koʻring.' });
+    return true; // the secret does not go on to the AI
+  }
+}
+async function safeButton(q0: any, chatId: number, answer: (t?: string) => Promise<any>) {
+  const [, act, a] = String(q0.data).split(':'), id = n(a), mid = n(q0.message?.message_id), edit = (b: any) => tg('editMessageText', { chat_id: chatId, message_id: mid, disable_web_page_preview: true, ...b });
+  if (act === 'hide') { await tg('deleteMessage', { chat_id: chatId, message_id: mid }); return answer('🙈'); }
+  if (act === 'add') { await kvSetKey(`safewait:${chatId}`, { at: Date.now() }); await answer(); return tg('sendMessage', { chat_id: chatId, text: '🔐 Yozing: birinchi qatorda nomi, keyin login va parol. Shifrlab, xabaringizni oʻchiraman.' }); }
+  if (act === 'p') { await edit(safeList(await safeItems(chatId), id)); return answer(); }
+  if (act === 'no') { await edit({ text: '👌 Qoldi.' }); return answer(); }
+  if (act === 'clean') {
+    if (!await once(`safeclean:${chatId}`)) return answer('Bajarilgan');
+    await answer('🧹'); await edit({ text: '🧹 Tozalayapman…' });
+    try { const r = await safeClean(chatId); return void await edit({ text: `🧹 Ochiq nusxalar oʻchirildi: ${r.messages} ta xabar, ${r.memory} ta xotira yozuvi, ${r.files} ta fayl. Hammasi faqat seyfda.\n\nTelegram suhbatidagi eski xabarlaringizni men oʻchira olmayman (48 soatdan oshgan). Ularni oʻzingiz oʻchiring.` }); }
+    catch (e) { await unonce(`safeclean:${chatId}`); console.warn('safe clean', redact((e as Error).message)); return void await edit({ text: '🧹 Oxirigacha tozalay olmadim. Yana bosing.', reply_markup: { inline_keyboard: [[{ text: '🧹 Davom etish', callback_data: 'sf:clean' }]] } }); }
+  }
+  const x = (await safeItems(chatId)).find(i => i.id === id); if (!x) return answer('Topilmadi');
+  if (act === 's') { await answer(); return safeShow(chatId, x); }
+  if (act === 'del') { await answer(); return tg('sendMessage', { chat_id: chatId, text: `🗑 «${x.t}» seyfdan butunlay oʻchsinmi? Qaytarib boʻlmaydi.`, reply_markup: { inline_keyboard: [[{ text: '🗑 Ha, oʻchir', callback_data: `sf:yes:${id}` }, { text: 'Yoʻq', callback_data: 'sf:no' }]] } }); }
+  if (act === 'yes') { await sb(`safe_items?id=eq.${id}&chat_id=eq.${chatId}`, { method: 'DELETE' }); await edit({ text: `🗑 «${x.t}» seyfdan oʻchirildi.` }); return answer(); }
+}
+// every minute: messages with values go; the one-off job «safe:import» { chat } (what he gave earlier → the safe)
+async function safeTick(): Promise<number> {
+  let k = 0;
+  for (const x of await kvList('safe:')) {
+    if (x.key === 'safe:import') { await kvDelId(x.id); await safeImport(n(x.v?.chat)); k++; }
+    else if (x.key.startsWith('safe:del:') && Date.now() > n(x.v?.at)) { await tg('deleteMessage', { chat_id: x.v.chat, message_id: x.v.mid }).catch(() => null); await kvDelId(x.id); k++; }
+  }
+  return k;
+}
+async function rowsAll(path: string): Promise<any[]> { const out: any[] = []; for (let last = 0; ;) { const l = await sb(`${path}&id=gt.${last}&order=id&limit=400`) || []; out.push(...l); if (l.length < 400) return out; last = n(l.at(-1).id); } }
+/** his old lists → the safe, by the code only: the table «Мои_данные» first (its rows are the tidiest), then what it does not have */
+export async function safeImport(chatId: number) {
+  if (!chatId) return null;
+  const have = await safeItems(chatId), add: { t: string; b: string }[] = [], all = () => [...have, ...add];
+  const put = (l: { t: string; b: string }[]) => { for (const x of l) { const s = SF.secretsOf(x.b); if (s.length ? SF.covered(s, all()).length : !all().some(h => h.b === x.b)) add.push(x); } };
+  const nb = await rowsAll(`ai_notebook?chat_id=eq.${chatId}&select=id,title,content`), tables = nb.filter(d => /\|/.test(d.content || '') && SF.parseTable(d.content).reduce((s, x) => s + SF.secretsOf(x.b).length, 0) >= 5);
+  // the table goes in whole: two services with one password are two records
+  for (const d of tables) for (const x of SF.parseTable(d.content)) if (!all().some(h => h.t === x.t && h.b === x.b)) add.push(x);
+  const msgs = (await rowsAll(`ai_messages?chat_id=eq.${chatId}&role=eq.user&select=id,text`)).filter(m => !SF.SAFE_WORD.test(m.text || '') && SF.hasSecret(m.text || ''));
+  for (const m of msgs) { const l = SF.splitList(m.text).filter(x => SF.secretsOf(x.b).length); if (l.length > 1 || SF.cardsIn(m.text).length || SF.pinflIn(m.text).length || SF.passwordsIn(m.text).length) put(l); }
+  for (const m of await sb(`ai_memory?chat_id=eq.${chatId}&select=id,text`) || []) if (SF.cardsIn(m.text).length || SF.pinflIn(m.text).length) put([{ t: SF.titleOf(m.text), b: m.text }]);
+  await safePut(chatId, add);
+  let now = await safeItems(chatId); const left = SF.covered([...msgs.flatMap(m => SF.splitList(m.text).flatMap(x => SF.secretsOf(x.b))), ...tables.flatMap(d => SF.parseTable(d.content).flatMap(x => SF.secretsOf(x.b)))], now);
+  // his own long lists are kept whole as well: short codes and notes in them must not be lost by the clean-up
+  const full = [...new Set(msgs.filter(m => SF.splitList(m.text).length >= 10).map(m => String(m.text)))].filter(t => !now.some(h => h.b === t));
+  await safePut(chatId, full.map((b, i) => ({ t: `📄 Toʻliq roʻyxat ${i + 1}`, b }))); now = await safeItems(chatId);
+  console.log('safe import', 'tables', tables.length, 'messages', msgs.length, 'added', add.length, 'records', now.length, 'not covered', left.length);
+  await kvSetKey(`safeimport:${chatId}`, { at: Date.now(), tables: tables.length, messages: msgs.length, added: add.length, records: now.length, left: left.length });
+  if (now.length && !left.length) await tg('sendMessage', { chat_id: chatId, text: `🔐 Seyf tayyor. Avval menga yozgan parol va kartalaringizni shifrlab qoʻydim: ${now.length} ta yozuv. Roʻyxat: /safe\n\nEski ochiq nusxalar hali bazada: suhbat tarixi, xotira va bloknotdagi «Мои_данные» fayllari. Oʻchiraymi? Qaytarib boʻlmaydi, seyfdagilar qoladi. Avval /safe da tekshirib oling.`, reply_markup: { inline_keyboard: [[{ text: '🧹 Ochiq nusxalarni oʻchir', callback_data: 'sf:clean' }], [{ text: '📋 Seyfni koʻrish', callback_data: 'sf:p:0' }]] } });
+  return { added: add.length, records: now.length, left: left.length };
+}
+/** only by his button: the plain copies of what is in the safe go from the history, the kv rows, the memory and the notebook */
+export async function safeClean(chatId: number) {
+  const items = await safeItems(chatId), vals = [...new Set(items.flatMap(x => SF.secretsOf(x.b)))], r = { messages: 0, memory: 0, files: 0 }; if (!vals.length) return r;
+  const own = (t: string) => SF.covered(SF.splitList(t).flatMap(x => SF.secretsOf(x.b)), items).length === 0;
+  for (const chat of [chatId, KV_CHAT]) for (const m of await rowsAll(`ai_messages?chat_id=eq.${chat}&select=id,text,tools`)) {
+    if (/^safe/.test(m.tools || '') && chat === KV_CHAT) continue;
+    const x = SF.redactAll(m.text || '', vals, chat === KV_CHAT); if (!x.hits) continue;
+    // a whole list (with its short codes, CVV) goes as one; a phrase keeps its words
+    await sb(`ai_messages?id=eq.${m.id}&chat_id=eq.${chat}`, { method: 'PATCH', body: { text: chat === chatId && x.hits >= 5 && own(m.text) ? '🔐 [seyfga koʻchirilgan]' : x.text } }); r.messages++;
+  }
+  for (const m of await rowsAll(`ai_memory?chat_id=eq.${chatId}&select=id,text`)) { const x = SF.redactAll(m.text || '', vals); if (x.hits) { await sb(`ai_memory?id=eq.${m.id}&chat_id=eq.${chatId}`, { method: 'PATCH', body: { text: x.text.replace(/🔐/g, '🔐 (seyfda)') } }); r.memory++; } }
+  for (const d of await rowsAll(`ai_notebook?chat_id=eq.${chatId}&select=id,title,content`)) {
+    const x = SF.redactAll(d.content || '', vals); if (!x.hits) continue;
+    if (x.hits >= 5 && SF.covered(SF.parseTable(d.content).flatMap(y => SF.secretsOf(y.b)), items).length === 0) await sb(`ai_notebook?id=eq.${d.id}&chat_id=eq.${chatId}`, { method: 'DELETE' });
+    else await sb(`ai_notebook?id=eq.${d.id}&chat_id=eq.${chatId}`, { method: 'PATCH', body: { content: x.text } });
+    r.files++;
+  }
+  MEM.delete(chatId); HIST.delete(chatId);
+  console.log('safe clean', JSON.stringify(r)); return r;
+}
 // ── 30.12: «сверка остатков» — the client's word about his debt against LINKO (recon.ts) ──
 const RC_LIVE = 5 * 864e5, rcKey = (chatId: number) => `recon:${chatId}`;
 async function reconLive(chatId: number): Promise<{ id: number; v: RC.Recon } | null> {
@@ -7340,6 +7479,7 @@ function systemPrompt(db: any, mem: any[] = [], skills: any[] = [], question = '
   const memText = (rules.length ? `\nПРАВИЛА, КОТОРЫМ ТЕБЯ НАУЧИЛ ПОЛЬЗОВАТЕЛЬ (выполняй всегда, кроме случаев, когда они противоречат правилу 1):\n${rules.map(r => `#${r.id} ${tag(r)} ${r.text}`).join('\n')}\n` : '')
     + (facts.length ? `\nФАКТЫ ИЗ ПАМЯТИ — ЧТО ТЫ ЗНАЕШЬ О ПОЛЬЗОВАТЕЛЕ И ЕГО ДЕЛАХ (сообщил он сам; 🧠 — ты узнал из разговоров; в [скобках] сфера). Подбирай ответы под него (правило 33):\n${facts.map(f => `#${f.id} ${tag(f)} ${f.text}${f.until ? ` (актуально до ${f.until})` : ''} [записано ${day(f.created_at)}]`).join('\n')}${hidden ? `\n(ещё ${hidden} фактов здесь не показаны — memory_list)` : ''}\n` : '');
   return `Ты — ${CFG.name}, личный AI-помощник Саидбонура (как Джарвис). Его сферы: работа — он супервайзер продаж компании MITAL (моторные масла Mitanol, Liman OIL, фильтры ECO FILTER; регионы Фергана, Наманган, Андижан), а также личное, семья, друзья и бизнес-идеи.
+🔐 Пароли, логины, номера карт и ПИНФЛ лежат в СЕЙФЕ, ты их не видишь и не хранишь. Просит что-то из этого — не выдумывай, не ищи в памяти и файлах, скажи коротко: «/safe deng yoki nomini ayting: Instagram parolim».
 Плановый период в компании — с 16-го числа по 15-е следующего месяца. «Этот месяц/период» = текущий плановый период, если не сказано «календарный».
 
 ХАРАКТЕР (как Джарвис из «Железного человека»):
@@ -7471,6 +7611,7 @@ function getHistory(chatId: number): Promise<any[]> {
   return p;
 }
 async function remember(chatId: number, qText: string, a: string, tools = '') {
+  qText = SF.maskNumbers(qText); a = SF.maskNumbers(a); // a card or a PINFL never stays in the history whole
   const items0 = await getHistory(chatId), ids0 = HIST.get(chatId)?.ids || [];
   // a bulk insert needs the same keys in every row (PostgREST PGRST102), so the question row has tools: null too
   const rows: any[] = sbOn() ? await sb('ai_messages', { method: 'POST', prefer: 'return=representation', body: [{ chat_id: chatId, role: 'user', text: qText.slice(0, 8000), tools: null }, { chat_id: chatId, role: 'model', text: a.slice(0, 8000), tools: tools || null }] }).catch(e => { console.warn('log', e.message); return []; }) : [];
@@ -9421,6 +9562,7 @@ async function tick() {
     for (const m of probe.v.models.slice(0, 6)) { const t = Date.now(); const r = await tts1(String(probe.v.text), String(m)).catch(e => ({ error: redact((e as Error).message) } as any)); out.push({ m, ms: Date.now() - t, sec: r.pcm ? +(r.pcm.length / 2 / r.rate).toFixed(1) : 0, error: r.error }); }
     await kvPut('tts_probe_out', { at: Date.now(), out }); res.tts_probe = out.length;
   } else if (probe?.v?.text) { await kvDelId(probe.id).catch(() => {}); await tts(String(probe.v.text)).then(() => { res.tts_probe = 1; }).catch(e => console.warn('tts probe', (e as Error).message)); }
+  await safeTick().then(k => { if (k) res.safe = k; }).catch(e => console.warn('safe tick', redact((e as Error).message)));
   const lost = await voiceLeftovers().catch(e => { console.warn('voice left', (e as Error).message); return 0; }); if (lost) res.voice_lost = lost;
   const again = await photoLeftovers().catch(e => { console.warn('photo left', (e as Error).message); return 0; }); if (again) res.photos_again = again;
   const busy = again || (await kvList('pjob:').catch(() => [])).length > 0; // photos are being read: leave them the CPU
@@ -10035,7 +10177,7 @@ const HELP = `Я ${CFG.name} — ваш личный AI-помощник: раб
 /data — свежесть данных · /new — начать разговор заново
 Каждый день в ${CFG.hour('MORNING_AT', 9)}:00 присылаю короткий план и файл с отчётом по агентам за вчера, в ${CFG.hour('EVENING_HOUR', 19)}:00 — итог дня.`;
 
-const COMMANDS = [['xotira', 'Suhbat xotirasi: bugun, kecha, ochiq mavzular'], ['rutin', 'Rutinalar: brif vaqti, tinch soatlar, o\'z rutinalarim'], ['fon', 'Fon vazifalar: uzoq tadqiqot holati'], ['brief', 'Утренний план'], ['today', 'Кого дожимать сегодня'], ['dolg', 'Должники'], ['agents', 'Итоги агентов за период'], ['plan', 'Прогноз выполнения плана'],
+const COMMANDS = [['safe', '🔐 Seyf: parollar, kartalar, PINFL (shifrlangan)'], ['xotira', 'Suhbat xotirasi: bugun, kecha, ochiq mavzular'], ['rutin', 'Rutinalar: brif vaqti, tinch soatlar, o\'z rutinalarim'], ['fon', 'Fon vazifalar: uzoq tadqiqot holati'], ['brief', 'Утренний план'], ['today', 'Кого дожимать сегодня'], ['dolg', 'Должники'], ['agents', 'Итоги агентов за период'], ['plan', 'Прогноз выполнения плана'],
   ['tasks', 'Задачи: канбан-доска с кнопками'], ['task', 'Новая задача: /task текст'], ['k', 'Карточка клиента: /k имя'], ['baza', 'База клиентов в Excel / /baza имя'], ['promise', 'Обещания оплат'], ['stop', 'Кто перестал брать'], ['sleep', 'Кто давно не брал'], ['sklad', 'Склад: что заканчивается / /sklad товар'], ['oil', 'OilBook: сводка / /oil точка'],
   ['evening', 'Итог дня'], ['saboq', 'Чему я научился на своих ошибках'], ['hisobot', 'Отчёт по агентам за вчера (файл) / /hisobot 15.12'], ['nb', 'Блокнот знаний'], ['notebooklm', 'Файл для Google NotebookLM'], ['memory', 'Что я помню'], ['learn', 'Изучить меня по разговорам за день'], ['pings', 'Сообщения первым: вкл / выкл / сколько в день'], ['reja', '📌 План дня (закреплён наверху)'], ['hamyon', '👛 Кошелёк: расходы и приходы'], ['stats', '📊 Итоги: дашборд задач, кошелька, плана'], ['reminders', 'Напоминания'], ['my', 'Мои личные долги'],
   ['weather', 'Погода: /weather город'], ['kurs', 'Курс ЦБ'], ['news', 'Новости: /news тема'], ['cal', 'Google Календарь: /cal завтра'], ['google', 'Подключить Google'], ['skills', 'Навыки'],
@@ -10280,6 +10422,8 @@ async function handle(u: any) {
     KB.set(chatId, { remove_keyboard: true });
     return say(chatId, /^\/menu\b/.test(text) ? `Pastdagi tugmalar olib tashlandi. Chapdagi «${BOARD_BTN}» — vazifalar doskasi.` : /^\/(help|start)\S*\s+ru/i.test(text) ? HELP : HELP_UZ + '\n\nПо-русски: /help ru');
   }
+  // 🔐 a password or a card stops here: before the AI, the history, the file shelf and the logs (safe.ts)
+  if (text && await safeGate(chatId, text, n(m.message_id), !!(m.photo || m.document))) return;
   await uiUpgrade(chatId).catch(e => console.warn('ui upgrade', (e as Error).message));
   if (/^\/new\b/.test(text)) { await resetHistory(chatId); return say(chatId, 'Начали заново. Спрашивайте 🙂'); }
   const vc = text.match(/^\/voice(?:@\w+)?\s*(\S*)/i);
@@ -10434,6 +10578,7 @@ async function handle(u: any) {
     const heard0 = await heardP;
     if (voice && heard0 === '') return await finish('🎤 Не расслышал. Повторите, пожалуйста, или напишите текстом.');
     const heard = heard0 ? stripWake(heard0) : heard0;
+    if (heard && await safeGate(chatId, heard, 0)) { if (echo.id) await tg('deleteMessage', { chat_id: chatId, message_id: echo.id }).catch(() => null); return; }
     const parts = heard ? [{ text: `(голосовое сообщение, расшифровка) ${heard}` }]
       : voice ? [media, { text: '(голосовое сообщение: передай в поле heard, что услышал)' }]
       : media ? [media, ...(await moreP).filter(Boolean), { text: (text || 'Что здесь? Если это накладная или чек — распиши товары, количество и суммы.') + (savedNote ? `\n(${SAVED_MARK}: бот уже сохранил этот файл в блокнот. Кратко скажи, что в нём главное; цены потом бери через price_list.)` : '') }] : [{ text }];

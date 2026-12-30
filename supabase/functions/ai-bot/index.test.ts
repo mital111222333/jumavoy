@@ -3886,3 +3886,33 @@ D.test('30.12: the pulse at 19:00 — who, problems, his decisions by buttons; a
     const at = w.decided_at; await tap(); eq(w.decided_at, at, 'once');
   } finally { for (const k in keep) if (keep[k]) DB[k] = keep[k]; else delete DB[k]; }
 });
+
+D.test('30.12 📒 сверка остатков: his client says a sum → compared with LINKO, the reason, choice of a look-alike, total, Excel, the card done', async () => {
+  const R = await import('./recon.ts');
+  eq(R.whyDiff(-420, [{ kind: 'order', date: '2026-12-24', sum: 420 }]), '24.12 dagi zakaz summasiga teng'); eq(R.whyDiff(420, [{ kind: 'order', date: '2026-12-24', sum: 420 }]), '', 'he names more — an order explains nothing');
+  eq(R.whyDiff(300, [{ kind: 'pay', date: '2026-12-26', sum: 100 }, { kind: 'pay', date: '2026-12-20', sum: 200 }]), "20.12 va 26.12 dagi to'lovlar yig'indisiga teng");
+  for (const t of ["Fozilxon Farg'ona 11 200 dollar", 'Azizbek 850', "Iqboljon Zakanalda qarz yo'q", 'Марғилон Азизбек 1 200']) assert(R.looksSaid(t, H_amt(t)), t);
+  for (const t of ["Taksiga 60 000 so'm rasxod", "Muhammadjon akadan 750 dollar oldim", 'Fozilxon qarzi qancha?', "Ertaga 9 da eslat", 'nima gap']) assert(!R.looksSaid(t, H_amt(t)), t);
+  const real = await M.loadDB(true), names = Object.keys(real.clients), debtor = [...real.debtors.keys()].find((x: string) => real.debtors.get(x).total > 100)!;
+  const kvs = () => DB.ai_messages.filter((m: any) => m.chat_id === -1 && String(m.tools).startsWith('recon')); DB.ai_messages = DB.ai_messages.filter((m: any) => !String(m.tools).startsWith('recon'));
+  const keepT = DB.ai_tasks; DB.ai_tasks = [{ id: 74, chat_id: 111, title: 'Фаргонада 2 та клиент остаткасини олишим кере', status: 'todo', steps: [], due: null }];
+  try {
+    const debt = real.debtors.get(debtor).total;
+    GEM = () => call0('recon_add', { start: true }); SENT.length = 0; await tgPost({ text: 'sverkani boshladik, ostatkalarni solishtiramiz' });
+    let v = JSON.parse(kvs().find((m: any) => m.tools === 'recon:111').text); eq([v.target, v.rows.length], [2, 0], 'the number is from his card');
+    // the same sum — equal; during the сверка the function is forced
+    const reqs: any[] = []; GEM = (b: any) => { reqs.push(b); return call0('recon_add', { client: debtor, amount: debt }); };
+    await tgPost({ text: `${debtor} ${debt} dollar` }); eq(reqs[0].toolConfig?.functionCallingConfig?.allowedFunctionNames, ['recon_add']);
+    v = JSON.parse(kvs().find((m: any) => m.tools === 'recon:111').text); eq([v.rows.length, v.rows[0].ok, v.rows[0].diff], [1, true, 0]);
+    assert(SENT.some(s => /1\/2 · .*(bir xil|сходится)/.test(String(s.body?.text))), SENT.map(s => s.body?.text).join('|').slice(-400));
+    // told again → corrected, not doubled
+    const r2_ = await M.TOOLS.recon_add.run(real, { client: debtor, amount: debt - 50 }, { chatId: 111 }); eq([r2_.again, r2_.count, r2_.row.ok, Math.round(r2_.row.diff)], [true, 1, false, -50]);
+    const un = await M.TOOLS.recon_add.run(real, { client: 'Yangi Notanish Doʻkon', amount: 10 }, { chatId: 111 }); assert(un.row?.linko === null || un.candidates, JSON.stringify(un));
+    if (un.candidates) { const p = await M.TOOLS.recon_add.run(real, { client: names.find(x => x !== debtor)! }, { chatId: 111 }); eq(p.row.said, 10, 'the sum is remembered while he chooses'); }
+    const rep = await M.TOOLS.recon_report.run(real, {}, { chatId: 111 }); eq([rep.totals.count, rep.totals.bad.length >= 1], [2, true]); assert(!rep.left.some((c: any) => c.client === debtor), 'asked ones are not left');
+    SENT.length = 0; const end = await M.TOOLS.recon_report.run(real, { end: true }, { chatId: 111 }); eq([end.ended, DB.ai_tasks[0].status], [true, 'done']); assert(SENT.some(s => s.method === 'sendDocument'), 'Excel');
+    GEM = () => say('ok'); await tgPost({ text: 'Azizbek 850' }); eq(JSON.parse(kvs().find((m: any) => m.tools === 'recon:111').text).rows.length, 2, 'closed → nothing is written');
+  } finally { DB.ai_tasks = keepT; DB.ai_messages = DB.ai_messages.filter((m: any) => !String(m.tools).startsWith('recon')); }
+});
+function H_amt(t: string) { return [...t.matchAll(/\d[\d ]*/g)].map(m => Number(m[0].replace(/ /g, ''))).filter(x => x >= 1000 || /dollar/.test(t)); }
+

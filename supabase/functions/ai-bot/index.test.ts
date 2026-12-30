@@ -4012,6 +4012,10 @@ D.test('30.12 ☀️ the morning brief: three true things, one short message, no
   const sun = B.candidates({ ...f, date: '2026-12-27' }); assert(!sun.some(y => ['promise', 'team', 'collect', 'plan'].includes(y.kind)), 'no work pressure on Sunday');
   eq([B.stepAt(-13, { rep: false, facts: false }), B.stepAt(-11, { rep: false, facts: false }), B.stepAt(-8, { rep: true, facts: false }), B.stepAt(-4, { rep: false, facts: false }), B.stepAt(-3, { rep: true, facts: true }), B.stepAt(0, { rep: true, facts: true }), B.stepAt(1, { rep: false, facts: false }), B.stepAt(4, { rep: false, facts: false })], [null, 'rep', null, 'facts', null, 'brief', 'facts', 'brief']);
 });
+D.test('30.12 the bot does not answer its own «pinned» notice with «Нет доступа»; a stranger still gets it', async () => {
+  SENT.length = 0; await tgPost({ message_id: 7001, from: { id: 9000000001, is_bot: true }, pinned_message: { message_id: 7000, text: 'x' } }); eq(SENT.length, 0);
+  await tgPost({ message_id: 7002, from: { id: 9000000002 }, text: 'salom' }); assert(/Нет доступа/.test(lastText()), lastText());
+});
 D.test('30.12 ☀️ the brief live: the CRM in numbers, the AI, one pinned message with buttons and the voice; a task done redraws it; a stopped evening goes once more', async () => {
   const real = await M.loadDB(true), t = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10), keep = [DB.ai_tasks, DB.ai_events, DB.client_leads]; DB.client_leads = [];
   DB.ai_tasks = [{ id: 901, chat_id: 111, title: 'Ostatka olish', status: 'todo', due: '2026-01-05', steps: [], sphere: 'work' }]; DB.ai_events = DB.ai_events.filter((e: any) => !/^(pin|morning):/.test(e.key)); TG_IDS = true; SENT.length = 0;

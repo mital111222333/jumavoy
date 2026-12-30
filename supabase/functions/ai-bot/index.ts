@@ -8956,7 +8956,8 @@ export async function morningFacts(db: any, chatId: number) {
   await kvSetKey(`mb:f:${chatId}`, f); return f;
 }
 const NO_FACTS = { collect: null, promises: [], plan: null, stopped: [], wants: { count: 0 }, leads: { won: [] } };
-export async function dayBrief(chatId: number) {
+// again — today's brief is already in the chat: its text is brought up to date in place, without a new message or a voice
+export async function dayBrief(chatId: number, again = false) {
   const t = todayStr(), y = addDays(t, -1), F: any = (await kvGet(`mb:f:${chatId}`).catch(() => null))?.v, R: any = (await kvGet('mb:rep').catch(() => null))?.v, crm = F?.date === t ? F : NO_FACTS;
   const life = await lifeData(chatId, true).catch(() => null), trip = life?.trip?.totals?.UZS ? { title: life.trip.title, left: Math.round(n(life.trip.totals.UZS.balance)), pace: Math.round(n(life.trip.pace?.UZS)) } : null;
   const ok = <T,>(p: Promise<T>, d: T) => Promise.race([p, new Promise<T>(r => setTimeout(() => r(d), 9000))]).catch(e => { console.warn('brief part', redact((e as Error).message)); return d; });
@@ -8969,13 +8970,16 @@ export async function dayBrief(chatId: number) {
     events: (g?.events || []).map((e: any) => `${e.all_day ? 'kun boʻyi' : e.time} ${e.title}${e.location ? `, ${e.location}` : ''}`), birthdays: (g?.birthdays || []).map((b: any) => `${b.name}: ${b.when === 'today' ? 'bugun' : 'ertaga'} tugʻilgan kuni`),
     debts: ledgerBalances(ledger).filter(b => b.due && b.due <= addDays(t, 1)).map((b: any) => b.sum < 0 ? `${b.person}ga ${moneyUz(-b.sum, b.currency)} qaytarish muddati ${dm(b.due)}` : `${b.person} sizga ${moneyUz(b.sum, b.currency)} qaytarishi kerak, muddati ${dm(b.due)}`), phoneOff: !!at && rem.length > 0 && Date.now() - at > 3 * 3600e3 };
   const c = MB.candidates(f), txt = JSON.stringify({ ...f, sana: MB.dayUz(t), nomzodlar: c.map(x => x.text) });
-  const raw = await Promise.race([gemini({ contents: [{ role: 'user', parts: [{ text: MB.prompt(f, c, talk, txt) }] }], generationConfig: { temperature: 0.7, responseMimeType: 'application/json' } }, smartOn() ? smartModel() : CFG.model()), new Promise<any>(r => setTimeout(() => r(null), 45e3))])
+  // the first live one waited 40 s for the smart model: 20 s for it, then the quick one
+  const write = (model: string, ms: number) => Promise.race([gemini({ contents: [{ role: 'user', parts: [{ text: MB.prompt(f, c, talk, txt) }] }], generationConfig: { temperature: 0.7, responseMimeType: 'application/json' } }, model), new Promise<any>(r => setTimeout(() => r(null), ms))])
     .then((d: any) => (d?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('')).catch(e => { console.warn('brief ai', redact((e as Error).message)); return ''; });
+  const raw = (smartOn() && smartModel() !== CFG.model() ? await write(smartModel(), 20e3) : '') || await write(CFG.model(), 20e3);
   const said = MB.parseSaid(fixScripts(raw), txt, c), x = MB.store(f, said);
   await kvSetKey(`mp:${chatId}`, x);
-  if (!await pinDayPlan(chatId, undefined, false)) throw new Error('ertalabki brifing yuborilmadi');
+  if (!await pinDayPlan(chatId, undefined, again)) throw new Error('ertalabki brifing yuborilmadi');
   await once(`morning:${t}`); // first of all: it is sent
   console.log('morning brief', 'crm', F?.date === t, 'team', !!f.rep, 'ai', !!said.hello, 'own voice', !!said.voice, 'candidates', c.length);
+  if (again) return x;
   if (await voiceMode(chatId) !== 'off') { const v = said.voice || MB.voiceOf(x, f.rem); if (!await voiceApart(chatId, v)) await sayVoice(chatId, v).catch(e => console.warn('brief voice', redact((e as Error).message))); }
   await remember(chatId, '(ertalabki brifing, JUMAVOY o\'zi yozdi)', MB.render(x, { ...dayTasks(rows, t) }, f.rem), 'brief').catch(() => {}); // «birinchisini qil» — he may answer it
   return x;
@@ -9002,7 +9006,7 @@ export async function slotRun(b: any) {
   const chats = (b.chats || []).map(Number).filter((c: number) => CFG.allowed().includes(String(c))), key = String(b.key || ''), t0 = Date.now();
   try {
     if (b.name === 'rep') await morningRep();
-    else if (b.name === 'brief') for (const c of chats) await dayBrief(c);
+    else if (b.name === 'brief') for (const c of chats) await dayBrief(c, !!b.again);
     else if (b.name === 'repfile') { try { const r = await agentReport(String(b.day)); for (const c of chats) await sendAgentReport(c, r); } catch (e) { for (const c of chats) await say(c, `📄 Hisobot yigʻilmadi: ${redact((e as Error).message)}`); throw e; } }
     else {
       const db: any = await loadDB(true);
@@ -10478,6 +10482,8 @@ async function handle(u: any) {
   // an EDITED message is not answered again: re-running it repeated what the first one already did
   // (the same personal debt, reminder or task written twice); a corrected question is simply sent anew
   const m = u.message; if (!m?.chat) return;
+  // 30.12: every morning the bot pinned the plan, Telegram told it so (from: the bot itself), and it answered ITSELF «Нет доступа» in his chat
+  if (m.from?.is_bot || m.pinned_message || m.message_auto_delete_timer_changed || m.web_app_data || m.write_access_allowed) return;
   if (seen.has(u.update_id)) return; seen.set(u.update_id, Date.now());
   if (seen.size > 500) for (const [k, t] of seen) if (Date.now() - t > 3600e3) seen.delete(k);
   const chatId = m.chat.id, uid = String(m.from?.id || '');

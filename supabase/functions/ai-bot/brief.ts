@@ -6,6 +6,8 @@ const n = (v: any) => Number(v) || 0;
 export const usd = (v: any) => '$' + Math.round(n(v)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 export const sum = (v: any, cur = 'UZS') => cur === 'USD' ? usd(v) : `${Math.round(n(v)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ${cur === 'UZS' ? 'soʻm' : cur}`;
 export const first = (s: any) => String(s || '').trim().split(/\s+/)[0];
+/** « (Usmon)»; his own client and a client of nobody — said so, never «()» */
+const by = (agent: any) => { const f = first(agent); return !f ? '' : /^sa[iy]dbonur$/i.test(f) ? ' (oʻzingizniki)' : ` (${f})`; };
 const dm = (d: any) => `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}`;
 const cut = (s: string, k: number) => s.length <= k ? s : s.slice(0, s.lastIndexOf(' ', k) > k * 0.6 ? s.lastIndexOf(' ', k) : k).trim() + '…';
 const MON = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
@@ -36,10 +38,10 @@ export function candidates(f: Facts): Cand[] {
   if (sun) return c.sort((a, b) => b.w - a.w);
   for (const p of f.promises) {
     const q = [p.sum, p.debt ? `qarzi ${usd(p.debt)}` : ''].filter(Boolean).join(', ');
-    if (p.state === 'today') add('promise', 860 + Math.min(40, p.tries * 10), `${p.client} (${first(p.agent)}) bugun toʻlashga vaʼda bergan${q ? `: ${q}` : ''}${p.tries > 1 ? `. Bu ${p.tries}-vaʼdasi` : ''}`);
-    else if (p.state === 'late') add('promise', 760 + Math.min(40, p.tries * 10), `${p.client} (${first(p.agent)}) ${dm(p.date)} da toʻlashga vaʼda berib, toʻlamadi${q ? `: ${q}` : ''}${p.tries > 1 ? `. ${p.tries} marta vaʼda bergan` : ''}`);
+    if (p.state === 'today') add('promise', 860 + Math.min(40, p.tries * 10), `${p.client}${by(p.agent)} bugun toʻlashga vaʼda bergan${q ? `: ${q}` : ''}${p.tries > 1 ? `. Bu ${p.tries}-vaʼdasi` : ''}`);
+    else if (p.state === 'late') add('promise', 760 + Math.min(40, p.tries * 10), `${p.client}${by(p.agent)} ${dm(p.date)} da toʻlashga vaʼda berib, toʻlamadi${q ? `: ${q}` : ''}${p.tries > 1 ? `. ${p.tries} marta vaʼda bergan` : ''}`);
   }
-  const top = f.collect?.rows?.[0]; if (top) add('collect', 740, `${top.client} (${first(top.agent)}) dan ${usd(top.sum)} undirish kerak, bugungi eng katta summa`);
+  const top = f.collect?.rows?.[0]; if (top) add('collect', 740, `${top.client}${by(top.agent)} dan ${usd(top.sum)} undirish kerak, bugungi eng katta summa`);
   const r = f.rep?.rows || [], act = r.filter(x => x.visited > 0), avg = act.length ? Math.round(act.reduce((s, x) => s + x.visited, 0) / act.length) : 0;
   const weak = avg >= 4 ? r.filter(x => x.visited <= Math.max(1, Math.floor(avg / 3))) : [];
   if (weak.length) add('team', 680, `${weak.slice(0, 3).map(x => `${first(x.a)} ${x.visited} ta`).join(', ')} mijozga kirgan (${dm(f.rep!.day)}), jamoada oʻrtacha ${avg} ta. Sababini soʻrang`);
@@ -47,7 +49,7 @@ export function candidates(f: Facts): Cand[] {
   if (f.wants.count) add('wants', 650, `${f.wants.count} ta mijoz talabi sizning javobingizni kutyapti${f.wants.top ? `, eng yangisi: ${f.wants.top}` : ''}`);
   if (f.leads.due.length) add('leads', 700, `Yangi mijozlarga qoʻngʻiroq kuni: ${f.leads.due.slice(0, 3).join(', ')}${f.leads.due.length > 3 ? ` va yana ${f.leads.due.length - 3} ta` : ''}`);
   if (f.plan) { const l = [...f.plan.rows].sort((a, b) => a.pct - b.pct)[0]; if (l && l.pct < f.plan.passedPct - 15) add('plan', 620, `${first(l.a)} rejaning ${l.pct}% ini bajargan, davrning ${f.plan.passedPct}% i oʻtdi, ${f.plan.left} ish kuni qoldi`); }
-  const s = f.stopped[0]; if (s) add('stopped', 520, `${s.client} (${first(s.agent)}) ${s.days} kundan beri zakaz bermayapti, qoʻngʻiroq qilib koʻring`);
+  const s = f.stopped[0]; if (s) add('stopped', 520, `${s.client}${by(s.agent)} ${s.days} kundan beri zakaz bermayapti, qoʻngʻiroq qilib koʻring`);
   return c.sort((a, b) => b.w - a.w);
 }
 /** the plain choice, when the AI is silent: the weightiest, at most two of one kind */
@@ -74,7 +76,7 @@ const nameIn = (t: string) => t.match(/«([^»]{3,18})/)?.[1] || t.split(' ')[0]
 export const prompt = (f: Facts, c: Cand[], talk: string, factsText: string) => `Ты — Джумавой, живой личный помощник Саидбонура (обращение «Said aka»), руководителя агентов MITAL в Фергане, Намангане и Андижане. Сейчас утро, ${dayUz(f.date)}. Ты пишешь ему утренний брифинг: он читает его за полминуты с чаем и сразу понимает, что сегодня главное.
 Верни ТОЛЬКО JSON: {"hello": "...", "tips": ["...", "...", "..."], "voice": "..."}
 • Язык: узбекский, латиница, живой разговорный, тёплый, без книжных и канцелярских слов. Названия клиентов, агентов и задач не меняй.
-• hello — одна короткая живая фраза после приветствия (само «Assalomu alaykum» уже стоит, не повторяй). Каждый день другая: по дню недели, погоде, поездке или по тому, что было вчера. Без лести и лозунгов.
+• hello — одна короткая живая фраза после приветствия (само «Assalomu alaykum» уже стоит, не повторяй). Дата, день недели и градусы уже стоят строкой выше: НЕ повторяй их. Скажи то, что сказал бы заботливый помощник: совет по погоде или дороге («yoʻllar sirpanchiq, ehtiyot boʻling»), слово о поездке, о вчерашнем дне команды, о завтрашнем празднике. Каждый день другая, без лести и лозунгов.
 • tips — ${Math.min(3, c.length)} самых важных дела на сегодня, только из списка КАНДИДАТЫ. Каждое — одно-два коротких предложения: что сделать, с кем и почему сейчас. Разные темы, самое важное первым. Не «tekshiring», а конкретное действие.
 • voice — то же самое голосом, как будто звонит помощник: 500–650 знаков. Поздоровайся, погода в двух словах, три дела связной речью, напоминание со временем, если есть, и тёплое короткое пожелание в конце. Без списков, эмодзи и знаков «$»: пиши «dollar», «soʻm».
 • Числа, имена и даты бери ТОЛЬКО из фактов, точно как там. Ничего не считай и не додумывай.${isSunday(f.date) ? '\n• Сегодня воскресенье, выходной: спокойно, по-домашнему, без рабочего давления.' : ''}
@@ -108,7 +110,7 @@ export function render(x: Stored, t: { open: any[]; done: any[]; rest: number },
   const l = [...rem.slice(0, 4).map(r => `⏰ ${r.t} ${cut(r.text, 80)}`), ...t.open.slice(0, TASKS_MAX).map(line), ...t.done.slice(0, 3).map((r: any) => `✅ ${cut(r.title, 60)}`)], more = Math.max(0, t.open.length - TASKS_MAX);
   if (l.length) out.push(`📋 Ishlar${t.done.length ? ` · ${t.done.length}/${t.open.length + t.done.length} bajarildi` : ''}\n${l.join('\n')}${more ? `\n… yana ${more} ta` : ''}`);
   if (x.tail.length) out.push(x.tail.join('\n'));
-  if (x.collect?.count) out.push(`💵 Undirish: bugun ${usd(x.collect.due)}${x.collect.late ? ` · kechikkan ${usd(x.collect.late)}` : ''}\n${x.collect.rows.slice(0, 3).map(r => `• ${r.client} (${first(r.agent)}) ${usd(r.sum)}`).join('\n')}`);
+  if (x.collect?.count) out.push(`💵 Undirish: bugun ${usd(x.collect.due)}${x.collect.late ? ` · kechikkan ${usd(x.collect.late)}` : ''}\n${x.collect.rows.slice(0, 3).map(r => `• ${r.client}${by(r.agent)} ${usd(r.sum)}`).join('\n')}`);
   if (x.blocks.length) out.push(x.blocks.join('\n'));
   return out.join('\n\n').slice(0, 4000);
 }

@@ -268,3 +268,29 @@ export function missedToday(turns: { q: string; a: string; tools: string }[], wr
   });
   return out.slice(0, 5);
 }
+
+// ── 30.12: short answers. «Ха» to «Andijondagi yangi mijozlar ro'yxatini Excelda yuboraymi?» got the whole base (47 clients), and
+// «Ха» to «marshrutni yangilab qo'yaymi?» got a promise. The code says what the short word belongs to
+const YES = /^(jumavoy[, ]+)?(ha+|xa+|ха+|ҳа+|да+|ага|угу|ok|okey|ок|окей|давай(те)?|конечно|разрешаю|я разрешаю|можно|xo'?p|хоп|хўп|хуп|mayli|майли|bo'?ladi|бўлади|булади|болади|albatta|албатта|qil(aver|avering)?|қил(авер)?|yubor(aver)?|юбор(авер)?|ber(aver)?|бер(авер)?|tashla|ташла|kerak|керак)([ ,]+(ha|ха|да|aka|ака|mayli|майли|bo'?ladi|булади|бўлади|yubor|юбор|qil|қил|кил|давай|albatta|jumavoy|джумавой|rahmat|рахмат))*\s*[.!👍✅]*$/iu;
+export const isYes = (q: string) => YES.test(normQ(q).trim());
+/** the last question of the bot's answer — the offer he says «yes» to */
+export function offerOf(bot: string) {
+  const t = String(bot || '').replace(/\s+/g, ' ').trim(), m = t.match(/[^.!?…\n]*\?(?=[^?]*$)/);
+  return m && t.length - (m.index! + m[0].length) < 200 ? m[0].trim() : '';
+}
+/** the bot offered to DO something («yuboraymi», «qo'shib qo'yaymi», «отправить?») */
+export const offersAction = (o: string) => /(aymi|aylikmi|ayinmi|amizmi|айми|айликми)\s*[,\p{L}\s']*\?|(отправить|прислать|сделать|добавить|записать|показать|поставить|создать|подготовить|напомнить|собрать|посчитать|удалить|перенести)[^?]*\?/iu.test(o);
+const NTH: [RegExp, number][] = [[/^(1|birinchi\S*|биринчи\S*|перв\S*)$/i, 1], [/^(2|ikkinchi\S*|иккинчи\S*|втор\S*)$/i, 2], [/^(3|uchinchi\S*|учинчи\S*|трет\S*)$/i, 3], [/^(4|to'?rtinchi\S*|тўртинчи\S*|туртинчи\S*|четв\S*|четыр\S*)$/i, 4]];
+/** «2», «ikkinchisi» → the second line of the list in the bot's question */
+export function pickOf(q: string, bot: string) {
+  const w = normQ(q).trim().replace(/[.!)]+$/, ''), k = NTH.find(([re]) => re.test(w))?.[1]; if (!k || !/\?/.test(bot)) return '';
+  const l = String(bot).split('\n').map(x => (x.match(/^\s*(?:(\d{1,2})[).]|•)\s+(.+)$/) || [])[2]).filter(Boolean);
+  return l.length >= 2 ? l[k - 1] || '' : '';
+}
+export function shortNote(q: string, bot: string) {
+  const pick = pickOf(q, bot); if (pick) return { note: `ЗАМЕТКА БОТА (пишет бот, не пользователь): это выбор из списка в твоём прошлом сообщении — «${pick.slice(0, 200)}». Продолжай то, о чём шла речь, именно с этим вариантом.`, offer: pick, act: false };
+  if (!isYes(q)) return null;
+  const offer = offerOf(bot); if (!offer) return null;
+  return { note: `ЗАМЕТКА БОТА (пишет бот, не пользователь): это согласие на твой вопрос «${offer.slice(0, 300)}». Сделай РОВНО это и сейчас, функциями: те же люди, город, товар и период, что были в твоём сообщении и в разговоре перед ним (город и слово — в query, день — в from). Не больше и не меньше: предложил список по одному городу — пришли его, а не всю базу. Не обещай и не переспрашивай.`, offer, act: offersAction(offer) };
+}
+

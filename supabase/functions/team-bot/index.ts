@@ -31,6 +31,7 @@ import * as SH from './shift.ts';
 import * as SHOP from './shop.ts';
 import { makeFlow } from './flow.ts'; // 19.12: the agent's working day (start → client by client → the total), see flow.ts
 // the same «human» layer as the owner's JUMAVOY: the language of each message, calc, checks of «done» / «can not» / own sums
+import { canonPlaces, sameWords, heardLike, heardOne } from '../_shared/names.ts';
 import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepsDone, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 import * as VO from '../_shared/voice.ts';
@@ -108,8 +109,8 @@ const WD_UZ: Record<string, string> = { Mon: 'dushanba', Tue: 'seshanba', Wed: '
 
 // Cyrillic (Russian + Uzbek) → Latin, so «Фозилхон» finds «Fozilxon Fargona»
 const TR: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'x', ц: 's', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya', ў: 'o', қ: 'q', ғ: 'g', ҳ: 'h' };
-export const norm = (s: any) => String(s || '').toLowerCase().replace(/[а-яёўқғҳ]/g, ch => TR[ch] ?? ch)
-  .replace(/[ʻʼ'’`‘]/g, '').replace(/h/g, 'x').replace(/(.)\1+/g, '$1').replace(/[^a-z0-9]+/g, ' ').trim();
+export const norm = (s: any) => canonPlaces(String(s || '').toLowerCase().replace(/[а-яёўқғҳ]/g, ch => TR[ch] ?? ch)
+  .replace(/[ʻʼ'’`‘]/g, '').replace(/h/g, 'x').replace(/(.)\1+/g, '$1').replace(/[^a-z0-9]+/g, ' ').trim());
 const grams = (s: string) => { const g = new Set<string>(); const t = ` ${s} `; for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; };
 const dice = (a: string, b: string) => { const A = grams(a), B = grams(b); let k = 0; for (const x of A) if (B.has(x)) k++; return (2 * k) / (A.size + B.size || 1); };
 export function score(query: string, name: string) {
@@ -179,7 +180,13 @@ export async function cabinetOf(userId: string): Promise<any | null> {
 const clientsOf = (cab: any): any[] => Array.isArray(cab?.clients) ? cab.clients : [];
 function findClient(cab: any, query: string) {
   const names = new Set<string>([...clientsOf(cab).map(c => c.name), ...Object.keys(cab?.cards || {})]);
-  return best(query, [...names], x => x, 5);
+  const list = [...names], same = list.filter(x => sameWords(norm(x), norm(query))); if (same.length === 1) return [{ x: same[0], s: 1 }];
+  const hits = best(query, list, x => x, 5); if (hits.length && hits[0].s >= 0.85) return hits;
+  // 30.12: a name the ears got wrong («Bozorxon Farg'ona» → Fozilxon): the town is right and nobody else sounds like it → him; else offered first
+  const ear = heardLike(norm(query), list.map(norm)), one = heardOne(ear); if (one >= 0) return [{ x: list[one], s: 0.9 }];
+  if (hits.length && hits[0].s >= 0.6) return hits;
+  const first = ear.slice(0, 3).map(h => ({ x: list[h.i], s: 0.58 })); // below 0.6: offered, never taken by itself
+  return [...first, ...hits.filter(h => !first.some(f => f.x === h.x))].slice(0, 5);
 }
 // 21.12: where the GPS says he is → whose shop it is (strict: a wrong client's debt is worse than none), see visit.ts
 export const placeOf = (cab: any, place: string) => { const names = new Set(clientsOf(cab).map(c => c.name)); return V.placeClient(place, [...clientsOf(cab), ...Object.keys(cab?.cards || {}).filter(k => !names.has(k)).map(name => ({ name }))], norm, RT.CITIES); };

@@ -1929,3 +1929,11 @@ Deno.test('29.12 real chats: a visit story and a reminder about money never forc
   eq(H.missedToday([{ q: 'Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.', a: "Xo'p, eslatma qo'shib qo'ydim.", tools: '' }, { q: 'rahmat', a: 'Arzimaydi', tools: '' }], W), ['Ertaga Abdulaziz Mustanga telefon qilishim kerak, eslatib yubor.']);
   eq(H.missedToday([{ q: '45 minutdan keyin eslat', a: "Eslatib qo'yaman", tools: '' }, { q: '45 minutdan keyin', a: '⏰', tools: 'reminder_add' }], W), []);
 });
+
+Deno.test('30.12: short answers — «Ха», «я разрешаю», «2» belong to the last question; a sentence does not', async () => {
+  const H = await import('../_shared/human.ts');
+  ok(H.shortNote('Ха', "Marshrutni to'liq yangilab, rutinaga qo'shib qo'yaymi, Said aka?")?.act);
+  ok(H.shortNote('я разрешаю', 'Hozir Excel formatida tayyorlab yuboraymi?')?.act);
+  eq(H.shortNote('Ха', "Darhol qo'shib qo'yaman."), null); eq(H.shortNote("Ha, yana 50 000 obedga yozib qo'y", 'Yuboraymi?'), null);
+  eq(H.shortNote('2', "Qaysi biri?\n1) Farg'ona Fozilxon\n2) Farg'ona Fozilxon GB")?.offer, "Farg'ona Fozilxon GB"); eq(H.shortNote('2', 'Nechta karobka kerak?'), null);
+});

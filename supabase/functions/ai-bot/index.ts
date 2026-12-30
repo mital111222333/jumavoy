@@ -30,7 +30,8 @@
 // «Verify JWT» у функции должен быть выключен (Telegram не присылает токен Supabase).
 
 // deno-lint-ignore-file no-explicit-any
-import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo, wantsSchedule, missedToday } from '../_shared/human.ts';
+import { canonPlaces, sameWords, heardLike, heardOne, cityWord, routeOf, routeFit } from '../_shared/names.ts';
+import { langOf, langLine, VOICE_ASK as VOICE_ASK_ALL, CALC_TOOL, actionClaim, requestClaim, cantClaim, mathClaim, walletClaim, forceFor, walletMissing, missingNote, strangeSum, STRANGE_SUM, walletAsk, stillFake, honestNo, wantsSchedule, missedToday, shortNote } from '../_shared/human.ts';
 import { taskSteps, stepsPct, stepsLeft, stepOps, spendPace, periodStats, periodBefore, budgetState } from '../_shared/life.ts';
 export { taskSteps, stepsPct, stepsLeft, stepOps, spendPace };
 // the agents' bot's brand vocabulary (own brands, Fergana competitors, sound-alike fixes) — the owner's ears used to lack it (01.12: «Kumho»)
@@ -130,8 +131,8 @@ export function nowAnchor(d = new Date()) {
 
 // Cyrillic (Russian + Uzbek) → Latin, so «Абдулмутталиб» finds «Abdulmutallib Sobirov» and «Фарғона» finds «Farg'ona»
 const TR: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'x', ц: 's', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya', ў: 'o', қ: 'q', ғ: 'g', ҳ: 'h' };
-const norm = (s: any) => String(s || '').toLowerCase().replace(/[а-яёўқғҳ]/g, ch => TR[ch] ?? ch)
-  .replace(/[ʻʼ'’`‘]/g, '').replace(/h/g, 'x').replace(/(.)\1+/g, '$1').replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = (s: any) => canonPlaces(String(s || '').toLowerCase().replace(/[а-яёўқғҳ]/g, ch => TR[ch] ?? ch)
+  .replace(/[ʻʼ'’`‘]/g, '').replace(/h/g, 'x').replace(/(.)\1+/g, '$1').replace(/[^a-z0-9]+/g, ' ').trim()); // 30.12: «Андижан» = «Андижон» = «Andijon»
 const grams = (s: string) => { const g = new Set<string>(); const t = ` ${s} `; for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; };
 const dice = (a: string, b: string) => { const A = grams(a), B = grams(b); let k = 0; for (const x of A) if (B.has(x)) k++; return (2 * k) / (A.size + B.size || 1); };
 function score(query: string, name: string) {
@@ -508,7 +509,8 @@ const REGIONS: [string, RegExp][] = [
   ['Namangan', /^(namangan|uychi|chortoq|chust|kosonsoy|toraqorgon|uchqorgon|yangiqorgon|mingbuloq|norin)|^pop$/],
   ["Farg'ona", /^(fargona|fergana|margilon|margilan|quvasoy|kuvasoy|quva|qoqon|kokand|qoshtepa|rishton|oltiariq|bagdod|beshariq|buvayda|dangara|furqat|toshloq|uchkoprik|yozyovon|chimyon|vodil|avval)/],
   ['Toshkent', /^(toshkent|tashkent)/]];
-const regionWord = (w: string) => REGIONS.find(([, re]) => re.test(w))?.[0] || '';
+// norm() writes h as x («tosxkent», «cxust») — read back, or «Toshkent», «Chust», «Rishton» were no region at all
+const regionWord = (w: string) => { const v = w.replace(/([sc])x/g, '$1h'); return REGIONS.find(([, re]) => re.test(v))?.[0] || ''; };
 /** the region named in a text or a client's name: 'Andijon' | 'Namangan' | "Farg'ona" | 'Toshkent' | '' */
 export const ciRegion = (s: string) => { for (const w of norm(s).split(' ')) { const r = regionWord(w); if (r) return r; } return ''; };
 const toLat = (s: string) => s.replace(/[а-яёўқғҳ]/gi, ch => { const l = TR[ch.toLowerCase()] ?? ch; return ch === ch.toLowerCase() ? l : l.charAt(0).toUpperCase() + l.slice(1); });
@@ -530,6 +532,8 @@ export function ciResolve(db: any, raw: string, known: string[], hint: boolean |
   const own = known.find(x => norm(x) === norm(q)) || known.find(x => norm(x) === norm(fresh)); if (own) return { name: own };
   const crm: string[] = db?.clients && !db.meta?.data_error ? allClientNames(db) : [];
   const ex = crm.find(x => norm(x) === norm(q)) || crm.find(x => norm(x) === norm(fresh)); if (ex) return { name: ex, crm: ex };
+  const turned = (l: string[]) => { const s = l.filter(x => sameWords(norm(x), norm(q))); return s.length === 1 ? s[0] : ''; }, tc = turned(crm), tk = turned(known);
+  if (tk || tc) return { name: tk || tc, ...(tc ? { crm: tc } : {}) }; // «Fozilxon Farg'ona» = «Farg'ona Fozilxon»
   const here = (x: string) => { const r = ciRegion(x); return !region || !r || r === region; };
   const said = ciWords(q).filter(w => regionWord(w) !== region || !region), enough = !isNew || said.length > 1; // «5-klient Faxriddin»: one common name is not proof
   const covers = (x: string) => said.length > 0 && nameCovers(said.join(' '), x);
@@ -543,6 +547,9 @@ export function ciResolve(db: any, raw: string, known: string[], hint: boolean |
       if (top.length > 1 && top[0].s >= 0.9 && top[0].s - top[1].s > 0.08) return { name: top[0].x, ...(near.includes(top[0].x) ? { crm: top[0].x } : {}) };
       return { error: 'Есть похожие клиенты — уточните, кто именно (или скажите, что это новый клиент)', candidates: top.length ? top.map(t => t.x) : [...new Set([...mine, ...near])].slice(0, 8) };
     }
+    // by ear: a note is a write, so a sound-alike is offered, never taken silently
+    const pool = [...new Set([...known, ...crm])], ear = heardLike(norm(q), pool.map(norm)).filter(x => x.place || !region).slice(0, 3).map(x => pool[x.i]);
+    if (ear.length) return { error: 'В CRM есть похожие клиенты — уточните, кто именно (или скажите, что это новый клиент)', candidates: ear };
     if (all.length && !h.soft) return { error: `Есть похожий клиент, но в другом регионе — это он или новый клиент (${region})?`, candidates: all.slice(0, 6) };
     const close = best(q, crm.filter(here), (x: string) => x, 6, 0.75);
     if (close.length) return { error: 'В CRM есть похожие клиенты — уточните, кто именно (или скажите, что это новый клиент)', candidates: close.map(c => c.x) };
@@ -642,6 +649,8 @@ const ciLine = (x: any) => [x.subject, x.party && (x.subject ? '— ' : '') + x.
   + (x.was ? ` (было: ${x.was})` : '') + (x.fresh ? ' 🆕' : '');
 function ciCrm(db: any, name: string) {
   if (!name || !db?.clients || db.meta?.data_error) return undefined;
+  // renamed in the CRM («Fozilxon Fargona» → «Farg'ona Fozilxon»): the old note showed «agent —, debt $0»
+  if (!db.clients[name] && !db.debtors.has(name)) name = allClientNames(db).find(x => sameWords(norm(x), norm(name))) || name;
   const info = db.clients[name] || {}, d = db.debtors.get(name) || {};
   const ords = ordersOf(db, { client: name }), last = ords[0]?.date;
   return { agent: info.agent || d.agent || '', phone: info.phone || d.phone || '', landmark: info.landmark || d.guide || '', address: d.address || '', debt: debtOf(db, name).total, last_order: last || undefined, days: last ? daysBetween(last, todayStr()) : undefined };
@@ -827,11 +836,16 @@ function resolveClient(db: any, q: string) {
   const names = allClientNames(db);
   const exact = names.find(x => x === q) || names.find(x => norm(x) === norm(q));
   if (exact) return { name: exact };
+  // 30.12: «Fozilxon Farg'ona» IS «Farg'ona Fozilxon» — it was asked about as one of six look-alikes
+  const same = names.filter(x => sameWords(norm(x), norm(q))); if (same.length === 1) return { name: same[0] };
   const hits = best(q, names, x => x, 6);
   // 25.12 (real chat): «Nurillo zelyoniy most» became «Farg'ona Ziyodillo Motorist» (51 % alike) only because nobody else was
   // alike at all. One look-alike is taken only when every word he said is in its name
   if (hits.length && (hits.length === 1 ? hits[0].s >= 0.8 || nameCovers(q, hits[0].x) : hits[0].s >= 0.9 && hits[0].s - hits[1].s > 0.08)) return { name: hits[0].x };
-  return { error: hits.length === 1 ? 'Точно такого клиента нет, есть похожий — уточните' : hits.length ? 'Несколько похожих клиентов — уточните' : 'Клиент не найден', candidates: hits.map(h => h.x) };
+  // «Bozorxon / Qozilxon / Hosilxon Farg'ona» — the ears' versions of Fozilxon. The town is right and nobody else sounds like it → him
+  const ear = heardLike(norm(q), names.map(norm)), one = heardOne(ear); if (one >= 0) return { name: names[one], heard: q };
+  const cand = [...new Set([...ear.map(h => names[h.i]), ...hits.map(h => h.x)])].slice(0, ear.length ? 4 : 6);
+  return { error: cand.length === 1 ? 'Точно такого клиента нет, есть похожий — уточните' : cand.length ? 'Несколько похожих клиентов — уточните' : 'Клиент не найден', candidates: cand };
 }
 function resolveAgent(db: any, q?: string) {
   if (!q) return { name: '' };
@@ -1645,6 +1659,17 @@ async function walletAdd(chatId: number, a: any) {
   if (changed) await tripSave(chatId, st);
   if (t && (pl.changed || tripTitle(t) !== oldTitle)) { await tripSync(chatId, t); row.trip = tripTitle(t); }
   return { ...row, trip_obj: t, trip_auto: pl.auto, city: t ? rowCity(t, row) : '' };
+}
+// 25.11: «500 so'm obedga» became 500 000 and he had to correct it. The same thing (lunch, dinner, taxi, hotel, petrol) costs about
+// the same every time: five times more or less → the receipt asks
+const DAILY: [string, RegExp][] = [['obed', /\b(obed|abed|tusxlik)/], ['ujin', /\b(ujin|uzxin|kecxki)/], ['taxi', /\b(taksi|taxi)/], ['otel', /\b(otel|mexmonxona|gostinic|gostinis)/], ['benzin', /\b(benzin|zapravka|metan|propan)/]];
+const dailyOf = (r: any) => { const t = norm(r.note), k = DAILY.filter(([, re]) => re.test(t)); return k.length === 1 ? k[0][0] : ''; };
+export async function usualSum(chatId: number, row: any): Promise<number | undefined> {
+  const k = row.kind === 'expense' ? dailyOf(row) : ''; if (!k) return;
+  const old = await sb(`ai_wallet?chat_id=eq.${chatId}&kind=eq.expense&currency=eq.${row.currency}&order=id.desc&limit=120`);
+  const l = (old || []).filter((r: any) => n(r.id) !== n(row.id) && dailyOf(r) === k).slice(0, 15).map((r: any) => n(r.amount)).sort((a: number, b: number) => a - b); if (l.length < 3) return;
+  const mid = l[l.length >> 1], v = n(row.amount);
+  return v >= mid * 5 || v <= mid / 5 ? mid : undefined;
 }
 async function walletPatch(chatId: number, id: number, a: any) {
   const cur = (await sb(`ai_wallet?id=eq.${id}&chat_id=eq.${chatId}`))[0]; if (!cur) return null;
@@ -2513,6 +2538,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (!sbOn()) return { error: NO_DB };
       const row: any = await walletAdd(ctx.chatId, a); if (row.error) return row;
       const out: any = { saved: row.id, kind: row.kind, amount: n(row.amount), currency: row.currency, category: row.category, sphere: row.sphere, trip: row.trip || undefined, city: row.city || undefined, note: row.note || undefined, day: row.day, trip_auto: row.trip_auto || undefined };
+      out.usual = await usualSum(ctx.chatId, row).catch(() => undefined);
       if (row.trip_obj) {
         const s = await tripSummary(ctx.chatId, row.trip_obj);
         Object.assign(out, { trip_from: s.from, trip_to: s.to, trip_live: s.live, trip_totals: s.totals, trip_count: s.count });
@@ -2807,7 +2833,9 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       const q = String(a.query || ''); const digits = q.replace(/\D/g, '');
       let names = allClientNames(db);
       const byPhone = digits.length >= 5 ? names.filter(x => String(db.clients[x]?.phone || db.debtors.get(x)?.phone || '').replace(/\D/g, '').includes(digits)) : [];
-      const hits = byPhone.length ? byPhone.map(x => ({ x, s: 1 })) : best(q, names, x => `${x} ${db.clients[x]?.landmark || ''}`, 8, 0.4);
+      // a full name in no client → by ear first («Bozorxon Farg'ona» gave eight «… Yangi Bozor …», Fozilxon was not among them)
+      const ear = byPhone.length || names.some(x => nameCovers(q, x)) ? [] : heardLike(norm(q), names.map(norm)).slice(0, 4).map(h => ({ x: names[h.i], s: 1 }));
+      const hits = byPhone.length ? byPhone.map(x => ({ x, s: 1 })) : ear.length ? ear : best(q, names, x => `${x} ${db.clients[x]?.landmark || ''}`, 8, 0.4);
       names = hits.filter(h => h.s >= hits[0].s - 0.25).map(h => h.x);
       return { found: names.length, clients: names.map(x => ({ name: x, agent: db.clients[x]?.agent || db.debtors.get(x)?.agent || '', landmark: db.clients[x]?.landmark || db.debtors.get(x)?.guide || '', debt: debtOf(db, x).total })) };
     },
@@ -3267,6 +3295,14 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || ''))) pool = pool.filter(x => x.at && localParts(new Date(x.at)).date === a.date);
       const count = Math.max(1, Math.min(5, n(a.count) || 1)), qy = String(a.query || '').trim();
       const hits = qy ? best(qy, pool, (x: any) => `${x.n} ${x.title || ''} ${x.d || ''}`, count, 0.2).map(h => h.x) : pool.slice(0, count);
+      // 26.12: «Toshkentga qaytadigan biletimni» got the ticket TO Andijan — tickets are chosen by the way he goes
+      const way = routeOf(String(ctx.qText || ''), norm), want = way.from || way.to ? way : routeOf(qy, norm);
+      if ((want.from || want.to) && /bilet|билет|chipta|чипта|poyezd|поезд|samolyot|самол/i.test(`${ctx.qText || ''} ${qy}`)) {
+        const fit = pool.map((x: any) => ({ x, k: Math.max(...[x.d, x.title, x.n].map(t => routeFit(want, routeOf(String(t || '').slice(0, 120), norm)))) }));
+        const right = fit.filter(f => f.k > 0).map(f => f.x), back = new Set(fit.filter(f => f.k < 0).map(f => f.x));
+        if (right.length) hits.splice(0, hits.length, ...right.slice(0, count));
+        else if (hits.some(x => back.has(x))) return { error: 'Билета в эту сторону не нашёл, есть только обратный', recent: hits.map(label), note: 'Скажи честно, что есть только билет в другую сторону, и спроси, прислать ли его.' };
+      }
       if (!hits.length) return { error: 'Такой файл не нашёл', recent: pool.slice(0, 6).map(label), note: 'Покажи ему эти последние файлы и спроси, какой нужен.' };
       const sent: string[] = [];
       for (const x of hits) {
@@ -3349,7 +3385,8 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
   client_info: {
     desc: 'БАЗА КЛИЕНТОВ — ПОКАЗАТЬ всё, что записано о клиентах (поставщики, масла, цены, договоры, контакты, объёмы, заметки) + из CRM агент, телефон, долг, последний заказ. client — один клиент («всё про X», «полная инфа по X», «досье»); без client — вся база по всем клиентам. query — поиск по базе («у кого стоит Mobil», «кто работает с Ravshan Oil», «у кого договор с Shell»). «Пришли базу клиентов в Excel» → без client, excel=true.',
     params: {
-      client: { type: 'string' }, query: { type: 'string', description: 'слово для поиска: бренд, поставщик, товар' },
+      client: { type: 'string' }, query: { type: 'string', description: 'слово для поиска: бренд, поставщик, товар или ГОРОД («Andijondagi mijozlar» → Andijon)' },
+      from: { type: 'string', description: 'YYYY-MM-DD — только клиенты, добавленные в базу с этого дня («yangi qo\'shgan mijozlar», «кого добавили вчера»)' }, to: { type: 'string', description: 'YYYY-MM-DD — по этот день' },
       category: { type: 'string', enum: Object.keys(CI_CATS), description: 'только одна категория, если спросили именно её' },
       history: { type: 'boolean', description: 'true — показать и старые (заменённые) записи: «что было раньше», «история цен»' },
     },
@@ -3361,7 +3398,7 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
       if (a.category && CI_CATS[a.category]) rows = rows.filter((r: any) => r.category === a.category);
       if (a.client) {
         const c = ciResolve(db, a.client, names); if (c.error) return c;
-        const mine = rows.filter((r: any) => r.client === c.name), crmName = c.crm || mine.find((r: any) => r.crm_client)?.crm_client || '';
+        const mine = rows.filter((r: any) => r.client === c.name || sameWords(norm(r.client), norm(c.name))), crmName = c.crm || mine.find((r: any) => r.crm_client)?.crm_client || '';
         const out: any = { client: c.name, in_crm: !!crmName, crm: ciCrm(db, crmName), facts: mine.filter((r: any) => !r.replaced_by).length };
         if (!mine.length) out.empty = 'В базе клиентов о нём пока ничего не записано';
         const week = addDays(todayStr(), -7), prevOf = (r: any) => every.filter((x: any) => x.replaced_by === r.id).at(-1);
@@ -3377,9 +3414,17 @@ const TOOLS: Record<string, { desc: string; params: any; run: (db: any, a: any, 
         if (CI.v2) out.link = ciLink(c.name);
         return out;
       }
+      const d1 = ymd(a.from), d2 = ymd(a.to);
+      if (d1 || d2) { // «new» = the first note about the client falls into these days
+        const first = new Map<string, string>(); for (const r of every) { const d = localDate(r.created_at), k = r.client; if (!first.has(k) || d < first.get(k)!) first.set(k, d); }
+        rows = rows.filter((r: any) => { const d = first.get(r.client) || ''; return (!d1 || d >= d1) && (!d2 || d <= d2); });
+      }
       if (a.query) {
-        const words = norm(a.query).split(/\s+/).filter(Boolean);
-        rows = rows.filter((r: any) => { const t = norm(`${r.client} ${r.subject} ${r.party} ${r.detail}`); return words.every((w: string) => t.includes(w)); });
+        // a town → the clients of this town (not every note that mentions it); the other words are looked for in the notes
+        const words = norm(a.query).split(/\s+/).filter(w => w && !/^(yangi|barcxa|xama|baza\S*|royxat\S*|klient\S*|mijoz\S*|novi\S*|spis\S*)$/.test(w)), town = words.map(cityWord).find(Boolean) || '';
+        const rest = words.filter(w => cityWord(w) !== town || !town), inTown = town ? rows.filter((r: any) => norm(r.client).split(' ').some(w => cityWord(w) === town)) : [];
+        const hit = (l: any[], ws: string[]) => l.filter((r: any) => { const t = norm(`${r.client} ${r.subject} ${r.party} ${r.detail}`); return ws.every(w => t.includes(w)); });
+        rows = inTown.length ? hit(inTown, rest) : hit(rows, words);
       }
       const by = new Map<string, any[]>(); for (const r of rows) by.set(r.client, [...(by.get(r.client) || []), r]);
       const join = (l: any[], cat: string) => [...new Set(l.filter((r: any) => r.category === cat && !r.replaced_by).map((r: any) => [r.subject, r.party].filter(Boolean).join(' — ')).filter(Boolean))].join('; ') || undefined;
@@ -6589,7 +6634,7 @@ export const TPL_UZ: Record<string, (r: any) => string> = {
   // 08.12: the wallet is dictated many times a day — each receipt was translated by one more Gemini request (0.9–2 s)
   wallet_add: r => {
     const sign = r.kind === 'income' ? '+' : '−', mon = r.month ? MONTH_UZ[+r.month.slice(5, 7) - 1] : '', cat = W_UZ[r.category] || r.category;
-    const head = `✍️ Yozib qo'ydim #${r.saved}: ${sign}${moneyUz(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${cat}${r.note ? ` («${r.note}»)` : ''}${r.day !== todayStr() ? ` · ${dm(r.day)}` : ''}${r.trip ? '' : sphTagUz(r.sphere)}`;
+    const head = `✍️ Yozib qo'ydim #${r.saved}: ${sign}${moneyUz(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${cat}${r.note ? ` («${r.note}»)` : ''}${r.day !== todayStr() ? ` · ${dm(r.day)}` : ''}${r.trip ? '' : sphTagUz(r.sphere)}${r.usual ? `\n❗ Odatda bu ${moneyUz(r.usual, r.currency)} bo'ladi. ${moneyUz(r.amount, r.currency)} to'g'rimi? Xato bo'lsa, to'g'risini ayting.` : ''}`;
     if (r.trip) {
       const cur = Object.keys(r.trip_totals || {}), tt = r.trip_totals || {};
       return [head, `🧳 Xizmat safari: ${String(r.trip).replace(/ · \d{2}\.\d{2}$/, '')}${r.city && !String(r.trip).includes(r.city) ? ` · ${r.city}` : ''} (${r.trip_from === r.trip_to ? dm(r.trip_from) : `${dm(r.trip_from)}–${dm(r.trip_to)}`}${r.trip_live ? ', davom etyapti' : ''}) · 💼 ish`,
@@ -6867,7 +6912,7 @@ ${r.steps_total && r.status !== 'done' ? `\n☑ Части: ${r.steps_done} из
     `Ошибся? Скажите «удали запись #${r.saved}».`].filter(Boolean).join('\n'),
   wallet_add: r => {
     const sign = r.kind === 'income' ? '+' : '−', mon = r.month ? MONTH_RU[+r.month.slice(5, 7) - 1] : '';
-    const head = `✍️ Записал #${r.saved}: ${sign}${money(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${r.category}${r.note ? ` («${r.note}»)` : ''}${r.day !== todayStr() ? ` · ${dm(r.day)}` : ''}${r.trip ? '' : sphTag(r.sphere)}`;
+    const head = `✍️ Записал #${r.saved}: ${sign}${money(r.amount, r.currency)} · ${W_ICON[r.category] || ''} ${r.category}${r.note ? ` («${r.note}»)` : ''}${r.day !== todayStr() ? ` · ${dm(r.day)}` : ''}${r.trip ? '' : sphTag(r.sphere)}${r.usual ? `\n❗ Обычно это ${money(r.usual, r.currency)}. ${money(r.amount, r.currency)} — верно? Если нет, скажите правильную сумму.` : ''}`;
     if (r.trip) {
       const cur = Object.keys(r.trip_totals || {}), t = r.trip_totals || {};
       return [head, `🧳 ${r.trip_auto ? 'В командировку' : 'Командировка'}: ${String(r.trip).replace(/ · \d{2}\.\d{2}$/, '')}${r.city && !String(r.trip).includes(r.city) ? ` · ${r.city}` : ''} (${r.trip_from === r.trip_to ? dm(r.trip_from) : `${dm(r.trip_from)}–${dm(r.trip_to)}`}${r.trip_live ? ', идёт' : ''}) · 💼 работа`,
@@ -6968,8 +7013,20 @@ function debtPhrase(person: string, sum: number, cur: string) {
   return Math.abs(n(sum)) < 0.005 ? `${person}: в расчёте ✅` : sum > 0 ? `${person} должен вам ${money(sum, cur)}` : `${person}: вы должны ${money(sum, cur)}`;
 }
 function ambiguity(r: any) {
-  return r?.error ? `${r.error}${r.candidates?.length ? ':\n' + r.candidates.map((c: string) => '• ' + c).join('\n') : ''}` : '';
+  if (!r?.error) return '';
+  const c: string[] = r.candidates || [];
+  // two to four names → numbered: choiceOptions makes a button of each
+  if (c.length >= 2 && c.length <= 4 && /уточните|это он или/.test(r.error)) return `${String(r.error).replace(/[?.]*$/, '')}?\n${c.map((x, i) => `${i + 1}) ${x}`).join('\n')}`;
+  return `${r.error}${c.length ? ':\n' + c.map(x => '• ' + x).join('\n') : ''}`;
 }
+// the frequent questions and refusals of the functions were Russian in an Uzbek talk (an error was never translated)
+const ERR_UZ: [RegExp, string][] = [
+  [/^Несколько похожих клиентов — уточните/, "Bir nechta o'xshash mijoz bor — qaysi biri"], [/^Точно такого клиента нет, есть похожий — уточните/, "Aynan shunday mijoz yo'q, o'xshashi bor — shumi"],
+  [/^Клиент не найден/, 'Bunday mijozni topmadim — ismini va shahrini ayting'], [/^(Есть|В CRM есть) похожие клиенты — уточните, кто именно \(или скажите, что это новый клиент\)/, "O'xshash mijozlar bor — qaysi biri (yoki «yangi mijoz» deng)"],
+  [/^Есть похожий клиент, но в другом регионе — это он или новый клиент \(([^)]*)\)/, "O'xshash mijoz bor, lekin boshqa viloyatda — shumi yoki yangi mijozmi ($1)"],
+  [/^Несколько похожих агентов — уточните/, "Bir nechta o'xshash agent bor — qaysi biri"], [/^Агент не найден/, 'Bunday agentni topmadim'], [/^Про какого клиента/, 'Qaysi mijoz haqida'],
+  [/^Такой файл не нашёл/, 'Bunday faylni topmadim'], [/^Билета в эту сторону не нашёл, есть только обратный/, "Bu tomonga bilet topmadim, faqat qaytish tomoniga bor"]];
+export const uzErr = (t: string, uz: boolean) => { if (uz && t) for (const [re, to] of ERR_UZ) if (re.test(t)) return t.replace(re, to); return t; };
 
 // ── learning about the owner: once a day the bot reads the day's talk and keeps what the owner said about himself —
 // tastes, habits, how he wants answers, people around him, plans and decisions. One Gemini request a day. Learned facts
@@ -7619,11 +7676,11 @@ const smartModel = () => env('GEMINI_SMART_MODEL', 'gemini-3.6-flash');
 let SMART_SPENT = ''; // quotaDay() on which the smart model said «daily limit»
 export const smartOn = () => { const m = smartModel(); return !!m && m !== 'off' && m !== CFG.model() && SMART_SPENT !== quotaDay() && !isDead(m) && !isSpent(m); };
 // hard = the AI has to think, not just fetch a number: «почему упали продажи», «что делать с агентом», «сравни», «nega»…
-const HARD_RE = /почему|отчего|из-за чего|анализ|проанализ|разбер|сравни|сравнен|объясни|причин|посоветуй|совет|что (мне )?делать|что предлагаешь|как (мне )?(улучшить|увеличить|поднять|исправить|решить|лучше)|стратег|план действий|составь план|оцени|выводы?(?![а-я])|идеи|придумай|продумай|подумай|рекоменд|tahlil|nega\b|nima uchun|maslahat|solishtir|qanday qilib|nima qilay|nima qilish kerak|taklif|strategiya|fikring/i;
+const HARD_RE = /почему|отчего|из-за чего|анализ|проанализ|разбер|сравни|сравнен|объясни|причин|посоветуй|совет|что (мне )?делать|что предлагаешь|как (мне )?(улучшить|увеличить|поднять|исправить|решить|лучше)|стратег|план действий|составь план|оцени|выводы?(?![а-я])|идеи|придумай|продумай|подумай|рекоменд|tahlil|nega\b|nima uchun|maslahat|solishtir|qanday qilib|nima qilay|nima qilish kerak|taklif|strategiya|fikring|nimaga|qanaqa qilib|o'?ylab (ko'?r|chiq)|reja tuz|xulosa|тахлил|таҳлил|нега(?![а-я])|нимага|нима учун|маслахат|маслаҳат|солиштир|(қандай|кандай|канака|қанақа) (қилиб|килиб)|нима (қилай|килай)|таклиф|фикринг|режа туз|хулоса|(birinchi|биринчи)[\s\S]{15,}(ikkinchi|иккинчи)/i;
 export function isHardQuestion(text: string) {
   const t = String(text || '').trim();
   if (!t || t.startsWith('/')) return false;
-  return HARD_RE.test(t) || t.length >= 220;
+  return HARD_RE.test(t) || t.length >= 160; // 30.12: a long dictated message = several things at once; the smart quota stood unused
 }
 // the user corrects the previous answer: «нет, не так», «неправильно», «ты ошибся», «xato», «yo'q, unday emas»…
 const CORRECTION_RE = /^\s*(нет\s*[,.!—–-]|не так|не то(?![а-я])|неверно|ошибка|ошибся|опять не|снова не|yo'?q\s*[,.!—–-]|йўқ\s*[,.!—–-]|xato|noto'?g'?ri|нотўғри)|неправильно|не правильно|ты ошиб|ты не (так|то|понял)|я же (сказал|говорил|писал)|не надо так|сколько (раз|можно) (говорить|повторять)|xato qilding|unday emas|tushunmading|men aytdim-?ku/i;
@@ -8099,22 +8156,26 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
   const fix = hist.length > 0 && isCorrection(qText);
   // 23.12: the correction is also kept with the wrong and the fixed answer — at 22:00 lessons are made of it (see brainOf)
   const keepFix = (b: string) => { if (fix && chatId > 0) USAGE_P.push(fixKeep(chatId, { q: prevQ, a: lastBot, c: qText, b }).then(() => true).catch(e => { console.warn('fix keep', redact((e as Error).message)); return false; })); };
-  const contents: any[] = [...datedHistory(hist), { role: 'user', parts: fix ? [...userParts, { text: CORRECTION_NOTE }] : hearAsk(qText) ? [...userParts, { text: HEAR_NOTE }] : userParts }];
+  // 30.12: «Ха», «2» — the code says what the short word belongs to
+  const shortA = !fix && !media ? shortNote(qText, lastBot) : null, about = shortA ? `${qText}\n${lastBot.slice(-700)}` : qText;
+  const contents: any[] = [...datedHistory(hist), { role: 'user', parts: shortA ? [...userParts, { text: shortA.note }] : fix ? [...userParts, { text: CORRECTION_NOTE }] : hearAsk(qText) ? [...userParts, { text: HEAR_NOTE }] : userParts }];
   // hard questions and corrections think on the smart model (free, smaller quota); the rest stays on the main one
   const model = !media?.shelf && (fix || isHardQuestion(qText)) && smartOn() ? smartModel() : CFG.model();
-  const lang = langOf(qText), uzQ = lang === 'uz' || (!lang && isUzbek(qText));
+  // no words of a language in it («Ха», «50 000») → the language he wrote in before
+  const lang = langOf(qText) || [...hist].reverse().filter((h: any) => h.role === 'user').map((h: any) => langOf((h.parts || []).map((p: any) => p.text || '').join(' '))).find(Boolean) || '', uzQ = lang === 'uz' || (!lang && isUzbek(qText));
   const used: string[] = [], sys = systemPrompt(db, mem, skills, `${qText} ${prevQ}`) + conv + life + HUMAN_RULES + BR.lessonsBlock(BR.pickLessons(brain, qText)) + langLine(lang) + nowAnchor(), files: string[] = [];
   const written: number[] = [], okUsed: string[] = []; // sums wallet_add really wrote in this answer — checked against the sums he named
-  const wantXls = EXCEL_Q.test(qText);
+  const wantXls = EXCEL_Q.test(shortA?.offer || qText);
   // 25.12: «Ziyodillo Motorist эмас, Нурилло … тогирлаб кой» → «To'g'riladim» twice, and nothing was moved
   const ciL = fix || CI_WRONG.test(qText.replace(/[ʻ’‘`]/g, "'")) ? await ciLast(chatId) : null, ciWrong = !!ciL && Date.now() - n(ciL.at) < 6 * 3600e3
     && (/🗂|bazasiga yoz|базу клиентов/.test(lastBot) || ciWords(ciL.client).some(w => w.length > 3 && norm(qText).split(' ').some(x => sameWord(w, x))));
   const shelfAsk = !!media?.shelf; let ciForced = false; // then the answer is the code's own list of what was written
   const ciMust = () => used.some(u => u.startsWith('client_info_')) ? '' : ciWrong ? 'client_info_move' : shelfAsk ? 'client_info_add' : '';
   const media0 = userParts.some((p: any) => p.inlineData || p.fileData);
-  let decl = media?.shelf ? declarations.filter(d => SHELF_TOOLS.has(d.name)) : toolsFor(qText === '[голосовое]' ? '' : qText, prevQ, fix || media0 || !!media);
+  let decl = media?.shelf ? declarations.filter(d => SHELF_TOOLS.has(d.name)) : toolsFor(qText === '[голосовое]' ? '' : about, prevQ, fix || media0 || !!media);
   let preCheck = '';
   let requests = 0, checked = false, forced = false, forceNext: string[] = shelfAsk && !/eslat|эслат|напомн/i.test(qText) ? ['client_info_add'] : [], lastData: { name: string; args: any; result: any } | null = null, results = '';
+  let doIt = !!shortA?.act; // he agreed to an action → the first request must call a function, not promise
   const trace: any[] = []; // each AI step: model, seconds, the functions it called — the app shows where the time goes
   for (let step = 0; step < 7; step++) {
     requests++;
@@ -8123,9 +8184,9 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
     const d = await gemini({
       systemInstruction: { parts: [{ text: sys }] }, contents,
       tools: [{ functionDeclarations: decl }], generationConfig: { temperature: 0.1 },
-      ...(forceNext.length ? { toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: forceNext } } } : {}),
+      ...(forceNext.length ? { toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: forceNext } } } : doIt ? { toolConfig: { functionCallingConfig: { mode: 'ANY' } } } : {}),
     }, model);
-    forceNext = [];
+    forceNext = []; doIt = false;
     trace.push({ m: d._model || model, ms: Date.now() - ts, tin: d.usageMetadata?.promptTokenCount, cached: d.usageMetadata?.cachedContentTokenCount || 0, f: (d.candidates?.[0]?.content?.parts || []).filter((p: any) => p.functionCall).map((p: any) => p.functionCall.name).join(',') || undefined });
     const content = d.candidates?.[0]?.content;
     if (!content?.parts?.length) throw new Error('Gemini не ответил' + (d.promptFeedback?.blockReason ? ': ' + d.promptFeedback.blockReason : ''));
@@ -8227,11 +8288,11 @@ export async function ask(db: any, chatId: number, userParts: any[], qText: stri
     // the ready-made templates are in Russian: an Uzbek question gets its answer written by the AI from the same result
     // (+1 request; TPL_UZ=off keeps the Russian template). A clarifying list of candidates stays a template either way
     const tplOf = (c: any) => (uzQ && TPL_UZ[c.name] ? TPL_UZ[c.name] : TPL[c.name])(c.result);
-    const uzWrite = uzQ && env('TPL_UZ') !== 'off' && done.some(c => TPL[c.name] && !UZ_TPL.has(c.name) && !TPL_UZ[c.name] && !c.result?.error && !ambiguity(c.result));
+    const uzWrite = uzQ && env('TPL_UZ') !== 'off' && done.some(c => c.result?.error ? /[а-яё]{4,}/i.test(uzErr(ambiguity(c.result), true).split('\n')[0]) : TPL[c.name] && !UZ_TPL.has(c.name) && !TPL_UZ[c.name]);
     if ((step === 0 || ciForced && done.every(c => c.name.startsWith('client_info_'))) && done.every(c => !c.args.explain && !c.result?.retry && (TPL[c.name] || c.result?.error))) {
       const heard = qText === '[голосовое]' ? done.map(c => c.args.heard).find(Boolean) : '';
       // several price_list calls → one «💲 …» header, not the same line before every product
-      let body = oneHeader(done.map(c => ambiguity(c.result) || tplOf(c)).join('\n\n')), longFile = '';
+      let body = oneHeader(done.map(c => uzErr(ambiguity(c.result), uzQ) || tplOf(c)).join('\n\n')), longFile = '';
       // a long report → the whole thing as Excel, the chat gets its head (and the translation of a short head is faster)
       const lc = !files.length && isLongReport(body) ? done.find(c => canXls(c.name) && !c.result?.error && !ambiguity(c.result)) : undefined;
       let full = '';
@@ -9387,7 +9448,14 @@ export function sttVocabulary(db: any) {
     for (const [c] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, Math.max(30, 150 - out.size))) out.add(c);
   }
   const learned = [...BRAIN.values()].flatMap(b => b.v.words.map(w => w.good)); // the words he corrected come first
-  return [...new Set([...learned, ...out])].slice(0, 150); // the agents' bot sends 150 too
+  // 30.12: the clients he writes down himself (new shops are not in the CRM orders yet) — before everything else
+  return [...new Set([...learned, ...CI_HEAR.names.slice(0, 30), ...out])].slice(0, 170); // the agents' bot sends 150 too
+}
+const CI_HEAR: { at: number; names: string[] } = { at: 0, names: [] };
+async function hearNames() { // the last clients of his own base; at most once in 10 minutes and never longer than 1.5 s
+  if (!sbOn() || Date.now() - CI_HEAR.at < 600e3) return; CI_HEAR.at = Date.now();
+  const rows = await Promise.race([sb('ai_client_info?select=client&replaced_by=is.null&order=id.desc&limit=400').catch(() => null), new Promise<any>(r => { const t = setTimeout(() => r(null), 1500); (globalThis as any).Deno?.unrefTimer?.(t); })]);
+  if (rows) CI_HEAR.names = [...new Set<string>(rows.map((r: any) => String(r.client || '')).filter((x: string) => x && !/^arxiv/i.test(x)))].slice(0, 30);
 }
 // the transcript is in parts[].text or (word timestamps) in parts[].audioTranscription.words[]
 function sttText(d: any) {
@@ -9407,6 +9475,7 @@ async function transcribe(media: any, db?: any, deep = false): Promise<string | 
   let limitErr: Error | null = null;
   const stt = sttModel();
   if (!deep && stt && stt !== 'off' && !isDead(stt)) {
+    await hearNames();
     const cfg: any = { languageCodes: ['uz-UZ', 'ru-RU'], customVocabulary: sttVocabulary(db) };
     for (const c of [cfg, { customVocabulary: cfg.customVocabulary }]) { // a refused language list → automatic language detection
       try {

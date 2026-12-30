@@ -3821,3 +3821,53 @@ D.test('29.12: a false «done» said twice → the truth; the evening check name
   SENT.length = 0;
   try { eq(await M.promiseCheck(111), 1); assert(/Mustang/.test(SENT.at(-1)!.body.text) && !/obed/.test(SENT.at(-1)!.body.text), SENT.at(-1)!.body.text); } finally { DB.ai_messages = keep; }
 });
+
+D.test('30.12 by ear and in two scripts: Bozorxon / Qozilxon Farg\'ona → Fozilxon; «Андижан» = «Andijon»; a write never takes a sound-alike', async () => {
+  const mk = (names: string[]) => ({ agents: ['Adxamjon Umarov'], clients: Object.fromEntries(names.map(x => [x, { agent: 'Adxamjon Umarov' }])), debtors: new Map(), instClients: new Map(), orders: new Map(), pays: new Map(), promises: {}, contracts: [], contractCfg: [], meta: {} });
+  const db: any = mk(["Farg'ona Fozilxon", "Farg'ona Fozilxon GB", "Farg'ona Ziyodillo Motorist", "Farg'ona Nozimjon Salxoz", 'Pop Saydulohon Yangi Bozor Yoli', 'Namangan Azamxon Lola Bozor', "Qo'shtepa Mahmudjon", "Farg'ona Muhammadjon"]);
+  for (const q of ["Fozilxon Farg'ona", "Bozorxon Farg'ona", "Farg'ona, Qozilxon", "Hosilxon Farg'ona klient", 'Фозилхон Фергана']) {
+    const f = await M.TOOLS.find_client.run(db, { query: q }, { chatId: 111 }); eq(f.clients[0].name, "Farg'ona Fozilxon", q);
+    eq((await M.TOOLS.client_card.run(db, { client: q }, { chatId: 111 })).client ?? (await M.TOOLS.client_card.run(db, { client: q }, { chatId: 111 })).name, "Farg'ona Fozilxon", 'card: ' + q);
+  }
+  assert((await M.TOOLS.client_card.run(db, { client: "Mahmudjon Farg'ona" }, { chatId: 111 })).error, 'another person of another town is not taken');
+  const w = M.ciResolve(db, "Bozorxon Farg'ona", []); assert(w.error && w.candidates[0] === "Farg'ona Fozilxon", 'a write asks: ' + JSON.stringify(w));
+  eq(M.ciRegion('Чуст Акмал'), 'Namangan'); eq(M.ciRegion('Тошкент'), 'Toshkent');
+  const keep = DB.ai_client_info, now = new Date().toISOString(), old = '2026-12-01T06:00:00Z';
+  DB.ai_client_info = [{ id: 1, client: 'Andijon Nurillo zelyoniy most', category: 'oil', subject: 'ZIC', party: '', detail: '', chat_id: 111, created_at: now }, { id: 2, client: 'Rishton Sanjarbek', category: 'note', subject: '', party: '', detail: 'Andijondan keladi', chat_id: 111, created_at: now }, { id: 3, client: 'Andijon Eski', category: 'oil', subject: 'Kixx', party: '', detail: '', chat_id: 111, created_at: old }];
+  try {
+    for (const q of ['Андижан', 'Andijondagi yangi mijozlar', 'андижон']) eq((await M.TOOLS.client_info.run(db, { query: q }, { chatId: 111 })).clients.map((c: any) => c.client).sort(), ['Andijon Eski', 'Andijon Nurillo zelyoniy most'], q);
+    eq((await M.TOOLS.client_info.run(db, { query: 'Андижан', from: '2026-12-20' }, { chatId: 111 })).clients_count, 1, 'only the new ones');
+  } finally { DB.ai_client_info = keep; }
+});
+
+D.test('30.12: «Ха» is the offer itself — a function at once, Excel, the same town; no list of candidates in Russian', async () => {
+  const keepM = DB.ai_messages, keepC = DB.ai_client_info, now = new Date().toISOString();
+  DB.ai_client_info = [{ id: 1, client: 'Andijon Nurillo', category: 'oil', subject: 'ZIC', party: '', detail: '', chat_id: 111, created_at: now }, { id: 2, client: 'Rishton Sanjarbek', category: 'oil', subject: 'Kixx', party: '', detail: '', chat_id: 111, created_at: now }];
+  GEM = () => say("Andijon safaridan qaytib, ishlar qanday ketyapti? Yangi bazadagi mijozlar bo'yicha Excel ro'yxatni tayyorlab yuboraymi?");
+  await tgPost({ text: 'nima gaplar' });
+  const reqs: any[] = []; SENT.length = 0;
+  GEM = (b: any) => { reqs.push(b); return call0('client_info', { query: 'Андижан' }); };
+  try {
+    await tgPost({ text: 'Ха' });
+    eq(reqs[0].toolConfig?.functionCallingConfig?.mode, 'ANY', JSON.stringify(reqs[0].contents).slice(-900)); assert(/Excel ro'yxatni tayyorlab yuboraymi/.test(JSON.stringify(reqs[0].contents.at(-1))), 'the offer is in the note');
+    assert(SENT.some(s => s.method === 'sendDocument'), 'Excel is sent');
+    const t = SENT.map(s => String(s.body?.text || '')).join('\n'); assert(/Nurillo/.test(t + JSON.stringify(DB.ai_messages)) && !/Sanjarbek/.test(t), 'only this town: ' + t.slice(0, 300));
+  } finally { DB.ai_messages = keepM; DB.ai_client_info = keepC; }
+  eq(M.uzErr('Клиент не найден', true), 'Bunday mijozni topmadim — ismini va shahrini ayting');
+  ok2(M.isHardQuestion('нимага савдо тушиб кетди')); ok2(!M.isHardQuestion('Расход обед 50000 сум'));
+});
+function ok2(v: any) { assert(v, 'expected true'); }
+
+D.test('30.12: 500 000 for a lunch is asked about; the ticket goes the way he goes', async () => {
+  const keep = DB.ai_wallet;
+  DB.ai_wallet = [1, 2, 3, 4].map(i => ({ id: i, chat_id: 111, kind: 'expense', note: i % 2 ? 'obed' : 'Обед', amount: 50000, currency: 'UZS', category: 'Еда', day: '2026-12-01' }));
+  try {
+    eq(await M.usualSum(111, { id: 9, kind: 'expense', note: 'Obedga', amount: 500000, currency: 'UZS' }), 50000);
+    eq(await M.usualSum(111, { id: 9, kind: 'expense', note: 'obed', amount: 60000, currency: 'UZS' }), undefined);
+    eq(await M.usualSum(111, { id: 9, kind: 'expense', note: 'Fozilxon bilan restoran', amount: 735000, currency: 'UZS' }), undefined);
+  } finally { DB.ai_wallet = keep; }
+  const N = await import('../_shared/names.ts'), nm = (s: any) => String(s).toLowerCase().replace(/[а-яё]/g, c => (({ т: 't', о: 'o', ш: 'sh', к: 'k', е: 'e', н: 'n', а: 'a', д: 'd', и: 'i', ж: 'j', з: 'z', в: 'v', м: 'm', л: 'l', й: 'y', б: 'b', г: 'g' }) as any)[c] ?? '').replace(/'/g, '').replace(/h/g, 'x').replace(/[^a-z0-9]+/g, ' ').trim();
+  const home = 'Это мой билет на поезд из андижана в ташкент', there = 'ТОШКЕНТ-ШИМОЛИЙ-АНДИЖОН 1 2026-12-22.pdf';
+  const fit = (q: string) => [home, there].map(t => N.routeFit(N.routeOf(q, nm), N.routeOf(t, nm)));
+  eq(fit('Toshkentga qaytadigan biletimni tashlab yubor.'), [1, -1]); eq(fit('Андижонга билетим кани'), [-1, 1]); eq(fit('prays-listni tashla'), [0, 0]);
+});

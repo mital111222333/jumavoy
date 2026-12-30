@@ -3928,3 +3928,29 @@ D.test('30.12 🤝 the owner says a promise → pay_promises with the agent; «k
     DB.team_visit_reports ||= []; const pulse = await M.teamPulse(real); assert(/❌ Iqbol Test/.test(pulse!.text), pulse!.text);
   } finally { ['pay_promises', 'pay_promise_state', 'profiles'].forEach((k, i) => { if (keep[i]) DB[k] = keep[i]!; else delete DB[k]; }); }
 });
+
+D.test('30.12 🤝 a new client → a deal: written down → a step and a day; 10:00; «Gaplashdim» → his words; a contact; the first order', async () => {
+  const L = await import('./leads.ts');
+  eq(['А клиент', 'Класс B клиент \nКичикро жой', 'Клас C', 'B klass', 'Azizbek aka klient', 'клиент Корея мойга'].map(L.klassOf), ['A', 'B', 'C', 'B', '', '']);
+  eq(['Мойдан объём 10000$', 'Рове блан 5-7 минг $ ишлайди', '500 дан 3000$ га опчикса болади', 'Кунига 20-30 та мошина'].map(L.volumeOf), [10000, 7000, 3000, null]); eq(L.workday('2026-12-31', 1), '2027-01-02');
+  const t = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10), keep = [DB.client_leads, DB.ai_client_info], real = await M.loadDB(true); DB.client_leads = []; DB.ai_client_info = []; await M.kvPut('cishelf:111', { at: 0 });
+  try {
+    const add = await M.TOOLS.client_info_add.run(real, { client: 'Nurillo zelyoniy most', new_client: true, facts: [{ category: 'volume', subject: 'Hajm', detail: '10 000$' }] }, { chatId: 111, qText: 'Nurillo зелёный мост Андижон янги клиент\nМойдан объём 10000$\nКлас B' });
+    const x = DB.client_leads[0]; eq([x.client, x.klass, x.volume, x.stage, !!add.lead], ['Andijon Nurillo zelyoniy most', 'B', 10000, 'new', true]); assert(x.next_date > t, x.next_date);
+    x.next_date = t; DB.client_leads.push({ id: 500, chat_id: 111, client: 'Andijon Sherbek Marxamat', region: 'Andijon', klass: 'A', volume: 3000, stage: 'new', next_step: 'Narx', next_date: t, note: '', log: [] }, { id: 501, chat_id: 111, client: 'Andijon Keyin', region: 'Andijon', klass: 'A', volume: null, stage: 'new', next_step: '', next_date: '2099-01-01', note: '', log: [] });
+    SENT.length = 0; eq(await M.leadMorning(111, real), 2); const m = SENT.at(-1)!.body; assert(/1\. Andijon Sherbek[\s\S]*2\. Andijon Nurillo/.test(m.text) && /telefoni yoʻq/.test(m.text) && !/Keyin/.test(m.text), m.text);
+    const press = (data: string) => M.serve(new Request('https://x/functions/v1/ai-bot', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sec' }, body: JSON.stringify({ update_id: upd++, callback_query: { id: 'cl' + upd, from: { id: 111 }, data, message: { message_id: 9, text: m.text, chat: { id: 111 }, from: { id: 1 }, reply_markup: m.reply_markup } } }) }));
+    await press('ld:later:' + x.id); assert(DB.client_leads[0].next_date > t, 'moved');
+    await press('ld:talk:500'); const reqs: any[] = []; GEM = (b: any) => { reqs.push(b); return call0('lead_set', { stage: 'offer', next_step: 'Narxni yuborish', next_date: '2099-02-01', note: 'qiziqdi' }); };
+    await tgPost({ text: 'qiziqdi, narxini yubor dedi, fevralda gaplashamiz' }); eq(reqs[0].toolConfig?.functionCallingConfig?.allowedFunctionNames, ['lead_set']);
+    const sh = DB.client_leads.find((r: any) => r.id === 500); eq([sh.stage, sh.next_date, sh.log.length], ['offer', '2099-02-01', 1]);
+    // the next message is an ordinary one again
+    reqs.length = 0; GEM = (b: any) => { reqs.push(b); return say('ok'); }; await tgPost({ text: 'rahmat senga' }); eq(reqs[0].toolConfig, undefined);
+    SENT.length = 0; await tgPost({ contact: { first_name: 'Sherbek', last_name: 'Moy', phone_number: '998901234567' } }); assert(/Sherbek Marxamat — \+998901234567/.test(String(SENT.at(-1)?.body?.text)), JSON.stringify(SENT.at(-1)?.body)); eq(DB.ai_client_info.filter((r: any) => r.category === 'contact').length, 1);
+    const l = await M.TOOLS.lead_list.run(real, { region: 'Андижан' }, { chatId: 111 }); eq(l.count, 3); assert(/taklif berildi \(1\)/.test(M.TPL_UZ ? M.TPL_UZ.lead_list(l) : L.funnel(l.leads, new Map(), true)), 'the funnel');
+    const lost = await M.TOOLS.lead_set.run(real, { client: 'Sherbek', stage: 'lost', note: 'qimmat' }, { chatId: 111 }); eq([lost.stage, lost.next_date], ['lost', null]);
+    // an order in LINKO under this name
+    const buyer = [...real.orders.values()].find((o: any) => o.client)!.client; DB.client_leads = [{ id: 7, chat_id: 111, client: buyer, region: '', klass: '', volume: null, stage: 'trial', next_step: '', next_date: '2099-01-01', note: '', log: [] }];
+    SENT.length = 0; await M.leadMorning(111, real); eq(DB.client_leads[0].stage, 'won'); assert(/Birinchi zakaz/.test(String(SENT.at(-1)?.body?.text)), 'told');
+  } finally { [DB.client_leads, DB.ai_client_info] = keep as any; if (!keep[0]) delete DB.client_leads; }
+});
